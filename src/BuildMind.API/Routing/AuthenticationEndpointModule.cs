@@ -41,7 +41,7 @@ public sealed class AuthenticationEndpointModule
     private static async Task<IResult> LoginAsync(
         LoginRequest request,
         HttpContext context,
-        [FromServices] AuthenticationService service,
+        [FromServices] SessionService service,
         CancellationToken cancellationToken)
     {
         context.Response.Headers["Cache-Control"] = "no-store";

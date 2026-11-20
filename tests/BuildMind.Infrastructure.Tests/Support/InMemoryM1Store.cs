@@ -11,7 +11,8 @@ namespace BuildMind.Infrastructure.Tests.Support;
 /// In-memory stand-in for the M1 MySQL repositories, used only to host the real API composition root in tests
 /// without a database. Persistence semantics (atomic SQL, constraints) are covered by the MySQL live tests.
 /// </summary>
-public sealed class InMemoryM1Store : IUserRepository, IUserProfileRepository, IProjectRepository
+public sealed class InMemoryM1Store
+    : IUserRepository, IUserProfileRepository, IProjectRepository, IUserSessionStore, IRefreshTokenStore
 {
     private readonly ConcurrentDictionary<Guid, User> _users = new();
     private readonly ConcurrentDictionary<Guid, Project> _projects = new();
@@ -47,12 +48,129 @@ public sealed class InMemoryM1Store : IUserRepository, IUserProfileRepository, I
         return Task.CompletedTask;
     }
 
-    /// <summary>Test helper: replaces a user's active flag (an administrator disabling the account).</summary>
-    public void SetActive(Guid userId, bool isActive)
+    /// <summary>Test helper: replaces a user's active flag WITHOUT touching the token version.</summary>
+    public void SetActive(Guid userId, bool isActive) => Replace(userId, isActive, null);
+
+    /// <summary>When set, account-state reads throw (simulates a database outage).</summary>
+    public Exception? StateReadFailure { get; set; }
+
+    private void Replace(Guid userId, bool? isActive, long? tokenVersion)
     {
-        var u = _users[userId];
-        _users[userId] = User.Restore(u.Id, u.Email, u.NormalizedEmail, u.PasswordHash, u.FullName, u.PhoneNumber,
-            isActive, u.CreatedAtUtc);
+        lock (_gate)
+        {
+            var u = _users[userId];
+            _users[userId] = User.Restore(u.Id, u.Email, u.NormalizedEmail, u.PasswordHash, u.FullName, u.PhoneNumber,
+                isActive ?? u.IsActive, u.CreatedAtUtc, tokenVersion ?? u.TokenVersion);
+        }
+    }
+
+    // ----- IUserSessionStore (same observable semantics as the MySQL implementation) -----
+
+    public Task<UserSecurityState?> GetAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        if (StateReadFailure is not null)
+            throw StateReadFailure;
+        return Task.FromResult(_users.TryGetValue(userId, out var u) ? new UserSecurityState(u.IsActive, u.TokenVersion) : null);
+    }
+
+    public Task<bool> RevokeAllSessionsAsync(Guid userId, DateTimeOffset nowUtc, string reason, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (!_users.TryGetValue(userId, out var u))
+                return Task.FromResult(false);
+            Replace(userId, null, u.TokenVersion + 1);
+            RevokeWhere(t => t.UserId == userId, nowUtc, reason);
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<bool> DisableAsync(Guid userId, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (!_users.TryGetValue(userId, out var u))
+                return Task.FromResult(false);
+            Replace(userId, false, u.TokenVersion + 1);
+            RevokeWhere(t => t.UserId == userId, nowUtc, "account_disabled");
+            return Task.FromResult(true);
+        }
+    }
+
+    // ----- IRefreshTokenStore -----
+
+    public sealed class StoredRefreshToken
+    {
+        public required NewRefreshToken Token { get; init; }
+        public DateTimeOffset ExpiresAtUtc { get; set; }
+        public DateTimeOffset? ConsumedAtUtc { get; set; }
+        public DateTimeOffset? RevokedAtUtc { get; set; }
+        public string? Reason { get; set; }
+        public Guid UserId => Token.UserId;
+    }
+
+    public List<StoredRefreshToken> RefreshTokens { get; } = [];
+
+    public Task CreateAsync(NewRefreshToken token, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            RefreshTokens.Add(new StoredRefreshToken { Token = token, ExpiresAtUtc = token.ExpiresAtUtc });
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<RefreshRotationResult> RotateAsync(string presentedTokenHash, Guid replacementId, string replacementTokenHash,
+        DateTimeOffset nowUtc, TimeSpan slidingLifetime, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var current = RefreshTokens.SingleOrDefault(t => t.Token.TokenHash == presentedTokenHash);
+            if (current is null || current.RevokedAtUtc is not null)
+                return Task.FromResult(new RefreshRotationResult(RefreshRotationStatus.Invalid));
+            if (current.ConsumedAtUtc is not null)
+            {
+                RevokeWhere(t => t.Token.FamilyId == current.Token.FamilyId, nowUtc, "replay_detected");
+                Replace(current.UserId, null, _users[current.UserId].TokenVersion + 1);
+                return Task.FromResult(new RefreshRotationResult(RefreshRotationStatus.ReplayDetected, current.UserId));
+            }
+
+            if (current.ExpiresAtUtc <= nowUtc || current.Token.AbsoluteExpiresAtUtc <= nowUtc)
+                return Task.FromResult(new RefreshRotationResult(RefreshRotationStatus.Expired));
+
+            current.ConsumedAtUtc = nowUtc;
+            var expires = nowUtc.Add(slidingLifetime);
+            if (expires > current.Token.AbsoluteExpiresAtUtc)
+                expires = current.Token.AbsoluteExpiresAtUtc;
+            RefreshTokens.Add(new StoredRefreshToken
+            {
+                Token = current.Token with { Id = replacementId, TokenHash = replacementTokenHash, CreatedAtUtc = nowUtc, ExpiresAtUtc = expires },
+                ExpiresAtUtc = expires,
+            });
+            return Task.FromResult(new RefreshRotationResult(RefreshRotationStatus.Rotated, current.UserId, expires));
+        }
+    }
+
+    public Task<bool> RevokeFamilyAsync(string presentedTokenHash, Guid userId, DateTimeOffset nowUtc, string reason, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            var current = RefreshTokens.SingleOrDefault(t => t.Token.TokenHash == presentedTokenHash && t.UserId == userId);
+            if (current is null)
+                return Task.FromResult(false);
+            RevokeWhere(t => t.Token.FamilyId == current.Token.FamilyId, nowUtc, reason);
+            return Task.FromResult(true);
+        }
+    }
+
+    private void RevokeWhere(Func<StoredRefreshToken, bool> predicate, DateTimeOffset nowUtc, string reason)
+    {
+        foreach (var t in RefreshTokens.Where(t => t.RevokedAtUtc is null && predicate(t)))
+        {
+            t.RevokedAtUtc = nowUtc;
+            t.Reason = reason;
+        }
     }
 
     Task<ProfileResponse?> IUserProfileRepository.GetAsync(Guid userId, CancellationToken cancellationToken) =>

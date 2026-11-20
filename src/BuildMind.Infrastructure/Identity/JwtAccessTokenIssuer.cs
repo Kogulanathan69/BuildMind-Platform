@@ -8,6 +8,9 @@ namespace BuildMind.Infrastructure.Identity;
 
 public sealed class JwtAccessTokenIssuer : IAccessTokenIssuer
 {
+    /// <summary>Claim carrying <see cref="User.TokenVersion"/>.</summary>
+    public const string TokenVersionClaim = "tv";
+
     private readonly JwtOptions _options;
     private readonly TimeProvider _timeProvider;
 
@@ -52,6 +55,13 @@ public sealed class JwtAccessTokenIssuer : IAccessTokenIssuer
             new Claim(
                 JwtRegisteredClaimNames.Iat,
                 now.ToUnixTimeSeconds().ToString(
+                    System.Globalization.CultureInfo.InvariantCulture),
+                ClaimValueTypes.Integer64),
+
+            // Session generation; the token is rejected once the user's token version changes.
+            new Claim(
+                TokenVersionClaim,
+                user.TokenVersion.ToString(
                     System.Globalization.CultureInfo.InvariantCulture),
                 ClaimValueTypes.Integer64)
         };

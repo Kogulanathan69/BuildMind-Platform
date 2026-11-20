@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using BuildMind.API.Routing;
 using BuildMind.Application.Abstractions;
+using BuildMind.Application.Features.Auth.Abstractions;
 using BuildMind.Application.Features.Users.Abstractions;
 using BuildMind.Infrastructure.Tests.Support;
 using Microsoft.Extensions.DependencyInjection;
@@ -45,17 +46,29 @@ public sealed class M1ApiIntegrationTests
         ["Jwt:SigningKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
     };
 
-    internal static StartupSettingsApiFactory CreateFactory(InMemoryM1Store store, Action<IServiceCollection>? extra = null) =>
-        new("Development", AuthSettings(), services =>
+    internal static StartupSettingsApiFactory CreateFactory(
+        InMemoryM1Store store, Action<Dictionary<string, string?>>? settings = null) =>
+        new("Development", With(AuthSettings(), settings), services =>
         {
             services.RemoveAll<IUserRepository>();
             services.RemoveAll<IUserProfileRepository>();
             services.RemoveAll<IProjectRepository>();
+            services.RemoveAll<IUserSessionStore>();
+            services.RemoveAll<IUserSecurityStateReader>();
+            services.RemoveAll<IRefreshTokenStore>();
             services.AddSingleton<IUserRepository>(store);
             services.AddSingleton<IUserProfileRepository>(store);
             services.AddSingleton<IProjectRepository>(store);
-            extra?.Invoke(services);
+            services.AddSingleton<IUserSessionStore>(store);
+            services.AddSingleton<IUserSecurityStateReader>(store);
+            services.AddSingleton<IRefreshTokenStore>(store);
         });
+
+    private static Dictionary<string, string?> With(Dictionary<string, string?> values, Action<Dictionary<string, string?>>? change)
+    {
+        change?.Invoke(values);
+        return values;
+    }
 
     [Fact]
     public async Task Without_authentication_no_product_modules_are_registered()

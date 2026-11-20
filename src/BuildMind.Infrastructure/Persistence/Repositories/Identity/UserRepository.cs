@@ -68,6 +68,7 @@ public sealed class UserRepository : IUserRepository
             FullName = user.FullName,
             PhoneNumber = user.PhoneNumber,
             IsActive = user.IsActive,
+            TokenVersion = user.TokenVersion,
             CreatedAtUtc = user.CreatedAtUtc
         };
 
@@ -115,9 +116,10 @@ public sealed class UserRepository : IUserRepository
                 "User record was not found.");
         }
 
+        // Profile fields only. Password changes go through IPasswordResetRepository, which also increments the
+        // token version atomically; writing a (possibly stale) hash here could silently undo a reset.
         record.FullName = user.FullName;
         record.PhoneNumber = user.PhoneNumber;
-        record.PasswordHash = user.PasswordHash;
 
         await _context.SaveChangesAsync(cancellationToken);
     }
@@ -132,6 +134,7 @@ public sealed class UserRepository : IUserRepository
             record.FullName,
             record.PhoneNumber,
             record.IsActive,
-            record.CreatedAtUtc);
+            record.CreatedAtUtc,
+            record.TokenVersion);
     }
 }

@@ -1,6 +1,8 @@
 using System.Threading.RateLimiting;
 using BuildMind.API.Routing;
 using BuildMind.Infrastructure.Identity;
+using BuildMind.Infrastructure.Persistence.Repositories.Identity;
+using BuildMind.Infrastructure.Persistence.Repositories.Projects;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.RateLimiting;
 
@@ -89,9 +91,21 @@ public static class M1AuthenticationExtensions
                         }));
         });
 
+        // Profile and project features need the authenticated user, so they are registered only with JWT.
+        builder.Services.AddM1Profiles();
+        builder.Services.AddM1Projects();
+
         builder.Services.AddSingleton<
             IApiEndpointModule,
             AuthenticationEndpointModule>();
+
+        builder.Services.AddSingleton<
+            IApiEndpointModule,
+            ProfileEndpointModule>();
+
+        builder.Services.AddSingleton<
+            IApiEndpointModule,
+            ProjectEndpointModule>();
 
         return true;
     }

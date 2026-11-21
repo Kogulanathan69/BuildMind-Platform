@@ -22,6 +22,13 @@ var corsEnabled = builder.Services.AddBuildMindCors(builder.Configuration, build
 // at start-up until approved. Returns whether authentication middleware must run.
 var m1AuthEnabled = builder.AddM1AuthenticationApi();
 
+// M5 customer dashboard: its production dependencies (ICurrentUser from JWT, IProjectRepository from M1) exist only
+// when M1 authentication is active, so the module is never registered without them.
+if (m1AuthEnabled)
+{
+    builder.Services.AddDashboardFeature();
+}
+
 // C7 (proposed): OpenAPI document and Swagger UI, Development only. Bearer scheme only when authentication is enabled.
 builder.AddBuildMindDevelopmentSwagger(bearerAuthenticationEnabled: m1AuthEnabled);
 
@@ -40,7 +47,7 @@ app.UseStatusCodePages();
 // Development only; a no-op in every other environment.
 app.UseBuildMindDevelopmentSwagger();
 
-// Order: routing -> CORS -> authentication -> rate limiting -> authorization.
+// Order: routing -> CORS -> authentication -> rate limiting -> account-state check -> authorization.
 // CORS answers preflights before authentication; authentication runs BEFORE the rate limiter so authenticated callers
 // get per-user partitions; authorization runs last. Feature modules must not call UseRateLimiter() themselves.
 app.UseRouting();
@@ -58,6 +65,9 @@ app.UseRateLimiter();
 
 if (m1AuthEnabled)
 {
+    // Per-request account-state check (disabled accounts, revoked token versions; fail closed). After the rate limiter,
+    // so floods are throttled before they reach the database; before authorization, so revoked sessions never authorize.
+    app.UseMiddleware<ActiveSessionMiddleware>();
     app.UseAuthorization();
 }
 

@@ -20,6 +20,11 @@ public sealed class PersistenceRegistrationTests
     internal const string InitialMigrationId = "20261118133137_InitialFeatureSchema";
     internal const string AuthorizationMigrationId =
     "20261119092022_AddProjectAuthorizationVersion";
+    /// <summary>STEP 05 Batch 2A session-security schema (pending M4 migration approval).</summary>
+    internal const string SessionSecurityMigrationId = "20261120202215_AddSessionSecurity";
+    internal static readonly string[] ApprovedTables =
+        ["password_reset_tokens", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
+
     [Fact]
     public async Task Shipped_configuration_starts_with_the_database_disabled()
     {
@@ -145,12 +150,12 @@ public sealed class PersistenceRegistrationTests
         Assert.Equal(ConnectionState.Closed, context.Database.GetDbConnection().State);
         // D03: exactly the approved persistence records (was "no entity types" in D02a).
         Assert.Equal(
-            new[] { "project_requirement_heads", "projects", "requirement_revisions", "users" },
+            ApprovedTables,
             context.Model.GetEntityTypes().Select(e => e.GetTableName()).OrderBy(t => t, StringComparer.Ordinal));
         // The committed, reviewed migration is discoverable but never applied at start-up: the connection above
         // is still closed after the host started, so nothing connected to (let alone migrated) the database.
         Assert.Equal(
-            new[] { InitialMigrationId, AuthorizationMigrationId },
+            new[] { InitialMigrationId, AuthorizationMigrationId, SessionSecurityMigrationId },
             context.Database.GetMigrations());
         Assert.All(factory.Logs.Entries, e => Assert.DoesNotContain(Secret, e.AllText, StringComparison.Ordinal));
     }

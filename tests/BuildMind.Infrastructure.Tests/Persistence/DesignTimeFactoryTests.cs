@@ -38,7 +38,8 @@ public sealed class DesignTimeFactoryTests
      new[]
      {
         PersistenceRegistrationTests.InitialMigrationId,
-        PersistenceRegistrationTests.AuthorizationMigrationId
+        PersistenceRegistrationTests.AuthorizationMigrationId,
+        PersistenceRegistrationTests.SessionSecurityMigrationId
      },
      context.Database.GetMigrations());
     }

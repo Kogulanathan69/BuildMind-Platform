@@ -1,4 +1,5 @@
 using BuildMind.API.Errors;
+using BuildMind.API.Security;
 using BuildMind.Application.Features.Auth.DTOs;
 using BuildMind.Application.Features.Auth.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -15,11 +16,11 @@ public sealed class AuthenticationEndpointModule
 
         auth.MapPost("/register", RegisterAsync)
             .AllowAnonymous()
-            .RequireRateLimiting("M1Authentication");
+            .RequireRateLimiting(RateLimitingConfiguration.AuthStrictPolicy);
 
         auth.MapPost("/login", LoginAsync)
             .AllowAnonymous()
-            .RequireRateLimiting("M1Authentication");
+            .RequireRateLimiting(RateLimitingConfiguration.AuthStrictPolicy);
     }
 
     private static async Task<IResult> RegisterAsync(

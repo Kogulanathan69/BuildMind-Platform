@@ -14,8 +14,10 @@ public sealed class ProvisionalPasswordRecoveryEndpointModule : IApiEndpointModu
     public void MapEndpoints(RouteGroupBuilder apiV1)
     {
         var recovery = apiV1.MapGroup("/auth");
-        recovery.MapPost("/forgot-password", ForgotAsync).AllowAnonymous();
-        recovery.MapPost("/reset-password", ResetAsync).AllowAnonymous();
+        recovery.MapPost("/forgot-password", ForgotAsync).AllowAnonymous()
+            .RequireRateLimiting(BuildMind.API.Security.RateLimitingConfiguration.AuthStrictPolicy);
+        recovery.MapPost("/reset-password", ResetAsync).AllowAnonymous()
+            .RequireRateLimiting(BuildMind.API.Security.RateLimitingConfiguration.AuthStrictPolicy);
     }
 
     private static async Task<IResult> ForgotAsync(

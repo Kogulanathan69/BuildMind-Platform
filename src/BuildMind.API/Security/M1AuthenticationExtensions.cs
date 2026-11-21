@@ -1,11 +1,9 @@
-using System.Threading.RateLimiting;
 using BuildMind.API.Routing;
 using BuildMind.Application.Features.Auth.Services;
 using BuildMind.Infrastructure.Identity;
 using BuildMind.Infrastructure.Persistence.Repositories.Identity;
 using BuildMind.Infrastructure.Persistence.Repositories.Projects;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.RateLimiting;
 
 namespace BuildMind.API.Security;
 
@@ -79,38 +77,8 @@ public static class M1AuthenticationExtensions
 
         builder.Services.AddAuthorization();
 
-        builder.Services.AddRateLimiter(limiter =>
-        {
-            limiter.RejectionStatusCode =
-                StatusCodes.Status429TooManyRequests;
-
-            limiter.AddPolicy("M1Authentication", context =>
-                RateLimitPartition.GetFixedWindowLimiter(
-                    partitionKey: context.Connection
-                        .RemoteIpAddress?.ToString() ?? "unknown",
-                    factory: _ =>
-                        new FixedWindowRateLimiterOptions
-                        {
-                            PermitLimit = 5,
-                            Window = TimeSpan.FromMinutes(1),
-                            QueueLimit = 0,
-                            AutoReplenishment = true
-                        }));
-
-            // Refresh is called routinely by every open client, so it gets its own, larger budget.
-            limiter.AddPolicy(RefreshTokenEndpointModule.RateLimitPolicy, context =>
-                RateLimitPartition.GetFixedWindowLimiter(
-                    partitionKey: context.Connection
-                        .RemoteIpAddress?.ToString() ?? "unknown",
-                    factory: _ =>
-                        new FixedWindowRateLimiterOptions
-                        {
-                            PermitLimit = 30,
-                            Window = TimeSpan.FromMinutes(1),
-                            QueueLimit = 0,
-                            AutoReplenishment = true
-                        }));
-        });
+        // Rate limiting is owned by M4 (S4-B, RateLimitingConfiguration): the single global limiter plus the
+        // auth-strict policy. M1 adds no limiter, policy or UseRateLimiter() of its own.
 
         // Profile and project features need the authenticated user, so they are registered only with JWT.
         builder.Services.AddM1Profiles();
@@ -142,21 +110,29 @@ public static class M1AuthenticationExtensions
                 LogoutAllEndpointModule>();
         }
 
+        // PROPOSAL (STEP 05 decision 7, not approved for activation): password recovery endpoints. Off unless
+        // Authentication:PasswordRecovery:Enabled; refused outside Development because no email delivery is approved.
+        // The sender never delivers and never records the token, so a Development run cannot leak reset tokens.
+        if (builder.Configuration.GetValue<bool>(PasswordRecoveryEnabledKey))
+        {
+            if (!builder.Environment.IsDevelopment())
+            {
+                throw new InvalidOperationException(
+                    "Password recovery activation is not approved: no email delivery has been approved.");
+            }
+
+            builder.Services.AddScoped<PasswordRecoveryService>();
+            builder.Services.AddSingleton<
+                BuildMind.Application.Features.Auth.Abstractions.IPasswordResetEmailSender,
+                NonDeliveringPasswordResetEmailSender>();
+            builder.Services.AddSingleton<
+                IApiEndpointModule,
+                ProvisionalPasswordRecoveryEndpointModule>();
+        }
+
         return true;
     }
 
-    /// <summary>
-    /// Authentication pipeline: JWT validation, then the per-request account-state check (disabled accounts and
-    /// revoked token versions), then authorization, then rate limits.
-    /// </summary>
-    public static WebApplication UseM1Authentication(this WebApplication app)
-    {
-        ArgumentNullException.ThrowIfNull(app);
-
-        app.UseAuthentication();
-        app.UseMiddleware<ActiveSessionMiddleware>();
-        app.UseAuthorization();
-        app.UseRateLimiter();
-        return app;
-    }
+    /// <summary>Proposal flag for the provisional recovery endpoints (default off; Development only).</summary>
+    public const string PasswordRecoveryEnabledKey = "Authentication:PasswordRecovery:Enabled";
 }

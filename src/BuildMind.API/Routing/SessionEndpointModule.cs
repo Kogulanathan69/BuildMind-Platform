@@ -37,15 +37,13 @@ public sealed class LogoutAllEndpointModule : IApiEndpointModule
 /// </summary>
 public sealed class RefreshTokenEndpointModule : IApiEndpointModule
 {
-    public const string RateLimitPolicy = "M1Session";
 
     public void MapEndpoints(RouteGroupBuilder apiV1)
     {
         var auth = apiV1.MapGroup("/auth").WithTags("Authentication");
 
         auth.MapPost("/refresh", RefreshAsync)
-            .AllowAnonymous()
-            .RequireRateLimiting(RateLimitPolicy);
+            .AllowAnonymous();
 
         auth.MapPost("/logout", LogoutAsync)
             .RequireAuthorization();

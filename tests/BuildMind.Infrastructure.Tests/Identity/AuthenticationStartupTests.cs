@@ -158,6 +158,13 @@ public sealed class AuthenticationStartupTests
             {
                 services.RemoveAll<IUserRepository>();
                 services.AddSingleton<IUserRepository>(Users);
+                // M1-02 per-request account-state check reads the same in-memory users (no database).
+                services.RemoveAll<BuildMind.Application.Features.Auth.Abstractions.IUserSecurityStateReader>();
+                services.RemoveAll<BuildMind.Application.Features.Auth.Abstractions.IUserSessionStore>();
+                services.RemoveAll<BuildMind.Application.Features.Auth.Abstractions.IRefreshTokenStore>();
+                services.AddSingleton<BuildMind.Application.Features.Auth.Abstractions.IUserSecurityStateReader>(Users);
+                services.AddSingleton<BuildMind.Application.Features.Auth.Abstractions.IUserSessionStore>(Users);
+                services.AddSingleton<BuildMind.Application.Features.Auth.Abstractions.IRefreshTokenStore, UnusedRefreshTokens>();
                 services.RemoveAll<BuildMindDbContext>();
                 services.AddScoped<BuildMindDbContext>(_ =>
                     throw new InvalidOperationException("Database access is forbidden in authentication startup tests."));
@@ -165,8 +172,33 @@ public sealed class AuthenticationStartupTests
         }
     }
 
-    internal sealed class MemoryUsers : IUserRepository
+    /// <summary>Refresh tokens are disabled in these hosts; any use is a test failure.</summary>
+    internal sealed class UnusedRefreshTokens : BuildMind.Application.Features.Auth.Abstractions.IRefreshTokenStore
     {
+        public Task CreateAsync(BuildMind.Application.Features.Auth.Abstractions.NewRefreshToken token, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Refresh tokens are disabled in this host.");
+
+        public Task<BuildMind.Application.Features.Auth.Abstractions.RefreshRotationResult> RotateAsync(string presentedTokenHash, Guid replacementId, string replacementTokenHash,
+            DateTimeOffset nowUtc, TimeSpan slidingLifetime, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Refresh tokens are disabled in this host.");
+
+        public Task<bool> RevokeFamilyAsync(string presentedTokenHash, Guid userId, DateTimeOffset nowUtc, string reason, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Refresh tokens are disabled in this host.");
+    }
+
+    internal sealed class MemoryUsers : IUserRepository, BuildMind.Application.Features.Auth.Abstractions.IUserSessionStore
+    {
+        public Task<BuildMind.Application.Features.Auth.Abstractions.UserSecurityState?> GetAsync(Guid userId, CancellationToken cancellationToken) =>
+            Task.FromResult(_users.Values.SingleOrDefault(user => user.Id == userId) is { } user
+                ? new BuildMind.Application.Features.Auth.Abstractions.UserSecurityState(user.IsActive, user.TokenVersion)
+                : null);
+
+        public Task<bool> RevokeAllSessionsAsync(Guid userId, DateTimeOffset nowUtc, string reason, CancellationToken cancellationToken) =>
+            Task.FromResult(false);
+
+        public Task<bool> DisableAsync(Guid userId, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
+            Task.FromResult(false);
+
         private readonly ConcurrentDictionary<string, User> _users = new(StringComparer.Ordinal);
 
         public int Count => _users.Count;

@@ -48,6 +48,9 @@ public sealed class OwnerScopedStartupTests
     public async Task ProjectCrud_IsOwnerScopedAndRejectsStaleRevision()
     {
         await using var startup = new AuthenticationStartupTests.AuthFactory();
+        // M1-02 fail-closed session check: a token is only honoured for an existing, active user.
+        await startup.Users.AddAsync(ProfileEndpointTests.Owner, default);
+        await startup.Users.AddAsync(ProfileEndpointTests.Other, default);
         await using var factory = AddTestModules(startup);
         using var owner = CreateClient(factory, ProfileEndpointTests.Owner);
         using var other = CreateClient(factory, ProfileEndpointTests.Other);
@@ -79,6 +82,9 @@ public sealed class OwnerScopedStartupTests
     public async Task ProfileReadAndUpdate_UseJwtSubjectAndKeepProtectedFields()
     {
         await using var startup = new AuthenticationStartupTests.AuthFactory();
+        // M1-02 fail-closed session check: a token is only honoured for an existing, active user.
+        await startup.Users.AddAsync(ProfileEndpointTests.Owner, default);
+        await startup.Users.AddAsync(ProfileEndpointTests.Other, default);
         await using var factory = AddTestModules(startup);
         using var owner = CreateClient(factory, ProfileEndpointTests.Owner);
         using var other = CreateClient(factory, ProfileEndpointTests.Other);
@@ -119,8 +125,7 @@ public sealed class OwnerScopedStartupTests
     private static WebApplicationFactory<Program> AddTestModules(WebApplicationFactory<Program> startup) =>
         startup.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
-            services.AddSingleton<IApiEndpointModule, ProjectEndpointModule>();
-            services.AddSingleton<IApiEndpointModule, ProfileEndpointModule>();
+            // Profile/Project modules and services are registered by AddM1AuthenticationApi (M1-01); only the stores are replaced.
             services.AddScoped<ProjectService>();
             services.AddScoped<ProfileService>();
             services.AddSingleton<IProjectRepository>(new ProjectHttpIntegrationTests.InMemoryProjectRepository([]));

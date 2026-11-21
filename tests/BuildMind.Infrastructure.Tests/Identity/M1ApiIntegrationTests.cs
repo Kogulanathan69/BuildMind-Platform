@@ -47,7 +47,7 @@ public sealed class M1ApiIntegrationTests
     };
 
     internal static StartupSettingsApiFactory CreateFactory(
-        InMemoryM1Store store, Action<Dictionary<string, string?>>? settings = null) =>
+        InMemoryM1Store store, Action<Dictionary<string, string?>>? settings = null, Action<IServiceCollection>? extra = null) =>
         new("Development", With(AuthSettings(), settings), services =>
         {
             services.RemoveAll<IUserRepository>();
@@ -62,6 +62,7 @@ public sealed class M1ApiIntegrationTests
             services.AddSingleton<IUserSessionStore>(store);
             services.AddSingleton<IUserSecurityStateReader>(store);
             services.AddSingleton<IRefreshTokenStore>(store);
+            extra?.Invoke(services);
         });
 
     private static Dictionary<string, string?> With(Dictionary<string, string?> values, Action<Dictionary<string, string?>>? change)

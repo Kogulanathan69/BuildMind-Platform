@@ -1461,6 +1461,7 @@ Run("GVR-17 initial and final freshness exceptions are classified", () =>
 });
 
 CandidatePreviewContractScenarios.Register(Run);
+RevisionHistoryContractScenarios.Register(Run);
 EditValidationApplicationFacadeContractScenarios.Register(Run);
 TrustedCandidateActionFacadeContractScenarios.Register(Run);
 CrossMemberContractCompatibilityScenarios.Register(Run);
@@ -1471,6 +1472,7 @@ F02SecurityContractScenarios.Register(Run);
 MutationFingerprintContractScenarios.Register(Run);
 AtomicPlanMutationContractScenarios.Register(Run);
 AtomicPlanMutationConsumerContractScenarios.Register(Run);
+FinalPlanConfirmationJsonSecurityContractScenarios.Register(Run);
 DiagnosticContractScenarios.Register(Run);
 PersistenceContractScenarios.Register(Run);
 AdvancedGeometryContractScenarios.Register(Run);

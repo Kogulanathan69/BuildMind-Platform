@@ -218,9 +218,14 @@ public sealed class ProjectAuthorizationLiveTests
         }
 
         await using var context = Context(db);
-        var result = await new ProjectOwnerAuthorizationPort(context).AuthorizeOwnerAsync(projectId, ownerId, default);
-        Assert.Equal(ProjectAuthorizationStatus.Denied, result.Status);
-        Assert.Null(result.Snapshot);
+        IProjectAuthorizationPort[] ports = [new ProjectOwnerAuthorizationPort(context), new ProjectAuthorizationReader(context)];
+        foreach (var port in ports)
+        {
+            var denied = await port.AuthorizeOwnerAsync(projectId, Guid.NewGuid(), default);
+            Assert.Equal(ProjectAuthorizationStatus.Denied, denied.Status);
+            Assert.Null(denied.Snapshot);
+            await Assert.ThrowsAsync<InvalidDataException>(() => port.AuthorizeOwnerAsync(projectId, ownerId, default));
+        }
     }
 
     private static BuildMindDbContext Context(DisposableMySqlDatabase db)

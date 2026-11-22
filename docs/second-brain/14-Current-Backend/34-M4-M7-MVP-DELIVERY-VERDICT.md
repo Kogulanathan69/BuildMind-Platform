@@ -130,3 +130,5 @@ Tests: `RegulationRetrievalEndpointTests`.
   - 503 on RAG failure;
   - per-user expensive limit 429;
   - refusals without authentication or RAG.
+- **Single registration (fail closed):** both registration paths go through one guard. A second registration (same path twice, or isolated + flag path) is refused at start-up rather than silently ignored, because a duplicate module would map the route twice.
+- **Production/Staging with the flag on refuse start-up:** with authentication requested, the Development-only sign-in guard refuses; without it, the M7 guard refuses. Both are covered by tests.

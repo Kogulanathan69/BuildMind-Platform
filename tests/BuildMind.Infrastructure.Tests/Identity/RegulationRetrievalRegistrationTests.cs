@@ -9,6 +9,9 @@ using BuildMind.Infrastructure.Tests.Support;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using BuildMind.API.Routing;
 using Xunit;
 
 namespace BuildMind.Infrastructure.Tests.Identity;
@@ -151,6 +154,68 @@ public sealed class RegulationRetrievalRegistrationTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second);
     }
 
+    [Theory]
+    [InlineData("Production", "true", "Authentication activation is not approved")]
+    [InlineData("Production", "false", "requires end-user authentication")]
+    [InlineData("Staging", "true", "Authentication activation is not approved")]
+    [InlineData("Staging", "false", "requires end-user authentication")]
+    public void Enabled_flag_refuses_startup_outside_development(string environment, string authentication, string reason)
+    {
+        // Real composition root. With authentication requested, the Development-only sign-in guard refuses first;
+        // without it, the M7 guard refuses. Either way no host starts and no endpoint is exposed.
+        var settings = new Dictionary<string, string?>
+        {
+            [RegulationRetrievalFeatureRegistration.EnabledKey] = "true",
+            ["Authentication:Enabled"] = authentication,
+        };
+        RagOn(settings);
+        using var factory = new StartupSettingsApiFactory(environment, settings);
+
+        var failure = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+        Assert.Contains(reason, failure.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Registering_through_the_flag_path_twice_is_refused()
+    {
+        var services = new ServiceCollection();
+        var configuration = Configuration(FlagOn, RagOn);
+        Assert.True(services.AddRegulationRetrievalFeature(configuration, authenticationEnabled: true));
+
+        var error = Assert.Throws<InvalidOperationException>(() => services.AddRegulationRetrievalFeature(configuration, authenticationEnabled: true));
+        Assert.Contains("already registered", error.Message, StringComparison.Ordinal);
+        Assert.Single(ModuleRegistrations(services));
+    }
+
+    [Fact]
+    public void Mixing_the_isolated_and_flag_paths_is_refused_in_either_order()
+    {
+        var configuration = Configuration(FlagOn, RagOn);
+
+        var isolatedFirst = new ServiceCollection();
+        isolatedFirst.AddIsolatedRegulationRetrievalFeature(new TestEnvironment("Testing"));
+        Assert.Throws<InvalidOperationException>(() => isolatedFirst.AddRegulationRetrievalFeature(configuration, authenticationEnabled: true));
+        Assert.Single(ModuleRegistrations(isolatedFirst));
+
+        var flagFirst = new ServiceCollection();
+        flagFirst.AddRegulationRetrievalFeature(configuration, authenticationEnabled: true);
+        Assert.Throws<InvalidOperationException>(() => flagFirst.AddIsolatedRegulationRetrievalFeature(new TestEnvironment("Testing")));
+        Assert.Single(ModuleRegistrations(flagFirst));
+    }
+
+    [Fact]
+    public void A_module_registered_as_an_instance_is_detected()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IApiEndpointModule>(new RegulationRetrievalEndpointModule());
+
+        Assert.Throws<InvalidOperationException>(() => services.AddRegulationRetrievalFeature(Configuration(FlagOn, RagOn), authenticationEnabled: true));
+        Assert.Single(ModuleRegistrations(services));
+    }
+
+    private static IEnumerable<ServiceDescriptor> ModuleRegistrations(IServiceCollection services) =>
+        services.Where(d => d.ServiceType == typeof(IApiEndpointModule));
+
     private static void FlagOn(Dictionary<string, string?> settings) =>
         settings[RegulationRetrievalFeatureRegistration.EnabledKey] = "true";
 
@@ -215,5 +280,13 @@ public sealed class RegulationRetrievalRegistrationTests
                     "Synthetic excerpt.", 2.5, PassageEvidenceStatus.EvidenceCandidate, [])],
                 []);
         }
+    }
+
+    private sealed class TestEnvironment(string name) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = name;
+        public string ApplicationName { get; set; } = "BuildMind.Tests";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 }

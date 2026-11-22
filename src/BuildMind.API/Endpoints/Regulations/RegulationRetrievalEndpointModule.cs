@@ -239,7 +239,7 @@ public static class RegulationRetrievalFeatureRegistration
             throw new InvalidOperationException($"{EnabledKey} requires the internal RAG service ({RagEnabledKey}).");
         }
 
-        services.AddSingleton<IApiEndpointModule, RegulationRetrievalEndpointModule>();
+        RegisterModuleOnce(services);
         return true;
     }
 
@@ -257,7 +257,25 @@ public static class RegulationRetrievalFeatureRegistration
                 "Regulation retrieval registration is restricted to isolated Testing hosts pending contract approval and M1 authentication.");
         }
 
-        services.AddSingleton<IApiEndpointModule, RegulationRetrievalEndpointModule>();
+        RegisterModuleOnce(services);
         return services;
+    }
+
+    /// <summary>
+    /// Fail closed on double registration: two copies of the module would map the same route twice and every request
+    /// would fail with an ambiguous match. A second registration is a composition error, so it is refused loudly at
+    /// start-up instead of being silently ignored.
+    /// </summary>
+    private static void RegisterModuleOnce(IServiceCollection services)
+    {
+        if (services.Any(descriptor => descriptor.ServiceType == typeof(IApiEndpointModule)
+                && (descriptor.ImplementationType == typeof(RegulationRetrievalEndpointModule)
+                    || descriptor.ImplementationInstance is RegulationRetrievalEndpointModule)))
+        {
+            throw new InvalidOperationException(
+                "The regulation retrieval endpoint module is already registered; use exactly one registration path.");
+        }
+
+        services.AddSingleton<IApiEndpointModule, RegulationRetrievalEndpointModule>();
     }
 }

@@ -212,13 +212,16 @@ public sealed class RevisionHistoryHttpMySqlTests
     public async Task RH_MYSQL_HTTP_09_command_timeout_classification_maps_to_504()
     {
         await using var scenario = await Scenario.CreateAsync();
-        await using var host = await scenario.CreateHostAsync(interceptor: new CommandTimeoutInterceptor());
+        var interceptor = new CommandTimeoutInterceptor();
+        await using var host = await scenario.CreateHostAsync(interceptor: interceptor);
 
         using var requestLimit = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         using var response = await host.Client.GetAsync(scenario.HistoryRoute, requestLimit.Token);
         var body = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.GatewayTimeout, response.StatusCode);
+        Assert.Equal(1, interceptor.InjectionCount);
+        Assert.False(requestLimit.IsCancellationRequested);
         AssertNoProtectedPayload(body);
         // MySQL lock-wait timeout 1205 is intentionally classified as unavailable/503, not command timeout/504.
     }
@@ -236,7 +239,8 @@ public sealed class RevisionHistoryHttpMySqlTests
         await interceptor.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await cancellation.CancelAsync();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await request.WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.True(interceptor.CancellationObserved);
     }
 
@@ -255,8 +259,7 @@ public sealed class RevisionHistoryHttpMySqlTests
         using var response = await host.Client.GetAsync(scenario.HistoryRoute);
         var body = await response.Content.ReadAsStringAsync();
 
-        Assert.NotEqual(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains(response.StatusCode, new[] { HttpStatusCode.NotFound, HttpStatusCode.InternalServerError });
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         AssertNoProtectedPayload(body);
     }
 
@@ -558,13 +561,16 @@ public sealed class RevisionHistoryHttpMySqlTests
     {
         private int injected;
 
+        public int InjectionCount => Volatile.Read(ref injected);
+
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
             DbCommand command,
             CommandEventData eventData,
             InterceptionResult<DbDataReader> result,
             CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.Contains("FROM `projects`", StringComparison.OrdinalIgnoreCase) && Interlocked.CompareExchange(ref injected, 1, 0) == 0)
+            if (command.CommandText.Contains("FROM `projects`", StringComparison.OrdinalIgnoreCase) &&
+                Interlocked.CompareExchange(ref injected, 1, 0) == 0)
             {
                 // Execute a real bounded MySQL command. It cannot complete before CommandTimeout, so the provider
                 // supplies the timeout exception consumed by the production classifier. This is not error 1205.

@@ -206,3 +206,90 @@ No M2 change to M6-owned files, M3 authoritative contracts, shared bootstrap, de
 5. M4 coordinates persistence and immutable revision identity decisions.
 6. M2/M6/M4 resolve the provisional DTO, calculation CRS, coordinate frame and tolerances.
 7. Shared contract publication, D05 authorization and production activation remain subject to the required decisions and approvals.
+
+## 11. M6 Source-Level Compatibility Findings and V2 Proposal
+
+**Status:** M2 proposal only — shared contract approval pending
+**Review basis:** M6 read-only source-level review, 2026-11-22
+
+### 11.1 Confirmed Compatibility Findings
+
+1. M2 currently preserves source coordinates and CRS, calculates geometry in an explicitly selected projected CRS, and produces EPSG:4326 GeoJSON.
+2. M6 `MetricLand` expects a `localCartesian` coordinate system with metre units, an explicit origin, X direction `right`, and Y direction `up`.
+3. M6 `parcel.py` reads `coordinateSystem.origin` and checks its magnitude against a coordinate limit. The inspected footprint code does not show an origin-offset transformation.
+4. M6 setback evidence uses positional `parcelEdgeIndex` values. `validate_confirmed_parcel` preserves the supplied exterior edge order when constructing parcel edges.
+5. M2 ring orientation normalization can change the relationship between input vertex positions and edge indices. Therefore, direct positional edge-index handoff is not yet proven safe.
+6. M6 binds confirmed parcel geometry to `projectId` and `landRevisionId`. M2's current CRS result does not yet provide the complete M6 handoff contract.
+
+### 11.2 Coordinate Frame Proposal
+
+- Retain EPSG:4326 GeoJSON as the geographic interchange representation.
+- Retain the original source CRS and source coordinates.
+- Continue metric geometry validation and calculations in an explicitly selected projected CRS with metre units.
+- Define a separately approved conversion from projected coordinates into M6 `localCartesian`.
+- The conversion must specify the origin, axis directions, units, and exact coordinate relationship. Do not assume that origin is subtracted or that projected coordinates can be passed directly.
+- Record the source CRS, calculation CRS, local frame definition, and transformation provenance.
+- Do not publish or implement a shared conversion formula until M6 confirms the intended origin semantics.
+
+### 11.3 Parcel Edge Identity Proposal
+
+- Do not assume positional edge indices remain stable after ring orientation normalization or start-vertex changes.
+- Prefer stable parcel-edge identifiers linked to the physical boundary segments.
+- If stable identifiers are not supported, define and test an explicit verified remapping between the original parcel edges and normalized edges.
+- Preserve the original edge order and source geometry as evidence.
+- M6 must confirm how setback evidence will resolve to the same physical parcel edge after normalization.
+
+### 11.4 Revision and Provenance Proposal
+
+The eventual handoff should bind geometry and validation evidence to:
+
+- `ProjectId`
+- `LandRevisionId`
+- A versioned geometry contract
+- Original source CRS and source geometry
+- Calculation CRS and metric geometry
+- Approved local Cartesian frame metadata
+- Transformation provenance and validation diagnostics
+- Stable parcel-edge identity or verified edge remapping
+
+M6 candidate/layout provenance and M3 Mutation Fingerprint V1 must remain governed by their respective owners. This proposal does not redefine either contract.
+
+### 11.5 Joint Compatibility Fixture Proposal
+
+M2 proposes that M2/M6 agree on one synthetic fixture before shared integration:
+
+- An asymmetric geographic polygon with one interior hole.
+- An explicit projected calculation CRS suitable for the fixture.
+- A non-zero local origin with an explicitly agreed coordinate convention.
+- Source, projected, and local-frame representations retained together.
+- Independently verified expected transformed coordinates once an approved PyProj runtime is available.
+- Stable identities for exterior parcel edges.
+- Unequal setback values assigned to named physical edges.
+- Expected area and perimeter with an agreed precision policy.
+- Matching and mismatched project/land revision examples.
+- Tests covering ring orientation changes and start-vertex changes without changing physical edge identity.
+
+No numeric transformation result or universal tolerance is asserted by this proposal.
+
+### 11.6 Decisions Still Required
+
+| Decision | Required owner(s) | Status |
+|---|---|---|
+| Meaning and application of local origin | M6, M2 | Pending |
+| Projected-to-local coordinate mapping | M6, M2 | Pending |
+| Coordinate precision and transformation tolerance | M6, M2 | Pending |
+| Stable parcel-edge identity or remapping | M6, M2, M3 | Pending |
+| Confirmed land revision binding and persistence | M4, M6 | Pending |
+| Final versioned handoff DTO and diagnostics | M2, M6, M4 | Pending |
+| Joint synthetic fixture acceptance | M2, M6 | Pending |
+| Real PyProj runtime verification | M2, approved environment | Blocked |
+
+### 11.7 Integration Gate
+
+The findings above establish conditional compatibility at the geometry level, not direct DTO compatibility.
+
+M2's current projected metric geometry must not be passed directly as M6 `localCartesian` geometry without an agreed and verified conversion. Positional parcel-edge mapping must not be assumed safe without stable identity or verified remapping.
+
+This V2 proposal authorizes no shared code changes, DTO publication, dependency changes, production activation, protected-branch merge, or D05 implementation.
+
+**Current decision:** Isolated D04 development may continue. Shared integration remains NO-GO pending joint contract and fixture approval, real PyProj runtime evidence, and the required owner acceptance.

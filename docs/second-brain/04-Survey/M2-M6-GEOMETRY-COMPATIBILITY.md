@@ -64,6 +64,17 @@ Current CRS implementation status:
 
 Current local evidence: 14 CRS tests passed, including one mocked transformation-path test; the full Python service suite reported 890 passed and 1 warning; Python compile check passed. Real PyProj runtime transformation remains unverified. These results do not prove real PyProj transformation behavior or shared-contract acceptance.
 
+Latest local test evidence (2026-11-22):
+
+- CRS test file: 20 passed.
+- Combined land geometry and CRS tests: 32 passed.
+- Full Python service regression suite: 943 passed, 1 warning.
+- `git diff --check` reported no whitespace errors in the CRS test file; Git displayed only an LF-to-CRLF line-ending notice.
+- Six additional mocked CRS tests cover unsupported source CRS, geographic calculation CRS, non-metre calculation CRS, transformer failure, non-finite transformed coordinates, and hole preservation through transformation.
+- Real PyProj runtime transformation remains blocked by Windows Application Control. Mocked tests do not replace real runtime verification.
+- These results do not establish M6 contract approval or authorize shared integration.
+
+
 ## 4. Proposed M2-to-M6 Geometry DTO
 
 **Status: PROVISIONAL — for isolated compatibility analysis only.**

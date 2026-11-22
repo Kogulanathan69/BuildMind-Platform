@@ -214,7 +214,8 @@ public sealed class RevisionHistoryHttpMySqlTests
         await using var scenario = await Scenario.CreateAsync();
         await using var host = await scenario.CreateHostAsync(interceptor: new CommandTimeoutInterceptor());
 
-        using var response = await host.Client.GetAsync(scenario.HistoryRoute);
+        using var requestLimit = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        using var response = await host.Client.GetAsync(scenario.HistoryRoute, requestLimit.Token);
         var body = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.GatewayTimeout, response.StatusCode);
@@ -555,13 +556,15 @@ public sealed class RevisionHistoryHttpMySqlTests
 
     private sealed class CommandTimeoutInterceptor : DbCommandInterceptor
     {
+        private int injected;
+
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
             DbCommand command,
             CommandEventData eventData,
             InterceptionResult<DbDataReader> result,
             CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.Contains("FROM `projects`", StringComparison.OrdinalIgnoreCase))
+            if (command.CommandText.Contains("FROM `projects`", StringComparison.OrdinalIgnoreCase) && Interlocked.CompareExchange(ref injected, 1, 0) == 0)
             {
                 // Execute a real bounded MySQL command. It cannot complete before CommandTimeout, so the provider
                 // supplies the timeout exception consumed by the production classifier. This is not error 1205.

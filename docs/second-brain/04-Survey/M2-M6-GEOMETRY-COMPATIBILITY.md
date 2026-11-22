@@ -50,17 +50,19 @@ Current validator characteristics:
 - Checks polygon topology and invalid geometry.
 - Calculates area in square metres and perimeter in metres, assuming the input frame is metric.
 
-Current limitations:
+Current CRS implementation status:
 
-- No source CRS parsing or preservation contract.
-- No CRS transformation.
-- No projected calculation CRS selection.
-- No exterior/interior orientation normalization.
-- No WGS84 GeoJSON output.
-- No ProjectId or LandRevisionId binding.
-- No parcel-edge identity or exclusion semantics.
+- Explicit source and calculation CRS inputs are required.
+- PyProj CRS parsing and transformation code is implemented in `crs.py`.
+- `always_xy=True`, `allow_ballpark=False` and `only_best=True` are configured.
+- Projected calculation CRS must use metres.
+- Source coordinates and source CRS metadata are retained in the result.
+- Metric geometry validation and exterior/interior orientation normalization are implemented.
+- WGS84 GeoJSON output code is implemented in longitude/latitude order.
+- Actual PyProj runtime transformations remain unverified because Windows Application Control blocks a native dependency DLL.
+- ProjectId/LandRevisionId binding, parcel-edge identity and exclusion semantics remain unresolved.
 
-Previously reported results: 10 focused tests and 874 Python regression tests passed before CRS implementation. These are historical pre-CRS results and must not be treated as CRS acceptance evidence.
+Current local evidence: 14 CRS tests passed, including one mocked transformation-path test; the full Python service suite reported 890 passed and 1 warning; Python compile check passed. Real PyProj runtime transformation remains unverified. These results do not prove real PyProj transformation behavior or shared-contract acceptance.
 
 ## 4. Proposed M2-to-M6 Geometry DTO
 
@@ -186,9 +188,9 @@ No M2 change to M6-owned files, M3 authoritative contracts, shared bootstrap, de
 | Approved CRS conventions documented | Complete |
 | Existing M2 validator documented | Complete |
 | Proposed DTO documented | Provisional |
-| CRS transformation implementation | Blocked by environment |
-| Ring orientation implementation | Pending |
-| WGS84 GeoJSON implementation | Pending |
+| CRS transformation code | Implemented; runtime verification blocked by IT environment |
+| Ring orientation code | Implemented; runtime verification pending |
+| WGS84 GeoJSON code | Implemented; runtime verification pending |
 | Precision/tolerance decisions | Unresolved |
 | Parcel and revision binding | Unresolved |
 | M6 compatibility verification | Pending |
@@ -197,9 +199,10 @@ No M2 change to M6-owned files, M3 authoritative contracts, shared bootstrap, de
 
 ## 10. Next Actions
 
-1. M2 prepares independent synthetic fixtures and contract documentation.
-2. M6 compares the proposal with existing D02/D03/D04 coordinate assumptions.
-3. M4 coordinates persistence and immutable revision identity decisions.
-4. IT provides an approved environment for PyProj runtime verification.
-5. M2 and M6 record compatibility findings and exact test evidence.
-6. Shared contract publication and production activation remain subject to the required joint decisions and approvals.
+1. M2 completes mocked transformation-path tests while the approved PyProj runtime environment is pending.
+2. IT provides an approved environment for real PyProj runtime verification.
+3. M2 runs focused real transformation tests and the full Python regression suite in that environment.
+4. M6 verifies compatibility with its D02/D03/D04 coordinate assumptions.
+5. M4 coordinates persistence and immutable revision identity decisions.
+6. M2/M6/M4 resolve the provisional DTO, calculation CRS, coordinate frame and tolerances.
+7. Shared contract publication, D05 authorization and production activation remain subject to the required decisions and approvals.

@@ -155,3 +155,75 @@ def test_square_metre_is_accepted_for_reported_area():
     )
     assert revision.reported_area == 120.0
     assert revision.reported_area_unit == "m2"
+
+def test_survey_extraction_preserves_lot_reference_and_source():
+    from uuid import uuid4
+
+    from app.survey.contracts import (
+        ExtractedTextValue,
+        SourceReference,
+        SurveyExtraction,
+    )
+
+    file_id = uuid4()
+    extraction = SurveyExtraction(
+        extraction_id=uuid4(),
+        file_id=file_id,
+        status="COMPLETED",
+        lot_reference=ExtractedTextValue(
+            value="Lot 12",
+            source=SourceReference(
+                file_id=file_id,
+                page_number=2,
+                reference_text="Lot No: 12",
+            ),
+        ),
+    )
+
+    assert extraction.lot_reference.value == "Lot 12"
+    assert extraction.lot_reference.source.page_number == 2
+
+
+def test_survey_extraction_preserves_reported_area_and_unit():
+    from uuid import uuid4
+
+    from app.survey.contracts import (
+        ExtractedArea,
+        SourceReference,
+        SurveyExtraction,
+    )
+
+    file_id = uuid4()
+    extraction = SurveyExtraction(
+        extraction_id=uuid4(),
+        file_id=file_id,
+        status="COMPLETED",
+        reported_area=ExtractedArea(
+            value=10.5,
+            unit="m2",
+            source=SourceReference(
+                file_id=file_id,
+                page_number=3,
+                reference_text="Extent: 10.5 m2",
+            ),
+        ),
+    )
+
+    assert extraction.reported_area.value == 10.5
+    assert extraction.reported_area.unit == "m2"
+    assert extraction.reported_area.source.page_number == 3
+
+
+def test_survey_extraction_allows_missing_lot_and_area():
+    from uuid import uuid4
+
+    from app.survey.contracts import SurveyExtraction
+
+    extraction = SurveyExtraction(
+        extraction_id=uuid4(),
+        file_id=uuid4(),
+        status="NEEDS_REVIEW",
+    )
+
+    assert extraction.lot_reference is None
+    assert extraction.reported_area is None

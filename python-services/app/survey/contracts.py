@@ -60,6 +60,22 @@ class ExtractedMeasurement(SurveyContract):
     review_status: ReviewStatus = "UNREVIEWED"
 
 
+class ExtractedTextValue(SurveyContract):
+    """A text value extracted from a source document."""
+
+    value: str = Field(min_length=1, max_length=100)
+    source: SourceReference
+    review_status: ReviewStatus = "UNREVIEWED"
+
+
+class ExtractedArea(SurveyContract):
+    """A source-reported land area, not a calculated area."""
+
+    value: FiniteMeasurement = Field(gt=0)
+    unit: AreaUnit
+    source: SourceReference
+    review_status: ReviewStatus = "UNREVIEWED"
+
 
 class SurveyExtraction(SurveyContract):
     """Extraction state and evidence produced from a survey document."""
@@ -68,6 +84,8 @@ class SurveyExtraction(SurveyContract):
     file_id: UUID
     status: ExtractionStatus
     measurements: list[ExtractedMeasurement] = Field(default_factory=list)
+    lot_reference: ExtractedTextValue | None = None
+    reported_area: ExtractedArea | None = None
     diagnostics: list[str] = Field(default_factory=list)
     completed_at_utc: str | None = Field(default=None, max_length=40)
 
@@ -97,6 +115,3 @@ class LandBoundaryRevision(SurveyContract):
     reported_area_unit: AreaUnit
     source_file_ids: list[UUID] = Field(default_factory=list)
     review_status: ReviewStatus = "UNREVIEWED"
-
-
-

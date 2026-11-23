@@ -140,6 +140,8 @@ public sealed class AiEditOrchestrationService(
                 "The AI edit proposal was rejected.",
                 command.CorrelationId);
 
+        if (proposal.Diagnostics is null || proposal.Diagnostics.Any(diagnostic => diagnostic is null))
+            return InvalidProposal(command.CorrelationId);
         if (proposal.Commands is null || proposal.Commands.Count != 1 || proposal.Commands[0] is null)
             return InvalidProposal(command.CorrelationId);
         var proposedCommand = proposal.Commands[0];

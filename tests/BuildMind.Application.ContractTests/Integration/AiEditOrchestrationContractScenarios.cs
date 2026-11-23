@@ -150,6 +150,18 @@ internal static class AiEditOrchestrationContractScenarios
             }
         });
 
+        run("AI edit null diagnostic collection and entries fail closed", () =>
+        {
+            foreach (var mode in new[] { ProposalMode.NullDiagnostics, ProposalMode.NullDiagnostic })
+            {
+                var scenario = new Scenario { ProposalMode = mode };
+                Check(scenario.Execute().Status == AiEditOrchestrationStatus.ProposalInvalid,
+                    $"Invalid proposal diagnostics {mode} were accepted.");
+                Check(scenario.ComputeCalls == 0 && scenario.Persistence.CandidateCount == 0,
+                    "Malformed proposal diagnostics reached compute or candidate persistence.");
+            }
+        });
+
         run("AI edit unsupported command invalid identifiers and payload fail before compute", () =>
         {
             foreach (var mode in new[]
@@ -442,6 +454,8 @@ internal static class AiEditOrchestrationContractScenarios
         Empty,
         Multiple,
         NullCommand,
+        NullDiagnostics,
+        NullDiagnostic,
         UnsupportedCommand,
         InvalidPayload,
         EmptyCommandId,
@@ -591,7 +605,13 @@ internal static class AiEditOrchestrationContractScenarios
                 ProposalMode.EmptyTargetId => [CommandWithIdentifiers(Guid.NewGuid(), Guid.NewGuid(), Guid.Empty)],
                 _ => [ValidCommand()]
             };
-            return new AiEditProposal(ProposalStatus, commands, [diagnostic]);
+            IReadOnlyList<PlanEditDiagnosticDto> diagnostics = ProposalMode switch
+            {
+                ProposalMode.NullDiagnostics => null!,
+                ProposalMode.NullDiagnostic => [null!],
+                _ => [diagnostic]
+            };
+            return new AiEditProposal(ProposalStatus, commands, diagnostics);
         }
 
         private static PlanEditCommandDto ValidCommand() =>

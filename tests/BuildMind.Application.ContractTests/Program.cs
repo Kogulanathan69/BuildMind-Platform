@@ -1478,6 +1478,7 @@ DiagnosticContractScenarios.Register(Run);
 PersistenceContractScenarios.Register(Run);
 AdvancedGeometryContractScenarios.Register(Run);
 AiEditOrchestrationContractScenarios.Register(Run);
+AiEditApplicationFacadeContractScenarios.Register(Run);
 
 if (failures.Count > 0)
 {

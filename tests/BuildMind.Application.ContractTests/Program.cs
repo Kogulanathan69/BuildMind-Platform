@@ -1473,6 +1473,8 @@ MutationFingerprintContractScenarios.Register(Run);
 AtomicPlanMutationContractScenarios.Register(Run);
 AtomicPlanMutationConsumerContractScenarios.Register(Run);
 FinalPlanConfirmationJsonSecurityContractScenarios.Register(Run);
+FinalPlanConfirmationCriticalValidationContractScenarios.Register(Run);
+FinalPlanConfirmationApplicationFacadeContractScenarios.Register(Run);
 MySqlAdapterPreparationContractScenarios.Register(Run);
 DiagnosticContractScenarios.Register(Run);
 PersistenceContractScenarios.Register(Run);

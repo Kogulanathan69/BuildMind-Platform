@@ -1,7 +1,8 @@
-﻿import pytest
+﻿
+import pytest
 from pydantic import ValidationError
 
-from app.geometry.land.location import LandLocation
+from app.geometry.land.location import LandLocation, LandLocationInput
 
 
 def test_missing_location_has_explicit_status():
@@ -39,6 +40,7 @@ def test_verified_location_requires_name_and_coordinates():
     with pytest.raises(ValidationError):
         LandLocation(source="GEOCODER_VERIFIED")
 
+
 def test_locality_requires_explicit_source():
     with pytest.raises(ValidationError):
         LandLocation(locality="Jaffna")
@@ -47,3 +49,35 @@ def test_locality_requires_explicit_source():
 def test_source_without_location_data_is_rejected():
     with pytest.raises(ValidationError):
         LandLocation(source="USER_SELECTED")
+
+
+def test_customer_cannot_claim_geocoder_verified():
+    with pytest.raises(ValidationError):
+        LandLocationInput(
+            locality="Jaffna",
+            source="GEOCODER_VERIFIED",
+            longitude=80.0,
+            latitude=9.7,
+        )
+
+
+def test_user_input_converts_to_unverified_location():
+    user_input = LandLocationInput(
+        locality="Jaffna",
+        source="USER_SELECTED",
+        longitude=80.0,
+        latitude=9.7,
+    )
+
+    location = user_input.to_land_location()
+
+    assert location.source == "USER_SELECTED"
+    assert location.status == "USER_PROVIDED"
+
+
+def test_internal_verified_location_requires_complete_data():
+    with pytest.raises(ValidationError):
+        LandLocation(
+            locality="Jaffna",
+            source="GEOCODER_VERIFIED",
+        )

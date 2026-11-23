@@ -52,6 +52,7 @@ jobs:
             ${{ runner.temp }}/rh09-public/source.txt
             ${{ runner.temp }}/rh09-public/tls.json
             ${{ runner.temp }}/rh09-public/test.json
+            ${{ runner.temp }}/rh09-public/failure.json
             ${{ runner.temp }}/rh09-public/rh09.sanitized.trx
             ${{ runner.temp }}/rh09-public/cleanup.json
           retention-days: 7

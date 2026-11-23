@@ -173,6 +173,11 @@ def sanitize_trx():
     ET.SubElement(results, f"{{{ns}}}UnitTestResult",
                   {"testName": FQN, "outcome": outcome, "duration": duration})
     ET.ElementTree(clean).write(PUBLIC / "rh09.sanitized.trx", encoding="utf-8", xml_declaration=True)
+    if outcome == "Failed":
+        failure = row.find(".//{*}ErrorInfo/{*}Message")
+        message = failure.text if failure is not None else None
+        match = re.search(r"(?m)^\s*(?:[\w]+\.)*([A-Za-z_][A-Za-z_0-9]*(?:Exception|Error))\s*:", message or "")
+        record("failure", {"exception_type": match.group(1) if match else "UNKNOWN"})
     return outcome.upper()
 
 

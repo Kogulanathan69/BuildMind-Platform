@@ -1,10 +1,10 @@
 # BuildMind — M2/M6 D04 Geometry Compatibility
 
-**Status:** ISOLATED DEVELOPMENT — GO  
-**Shared contract:** PROVISIONAL  
-**Production integration:** NO-GO  
-**Last updated:** 2026-11-23  
-**Owner:** Backend Member 2  
+**Status:** ISOLATED DEVELOPMENT — GO
+**Shared contract:** PROVISIONAL
+**Production integration:** NO-GO
+**Last updated:** 2026-11-22
+**Owner:** Backend Member 2
 **Coordination:** Backend Member 6 / Backend Member 4
 
 ## 1. Purpose
@@ -41,8 +41,6 @@ Current local implementation references:
 - `python-services/app/geometry/land/validation.py`
 - `python-services/app/geometry/land/__init__.py`
 - `python-services/tests/test_land_geometry.py`
-- `python-services/tests/test_land_crs.py`
-- `python-services/tests/test_land_crs_runtime.py`
 
 Current validator characteristics:
 
@@ -64,17 +62,18 @@ Current CRS implementation status:
 - Real PyProj runtime transformation is locally verified as of 2026-11-23; see Section 12. M6 compatibility acceptance remains pending.
 - ProjectId/LandRevisionId binding, parcel-edge identity and exclusion semantics remain unresolved.
 
-Earlier local evidence (before real runtime verification): 14 CRS tests passed, including one mocked transformation-path test; the full Python service suite reported 890 passed and 1 warning; Python compile check passed. These earlier results did not prove real PyProj transformation behavior or shared-contract acceptance.
+Earlier local evidence (before real runtime verification): 14 CRS tests passed, including one mocked transformation-path test; the full Python service suite reported 890 passed and 1 warning; Python compile check passed. Real PyProj runtime transformation remains unverified. These results do not prove real PyProj transformation behavior or shared-contract acceptance.
 
-Latest pre-runtime test evidence (2026-11-22):
+Latest local test evidence (2026-11-22):
 
 - CRS test file: 20 passed.
 - Combined land geometry and CRS tests: 32 passed.
 - Full Python service regression suite: 943 passed, 1 warning.
 - `git diff --check` reported no whitespace errors in the CRS test file; Git displayed only an LF-to-CRLF line-ending notice.
 - Six additional mocked CRS tests cover unsupported source CRS, geographic calculation CRS, non-metre calculation CRS, transformer failure, non-finite transformed coordinates, and hole preservation through transformation.
-- At that time, real PyProj runtime transformation remained blocked by Windows Application Control. Mocked tests did not replace real runtime verification.
-- These results did not establish M6 contract approval or authorize shared integration.
+- Real PyProj runtime transformation remains blocked by Windows Application Control. Mocked tests do not replace real runtime verification.
+- These results do not establish M6 contract approval or authorize shared integration.
+
 
 ## 4. Proposed M2-to-M6 Geometry DTO
 
@@ -162,19 +161,19 @@ The following must not be silently defaulted:
 
 These are planned fixtures, not completed test results.
 
-## 7. PyProj Environment and Runtime Verification
+## 7. PyProj Environment Blocker
 
 Selected candidate dependency: `pyproj==3.8.0`.
 
-Historical environment evidence (2026-11-22):
+Environment evidence:
 
 - Python 3.13.17.
 - Environment: `python-services\.venv313`.
 - CPython 3.13 Windows wheel dry-run succeeded.
 - Package installation succeeded.
-- Runtime import was blocked by Windows Application Control.
+- Runtime import is blocked by Windows Application Control.
 
-Historical Code Integrity evidence:
+Code Integrity evidence:
 
 - Event IDs: 3077 and 3033.
 - Timestamp: 2026-11-22 4:45:29 PM.
@@ -182,11 +181,136 @@ Historical Code Integrity evidence:
 - Blocked dependency DLL: `pyproj.libs\tiff-69dcdf91c822b00d23e8dbf49655fe78.dll`.
 - DLL SHA256: `AD27D079A0CA8D75FB72093EC4E01B21F9105CC71A16B2277C6511F87DC94AAA`.
 
-The previous local runtime blocker is no longer blocking the current test environment. Real PyProj transformation has now been verified locally as documented in Section 12.
-
-No security policy bypass or modification is authorized.
+PyProj runtime transformation tests remain blocked pending an IT-approved environment. No security policy bypass or modification is authorized.
 
 ## 8. Ownership Boundaries
 
 - M2: survey and land input, CRS normalization, land geometry validation and proposed handoff.
-- M6
+- M6: feasibility/generation compatibility and its own validation interface.
+- M4: persistence, project/land revision identity, infrastructure and shared schema coordination.
+- M3: candidate/editor geometry integration acceptance.
+
+No M2 change to M6-owned files, M3 authoritative contracts, shared bootstrap, dependency lock or protected CI configuration is authorized by this document.
+
+## 9. Current Acceptance Status
+
+| Area | Status |
+|---|---|
+| Approved CRS conventions documented | Complete |
+| Existing M2 validator documented | Complete |
+| Proposed DTO documented | Provisional |
+| CRS transformation code | Implemented; real runtime locally verified |
+| Ring orientation code | Implemented; runtime exercised locally |
+| WGS84 GeoJSON code | Implemented; runtime exercised locally |
+| Precision/tolerance decisions | Unresolved |
+| Parcel and revision binding | Unresolved |
+| M6 compatibility verification | Pending |
+| Production integration | NO-GO |
+| M7 STEP 8B | STRICT ON HOLD |
+
+## 10. Next Actions
+
+1. M2 retains the real PyProj runtime test and its regression evidence in the follow-up change.
+2. M6 verifies compatibility with its D02/D03/D04 coordinate assumptions.
+3. M4 coordinates persistence and immutable revision identity decisions.
+4. M2/M6/M4 resolve the provisional DTO, calculation CRS, coordinate frame and tolerances.
+5. Joint synthetic fixture acceptance and required owner decisions are completed before shared integration.
+6. Shared contract publication, D05 authorization and production activation remain subject to the required decisions and approvals.
+
+## 11. M6 Source-Level Compatibility Findings and V2 Proposal
+
+**Status:** M2 proposal only — shared contract approval pending
+**Review basis:** M6 read-only source-level review, 2026-11-22
+
+### 11.1 Confirmed Compatibility Findings
+
+1. M2 currently preserves source coordinates and CRS, calculates geometry in an explicitly selected projected CRS, and produces EPSG:4326 GeoJSON.
+2. M6 `MetricLand` expects a `localCartesian` coordinate system with metre units, an explicit origin, X direction `right`, and Y direction `up`.
+3. M6 `parcel.py` reads `coordinateSystem.origin` and checks its magnitude against a coordinate limit. The inspected footprint code does not show an origin-offset transformation.
+4. M6 setback evidence uses positional `parcelEdgeIndex` values. `validate_confirmed_parcel` preserves the supplied exterior edge order when constructing parcel edges.
+5. M2 ring orientation normalization can change the relationship between input vertex positions and edge indices. Therefore, direct positional edge-index handoff is not yet proven safe.
+6. M6 binds confirmed parcel geometry to `projectId` and `landRevisionId`. M2's current CRS result does not yet provide the complete M6 handoff contract.
+
+### 11.2 Coordinate Frame Proposal
+
+- Retain EPSG:4326 GeoJSON as the geographic interchange representation.
+- Retain the original source CRS and source coordinates.
+- Continue metric geometry validation and calculations in an explicitly selected projected CRS with metre units.
+- Define a separately approved conversion from projected coordinates into M6 `localCartesian`.
+- The conversion must specify the origin, axis directions, units, and exact coordinate relationship. Do not assume that origin is subtracted or that projected coordinates can be passed directly.
+- Record the source CRS, calculation CRS, local frame definition, and transformation provenance.
+- Do not publish or implement a shared conversion formula until M6 confirms the intended origin semantics.
+
+### 11.3 Parcel Edge Identity Proposal
+
+- Do not assume positional edge indices remain stable after ring orientation normalization or start-vertex changes.
+- Prefer stable parcel-edge identifiers linked to the physical boundary segments.
+- If stable identifiers are not supported, define and test an explicit verified remapping between the original parcel edges and normalized edges.
+- Preserve the original edge order and source geometry as evidence.
+- M6 must confirm how setback evidence will resolve to the same physical parcel edge after normalization.
+
+### 11.4 Revision and Provenance Proposal
+
+The eventual handoff should bind geometry and validation evidence to:
+
+- `ProjectId`
+- `LandRevisionId`
+- A versioned geometry contract
+- Original source CRS and source geometry
+- Calculation CRS and metric geometry
+- Approved local Cartesian frame metadata
+- Transformation provenance and validation diagnostics
+- Stable parcel-edge identity or verified edge remapping
+
+M6 candidate/layout provenance and M3 Mutation Fingerprint V1 must remain governed by their respective owners. This proposal does not redefine either contract.
+
+### 11.5 Joint Compatibility Fixture Proposal
+
+M2 proposes that M2/M6 agree on one synthetic fixture before shared integration:
+
+- An asymmetric geographic polygon with one interior hole.
+- An explicit projected calculation CRS suitable for the fixture.
+- A non-zero local origin with an explicitly agreed coordinate convention.
+- Source, projected, and local-frame representations retained together.
+- Independently verified expected transformed coordinates once an approved PyProj runtime is available.
+- Stable identities for exterior parcel edges.
+- Unequal setback values assigned to named physical edges.
+- Expected area and perimeter with an agreed precision policy.
+- Matching and mismatched project/land revision examples.
+- Tests covering ring orientation changes and start-vertex changes without changing physical edge identity.
+
+No numeric transformation result or universal tolerance is asserted by this proposal.
+
+### 11.6 Decisions Still Required
+
+| Decision | Required owner(s) | Status |
+|---|---|---|
+| Meaning and application of local origin | M6, M2 | Pending |
+| Projected-to-local coordinate mapping | M6, M2 | Pending |
+| Coordinate precision and transformation tolerance | M6, M2 | Pending |
+| Stable parcel-edge identity or remapping | M6, M2, M3 | Pending |
+| Confirmed land revision binding and persistence | M4, M6 | Pending |
+| Final versioned handoff DTO and diagnostics | M2, M6, M4 | Pending |
+| Joint synthetic fixture acceptance | M2, M6 | Pending |
+| Real PyProj runtime verification | M2 | Complete locally; owner acceptance pending |
+
+### 11.7 Integration Gate
+
+The findings above establish conditional compatibility at the geometry level, not direct DTO compatibility.
+
+M2's current projected metric geometry must not be passed directly as M6 `localCartesian` geometry without an agreed and verified conversion. Positional parcel-edge mapping must not be assumed safe without stable identity or verified remapping.
+
+This V2 proposal authorizes no shared code changes, DTO publication, dependency changes, production activation, protected-branch merge, or D05 implementation.
+
+**Current decision:** Isolated M2 development may continue. Real PyProj runtime is verified locally; shared integration remains NO-GO pending joint contract and fixture approval and required owner acceptance.
+
+## 12. Runtime Verification Update - 2026-11-23
+
+- Real PyProj transformation test: tests/test_land_crs_runtime.py - 1 passed.
+- Full Python service regression suite: 944 passed, 1 warning.
+- The runtime test exercised WGS84 (EPSG:4326) to UTM (EPSG:32644) transformation and checked the returned WGS84 GeoJSON coordinates.
+- These are local verification results. The new runtime test was not included in the already-merged D04 PR #90 CI run.
+- The runtime test file was committed in the M2 follow-up commit `2582f0e` and is no longer an untracked local change.
+- Real PyProj runtime verification is no longer blocked in the current local environment.
+- M6 compatibility acceptance, shared DTO decisions, coordinate-frame mapping, precision/tolerances and owner approvals remain pending.
+- Production integration remains NO-GO. This update does not authorize shared integration or D05 implementation.

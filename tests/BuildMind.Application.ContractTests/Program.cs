@@ -109,7 +109,7 @@ Run("shared command fixture matches C# acceptance", () =>
     }
 });
 
-Run("command rejects non-finite numeric payload and missing target", () =>
+Run("command rejects non-finite numeric payload and missing or empty target", () =>
 {
     AssertThrows<ArgumentException>(() => PlanEditorContractValidator.Validate(
         EditRequest(PlanEditCommandTypes.MoveRoom, "{\"deltaX\":1e400,\"deltaY\":0}")));
@@ -127,6 +127,22 @@ Run("command rejects non-finite numeric payload and missing target", () =>
             CommandType = request.Command.CommandType,
             FloorId = request.Command.FloorId,
             TargetId = null,
+            Payload = request.Command.Payload
+        }
+    };
+    AssertThrows<ArgumentException>(() => PlanEditorContractValidator.Validate(request));
+    request = new PlanEditRequestDto
+    {
+        SchemaVersion = request.SchemaVersion,
+        ProjectId = request.ProjectId,
+        PlanId = request.PlanId,
+        BaseRevisionId = request.BaseRevisionId,
+        Command = new PlanEditCommandDto
+        {
+            CommandId = request.Command.CommandId,
+            CommandType = request.Command.CommandType,
+            FloorId = request.Command.FloorId,
+            TargetId = Guid.Empty,
             Payload = request.Command.Payload
         }
     };
@@ -163,6 +179,38 @@ Run("all result statuses", () =>
         };
         PlanEditorContractValidator.Validate(result);
     }
+});
+
+Run("edit results reject malformed diagnostics and changed entity identities", () =>
+{
+    var changedEntityId = Guid.NewGuid();
+    PlanEditResultDto Result(
+        IReadOnlyList<PlanEditDiagnosticDto>? diagnostics = null,
+        IReadOnlyList<Guid>? changedEntityIds = null) => new()
+    {
+        SchemaVersion = GeometrySchemaInfo.DraftVersion,
+        CommandId = Guid.NewGuid(),
+        BaseRevisionId = Guid.NewGuid(),
+        Status = PlanEditStatus.Accepted,
+        CandidateGeometry = MinimalGeometry(0),
+        Diagnostics = diagnostics ?? [],
+        ChangedEntityIds = changedEntityIds ?? []
+    };
+
+    AssertThrows<ArgumentNullException>(() =>
+        PlanEditorContractValidator.Validate(Result([null!])));
+    AssertThrows<ArgumentException>(() =>
+        PlanEditorContractValidator.Validate(Result([
+            new PlanEditDiagnosticDto { Code = " ", Message = "safe", Severity = "error" }
+        ])));
+    AssertThrows<ArgumentException>(() =>
+        PlanEditorContractValidator.Validate(Result([
+            new PlanEditDiagnosticDto { Code = "SAFE", Message = "safe", Severity = "critical" }
+        ])));
+    AssertThrows<ArgumentException>(() =>
+        PlanEditorContractValidator.Validate(Result(changedEntityIds: [Guid.Empty])));
+    AssertThrows<ArgumentException>(() =>
+        PlanEditorContractValidator.Validate(Result(changedEntityIds: [changedEntityId, changedEntityId])));
 });
 
 Run("immutable revision and stale-write protection", () =>
@@ -1473,11 +1521,14 @@ MutationFingerprintContractScenarios.Register(Run);
 AtomicPlanMutationContractScenarios.Register(Run);
 AtomicPlanMutationConsumerContractScenarios.Register(Run);
 FinalPlanConfirmationJsonSecurityContractScenarios.Register(Run);
+FinalPlanConfirmationCriticalValidationContractScenarios.Register(Run);
+FinalPlanConfirmationApplicationFacadeContractScenarios.Register(Run);
 MySqlAdapterPreparationContractScenarios.Register(Run);
 DiagnosticContractScenarios.Register(Run);
 PersistenceContractScenarios.Register(Run);
 AdvancedGeometryContractScenarios.Register(Run);
 AiEditOrchestrationContractScenarios.Register(Run);
+AiEditApplicationFacadeContractScenarios.Register(Run);
 
 if (failures.Count > 0)
 {

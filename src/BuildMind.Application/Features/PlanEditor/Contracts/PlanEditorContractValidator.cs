@@ -29,6 +29,13 @@ public static class PlanEditorContractValidator
         PlanEditStatus.ValidationUnavailable
     ];
 
+    private static readonly HashSet<string> SupportedDiagnosticSeverities =
+    [
+        "error",
+        "warning",
+        "info"
+    ];
+
     public static void Validate(PlanGeometryDto geometry)
     {
         ArgumentNullException.ThrowIfNull(geometry);
@@ -123,7 +130,7 @@ public static class PlanEditorContractValidator
         if (!SupportedCommands.Contains(request.Command.CommandType))
             throw new ArgumentException("Unsupported edit command type.");
         if (request.Command.CommandType is not (PlanEditCommandTypes.AddRoom or PlanEditCommandTypes.AddOpening)
-            && request.Command.TargetId is null)
+            && (request.Command.TargetId is null || request.Command.TargetId == Guid.Empty))
             throw new ArgumentException("The edit command requires targetId.");
         PlanEditPayloadValidator.Validate(request.Command);
     }
@@ -132,8 +139,33 @@ public static class PlanEditorContractValidator
     {
         ArgumentNullException.ThrowIfNull(result);
         RequireDraftVersion(result.SchemaVersion);
+        RequireNonEmpty(result.CommandId, nameof(result.CommandId));
+        RequireNonEmpty(result.BaseRevisionId, nameof(result.BaseRevisionId));
         if (!SupportedStatuses.Contains(result.Status))
             throw new ArgumentException("Unsupported edit result status.");
+        ArgumentNullException.ThrowIfNull(result.Diagnostics);
+        ArgumentNullException.ThrowIfNull(result.ChangedEntityIds);
+        if (result.Diagnostics.Count > 10_000)
+            throw new ArgumentException("Edit result diagnostic count exceeds the contract limit.");
+        foreach (var diagnostic in result.Diagnostics)
+        {
+            ArgumentNullException.ThrowIfNull(diagnostic);
+            RequireBoundedText(diagnostic.Code, 100, "diagnostic code");
+            RequireBoundedText(diagnostic.Message, 2_000, "diagnostic message");
+            if (!SupportedDiagnosticSeverities.Contains(diagnostic.Severity))
+                throw new ArgumentException("Unsupported edit diagnostic severity.");
+            if (diagnostic.EntityId == Guid.Empty)
+                throw new ArgumentException("Diagnostic entityId cannot be empty.");
+        }
+        if (result.ChangedEntityIds.Count > 30_000)
+            throw new ArgumentException("Changed entity count exceeds the contract limit.");
+        var changedEntityIds = new HashSet<Guid>();
+        foreach (var changedEntityId in result.ChangedEntityIds)
+        {
+            RequireNonEmpty(changedEntityId, "changedEntityId");
+            if (!changedEntityIds.Add(changedEntityId))
+                throw new ArgumentException("Changed entity IDs must be unique.");
+        }
         if (result.Status is PlanEditStatus.Accepted or PlanEditStatus.AcceptedWithWarnings)
         {
             if (result.CandidateGeometry is null)
@@ -164,5 +196,11 @@ public static class PlanEditorContractValidator
     private static void RequireNonEmpty(Guid id, string name)
     {
         if (id == Guid.Empty) throw new ArgumentException($"{name} cannot be empty.");
+    }
+
+    private static void RequireBoundedText(string value, int maximumLength, string name)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > maximumLength)
+            throw new ArgumentException($"{name} is required and bounded.");
     }
 }

@@ -1809,7 +1809,8 @@ internal static class CandidatePreviewContractScenarios
             {
                 "null", "command", "revision", "foreignGeometry",
                 "status", "missingGeometry", "diagnostics",
-                "changedEntities", "contradictoryRejection"
+                "nullDiagnostic", "invalidDiagnostic", "changedEntities",
+                "emptyChangedEntity", "duplicateChangedEntity", "contradictoryRejection"
             })
             {
                 var scenario = new Scenario();
@@ -1840,10 +1841,29 @@ internal static class CandidatePreviewContractScenarios
                                     scenario.CurrentLandRevisionId,
                                     scenario.CurrentRequirementsRevisionId)
                                 : response.CandidateGeometry,
-                        Diagnostics = corruption == "diagnostics"
-                            ? null! : response.Diagnostics,
-                        ChangedEntityIds = corruption == "changedEntities"
-                            ? null! : response.ChangedEntityIds
+                        Diagnostics = corruption switch
+                        {
+                            "diagnostics" => null!,
+                            "nullDiagnostic" => [null!],
+                            "invalidDiagnostic" =>
+                            [
+                                new PlanEditDiagnosticDto
+                                {
+                                    Code = " ",
+                                    Message = "Sanitized test diagnostic.",
+                                    Severity = "critical"
+                                }
+                            ],
+                            _ => response.Diagnostics
+                        },
+                        ChangedEntityIds = corruption switch
+                        {
+                            "changedEntities" => null!,
+                            "emptyChangedEntity" => [Guid.Empty],
+                            "duplicateChangedEntity" =>
+                                [response.CandidateGeometry!.Floors[0].Id, response.CandidateGeometry.Floors[0].Id],
+                            _ => response.ChangedEntityIds
+                        }
                     };
                 };
 

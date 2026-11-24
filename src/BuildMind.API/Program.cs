@@ -1,5 +1,6 @@
 using BuildMind.API;
 using BuildMind.API.Documentation;
+using BuildMind.API.Endpoints.PlanEditor;
 using BuildMind.API.Endpoints.Regulations;
 using BuildMind.API.Health;
 using BuildMind.API.Routing;
@@ -22,6 +23,10 @@ var corsEnabled = builder.Services.AddBuildMindCors(builder.Configuration, build
 // M1 end-user authentication (JWT bearer). Off unless Authentication:Enabled; activation outside Development is refused
 // at start-up until approved. Returns whether authentication middleware must run.
 var m1AuthEnabled = builder.AddM1AuthenticationApi();
+
+// M3 Revision History: explicit Development-only opt-in. The registration method fails closed unless real M1
+// authentication and the M4 database adapters are enabled. Candidate mutation routes remain deliberately unmapped.
+builder.AddM3RevisionHistoryApi(m1AuthEnabled);
 
 // M5 customer dashboard: its production dependencies (ICurrentUser from JWT, IProjectRepository from M1) exist only
 // when M1 authentication is active, so the module is never registered without them.

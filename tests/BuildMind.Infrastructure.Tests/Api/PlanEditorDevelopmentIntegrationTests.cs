@@ -41,6 +41,33 @@ public sealed class PlanEditorDevelopmentIntegrationTests
             path.Name.Contains("/candidates", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Candidate_mutations_are_refused_until_real_persistence_exists(
+        bool revisionHistoryEnabled)
+    {
+        var builder = Builder(
+            "Development",
+            enabled: revisionHistoryEnabled,
+            databaseEnabled: true);
+
+        builder.Configuration[
+            PlanEditorFeatureRegistration.CandidateMutationsEnabledKey
+        ] = "true";
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => builder.AddM3RevisionHistoryApi(
+                m1AuthenticationEnabled: true));
+
+        Assert.Contains(
+            "candidate mutation",
+            exception.Message,
+            StringComparison.OrdinalIgnoreCase);
+
+        Assert.DoesNotContain(builder.Services, IsM3Registration);
+    }
+
     [Fact]
     public void Disabled_gate_registers_nothing()
     {

@@ -13,13 +13,17 @@ internal static class PlanHistoryDatabaseRead
         {
             return await read().ConfigureAwait(false);
         }
-        catch (MySqlException) when (cancellationToken.IsCancellationRequested)
+        catch (MySqlException exception) when (
+            cancellationToken.IsCancellationRequested &&
+            !(PersistenceErrorClassifier.TryClassifyDatabaseFailure(exception, out var classified) &&
+              classified.Kind is PersistenceFailureKind.TransactionOutcomeUnknown
+                  or PersistenceFailureKind.RollbackUnconfirmed))
         {
             throw new OperationCanceledException(cancellationToken);
         }
         catch (Exception exception) when (
             PersistenceErrorClassifier.TryClassifyDatabaseFailure(
-                exception, out var failure))
+                exception, cancellationToken, out var failure))
         {
             switch (failure.DefaultCode)
             {
@@ -37,32 +41,5 @@ internal static class PlanHistoryDatabaseRead
                     throw;
             }
         }
-        catch (Exception exception) when (
-            !cancellationToken.IsCancellationRequested &&
-            ContainsProviderConnectionFailure(exception))
-        {
-            throw new DependencyFailureException(
-                "mysql",
-                DependencyFailureKind.Unavailable);
-        }
-    }
-
-    private static bool ContainsProviderConnectionFailure(Exception exception)
-    {
-        Exception? current = exception;
-
-        for (var depth = 0; current is not null && depth < 16; depth++)
-        {
-            if (current is MySqlException provider &&
-                PersistenceErrorClassifier.KindOf(provider.Number)
-                    == PersistenceFailureKind.ConnectionFailure)
-            {
-                return true;
-            }
-
-            current = current.InnerException;
-        }
-
-        return false;
     }
 }

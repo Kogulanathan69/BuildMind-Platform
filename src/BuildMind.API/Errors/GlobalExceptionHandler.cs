@@ -37,6 +37,25 @@ public sealed partial class GlobalExceptionHandler(
 
         if (exception is OperationCanceledException && httpContext.RequestAborted.IsCancellationRequested)
         {
+            // Preserve transaction uncertainty diagnostics even when
+            // the client has disconnected. Keep the existing 499 response.
+            if (PersistenceErrorClassifier.TryClassifyDatabaseFailure(
+                    exception, out var abortedFailure) &&
+                abortedFailure.Kind is
+                    PersistenceFailureKind.TransactionOutcomeUnknown or
+                    PersistenceFailureKind.RollbackUnconfirmed)
+            {
+                LogAbortedTransactionUncertainty(
+                    logger,
+                    abortedFailure.Kind,
+                    abortedFailure.ProviderErrorNumber,
+                    abortedFailure.ConstraintName,
+                    exceptionType,
+                    method,
+                    path,
+                    traceId);
+            }
+
             LogClientAborted(logger, method, path, traceId);
             if (!httpContext.Response.HasStarted)
             {
@@ -166,6 +185,18 @@ public sealed partial class GlobalExceptionHandler(
     [LoggerMessage(EventId = 1007, Level = LogLevel.Error,
         Message = "Unexpected database failure {FailureKind} (provider error {ProviderErrorNumber}, constraint {ConstraintName}, {ExceptionType}) returned 500 for {Method} {Path}. TraceId {TraceId}")]
     private static partial void LogDatabaseFailureUnexpected(ILogger logger, PersistenceFailureKind failureKind, int? providerErrorNumber, string? constraintName, string? exceptionType, string method, string path, string traceId);
+
+    [LoggerMessage(EventId = 1008, Level = LogLevel.Error,
+        Message = "Transaction uncertainty {FailureKind} (provider error {ProviderErrorNumber}, constraint {ConstraintName}, {ExceptionType}) detected during client cancellation for {Method} {Path}. TraceId {TraceId}")]
+    private static partial void LogAbortedTransactionUncertainty(
+        ILogger logger,
+        PersistenceFailureKind failureKind,
+        int? providerErrorNumber,
+        string? constraintName,
+        string? exceptionType,
+        string method,
+        string path,
+        string traceId);
 
     [LoggerMessage(EventId = 1004, Level = LogLevel.Error,
         Message = "Exception {ExceptionType} after the response started for {Method} {Path}; no error body written. TraceId {TraceId}")]

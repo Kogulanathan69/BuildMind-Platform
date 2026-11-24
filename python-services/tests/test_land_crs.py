@@ -214,3 +214,284 @@ def test_normalize_land_crs_with_mocked_pyproj(monkeypatch):
     assert result.geojson["type"] == "Polygon"
     assert result.geojson["coordinates"][0][0] == pytest.approx([79.8, 9.6])
     assert signed_area(result.geojson["coordinates"][0]) > 0
+
+def test_unsupported_source_crs_is_rejected(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    class FakeCRS:
+        @classmethod
+        def from_user_input(cls, value):
+            raise ValueError("Unsupported CRS")
+
+    monkeypatch.setitem(
+        sys.modules,
+        "pyproj",
+        SimpleNamespace(CRS=FakeCRS, Transformer=None),
+    )
+
+    with pytest.raises(LandGeometryError) as error:
+        normalize_land_crs(
+            [[79.8, 9.6], [79.9, 9.6], [79.9, 9.7],
+             [79.8, 9.7], [79.8, 9.6]],
+            "INVALID:99999",
+            "EPSG:32644",
+        )
+
+    assert error.value.code == "UNSUPPORTED_OR_INVALID_CRS"
+
+def test_geographic_calculation_crs_is_rejected(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    class FakeCRS:
+        def __init__(self, name):
+            self.name = name
+            self.is_geographic = name == "EPSG:4326"
+            self.is_projected = False
+            self.axis_info = [
+                SimpleNamespace(
+                    unit_name="degree",
+                    unit_conversion_factor=0.017453292519943295,
+                ),
+                SimpleNamespace(
+                    unit_name="degree",
+                    unit_conversion_factor=0.017453292519943295,
+                ),
+            ]
+
+        @classmethod
+        def from_user_input(cls, value):
+            return cls(value)
+
+        @classmethod
+        def from_epsg(cls, value):
+            return cls(f"EPSG:{value}")
+
+        def to_string(self):
+            return self.name
+
+    monkeypatch.setitem(
+        sys.modules,
+        "pyproj",
+        SimpleNamespace(CRS=FakeCRS, Transformer=None),
+    )
+
+    with pytest.raises(LandGeometryError) as error:
+        normalize_land_crs(
+            [[79.8, 9.6], [79.9, 9.6], [79.9, 9.7],
+             [79.8, 9.7], [79.8, 9.6]],
+            "EPSG:4326",
+            "EPSG:4326",
+        )
+
+    assert error.value.code == "CALCULATION_CRS_MUST_BE_PROJECTED"
+
+def test_non_metre_calculation_crs_is_rejected(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    class FakeCRS:
+        def __init__(self, name):
+            self.name = name
+            self.is_geographic = name == "EPSG:4326"
+            self.is_projected = name == "EPSG:2263"
+            unit = "degree" if self.is_geographic else "US survey foot"
+            factor = 0.017453292519943295 if self.is_geographic else 0.3048006096012192
+            self.axis_info = [
+                SimpleNamespace(unit_name=unit, unit_conversion_factor=factor),
+                SimpleNamespace(unit_name=unit, unit_conversion_factor=factor),
+            ]
+
+        @classmethod
+        def from_user_input(cls, value):
+            return cls(value)
+
+        @classmethod
+        def from_epsg(cls, value):
+            return cls(f"EPSG:{value}")
+
+        def to_string(self):
+            return self.name
+
+    monkeypatch.setitem(
+        sys.modules,
+        "pyproj",
+        SimpleNamespace(CRS=FakeCRS, Transformer=None),
+    )
+
+    with pytest.raises(LandGeometryError) as error:
+        normalize_land_crs(
+            [[79.8, 9.6], [79.9, 9.6], [79.9, 9.7],
+             [79.8, 9.7], [79.8, 9.6]],
+            "EPSG:4326",
+            "EPSG:2263",
+        )
+
+    assert error.value.code == "CALCULATION_CRS_MUST_USE_METRES"
+
+def test_transformer_failure_is_reported(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    class FakeCRS:
+        def __init__(self, name):
+            self.name = name
+            self.is_geographic = name == "EPSG:4326"
+            self.is_projected = name == "EPSG:32644"
+            unit = "degree" if self.is_geographic else "metre"
+            factor = 0.017453292519943295 if self.is_geographic else 1.0
+            self.axis_info = [
+                SimpleNamespace(unit_name=unit, unit_conversion_factor=factor),
+                SimpleNamespace(unit_name=unit, unit_conversion_factor=factor),
+            ]
+
+        @classmethod
+        def from_user_input(cls, value):
+            return cls(value)
+
+        @classmethod
+        def from_epsg(cls, value):
+            return cls(f"EPSG:{value}")
+
+        def to_string(self):
+            return self.name
+
+    class FakeTransformer:
+        @classmethod
+        def from_crs(cls, *args, **kwargs):
+            raise RuntimeError("Mock transformation failure")
+
+    monkeypatch.setitem(
+        sys.modules,
+        "pyproj",
+        SimpleNamespace(CRS=FakeCRS, Transformer=FakeTransformer),
+    )
+
+    with pytest.raises(LandGeometryError) as error:
+        normalize_land_crs(
+            [[79.8, 9.6], [79.9, 9.6], [79.9, 9.7],
+             [79.8, 9.7], [79.8, 9.6]],
+            "EPSG:4326",
+            "EPSG:32644",
+        )
+
+    assert error.value.code == "CRS_TRANSFORMATION_FAILED"
+
+def test_non_finite_transformed_coordinate_is_rejected(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    class FakeCRS:
+        def __init__(self, name):
+            self.name = name
+            self.is_geographic = name == "EPSG:4326"
+            self.is_projected = name == "EPSG:32644"
+            unit = "degree" if self.is_geographic else "metre"
+            factor = 0.017453292519943295 if self.is_geographic else 1.0
+            self.axis_info = [
+                SimpleNamespace(unit_name=unit, unit_conversion_factor=factor),
+                SimpleNamespace(unit_name=unit, unit_conversion_factor=factor),
+            ]
+
+        @classmethod
+        def from_user_input(cls, value):
+            return cls(value)
+
+        @classmethod
+        def from_epsg(cls, value):
+            return cls(f"EPSG:{value}")
+
+        def to_string(self):
+            return self.name
+
+    class FakeTransformer:
+        @classmethod
+        def from_crs(cls, *args, **kwargs):
+            class Transformer:
+                def transform(self, x, y, errcheck=False):
+                    return float("nan"), y
+
+            return Transformer()
+
+    monkeypatch.setitem(
+        sys.modules,
+        "pyproj",
+        SimpleNamespace(CRS=FakeCRS, Transformer=FakeTransformer),
+    )
+
+    with pytest.raises(LandGeometryError) as error:
+        normalize_land_crs(
+            [[79.8, 9.6], [79.9, 9.6], [79.9, 9.7],
+             [79.8, 9.7], [79.8, 9.6]],
+            "EPSG:4326",
+            "EPSG:32644",
+        )
+
+    assert error.value.code == "TRANSFORM_NON_FINITE_COORDINATE"
+
+def test_hole_is_preserved_through_crs_transformation(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    class FakeCRS:
+        def __init__(self, name):
+            self.name = name
+            self.is_geographic = name == "EPSG:4326"
+            self.is_projected = name == "EPSG:32644"
+            unit = "degree" if self.is_geographic else "metre"
+            factor = 0.017453292519943295 if self.is_geographic else 1.0
+            self.axis_info = [
+                SimpleNamespace(unit_name=unit, unit_conversion_factor=factor),
+                SimpleNamespace(unit_name=unit, unit_conversion_factor=factor),
+            ]
+
+        @classmethod
+        def from_user_input(cls, value):
+            return cls(value)
+
+        @classmethod
+        def from_epsg(cls, value):
+            return cls(f"EPSG:{value}")
+
+        def to_string(self):
+            return self.name
+
+    class FakeTransformer:
+        @classmethod
+        def from_crs(cls, source, target, **kwargs):
+            class Transformer:
+                def transform(self, x, y, errcheck=False):
+                    assert errcheck is True
+                    if source.is_geographic:
+                        return x * 1000, y * 1000
+                    return x / 1000, y / 1000
+
+            return Transformer()
+
+    monkeypatch.setitem(
+        sys.modules,
+        "pyproj",
+        SimpleNamespace(CRS=FakeCRS, Transformer=FakeTransformer),
+    )
+
+    result = normalize_land_crs(
+        [[79.8, 9.6], [79.8, 9.61], [79.81, 9.61],
+         [79.81, 9.6], [79.8, 9.6]],
+        "EPSG:4326",
+        "EPSG:32644",
+        holes=[[
+            [79.802, 9.602], [79.808, 9.602],
+            [79.808, 9.608], [79.802, 9.608],
+            [79.802, 9.602],
+        ]],
+    )
+
+    assert len(result.source_holes) == 1
+    assert len(result.metric_geometry.holes) == 1
+    assert result.metric_geometry.area_m2 == pytest.approx(64)
+    assert result.geojson["type"] == "Polygon"
+    assert len(result.geojson["coordinates"]) == 2
+    assert result.geojson["coordinates"][1][0] == pytest.approx(
+        [79.802, 9.602]
+    )

@@ -1,4 +1,4 @@
-﻿# BuildMind — M2/M6 D04 Geometry Compatibility
+# BuildMind — M2/M6 D04 Geometry Compatibility
 
 **Status:** ISOLATED DEVELOPMENT — GO
 **Shared contract:** PROVISIONAL
@@ -59,10 +59,21 @@ Current CRS implementation status:
 - Source coordinates and source CRS metadata are retained in the result.
 - Metric geometry validation and exterior/interior orientation normalization are implemented.
 - WGS84 GeoJSON output code is implemented in longitude/latitude order.
-- Actual PyProj runtime transformations remain unverified because Windows Application Control blocks a native dependency DLL.
+- Real PyProj runtime transformation is locally verified as of 2026-11-23; see Section 12. M6 compatibility acceptance remains pending.
 - ProjectId/LandRevisionId binding, parcel-edge identity and exclusion semantics remain unresolved.
 
-Current local evidence: 14 CRS tests passed, including one mocked transformation-path test; the full Python service suite reported 890 passed and 1 warning; Python compile check passed. Real PyProj runtime transformation remains unverified. These results do not prove real PyProj transformation behavior or shared-contract acceptance.
+Earlier local evidence (before real runtime verification): 14 CRS tests passed, including one mocked transformation-path test; the full Python service suite reported 890 passed and 1 warning; Python compile check passed. Real PyProj runtime transformation remains unverified. These results do not prove real PyProj transformation behavior or shared-contract acceptance.
+
+Latest local test evidence (2026-11-22):
+
+- CRS test file: 20 passed.
+- Combined land geometry and CRS tests: 32 passed.
+- Full Python service regression suite: 943 passed, 1 warning.
+- `git diff --check` reported no whitespace errors in the CRS test file; Git displayed only an LF-to-CRLF line-ending notice.
+- Six additional mocked CRS tests cover unsupported source CRS, geographic calculation CRS, non-metre calculation CRS, transformer failure, non-finite transformed coordinates, and hole preservation through transformation.
+- Real PyProj runtime transformation remains blocked by Windows Application Control. Mocked tests do not replace real runtime verification.
+- These results do not establish M6 contract approval or authorize shared integration.
+
 
 ## 4. Proposed M2-to-M6 Geometry DTO
 
@@ -188,9 +199,9 @@ No M2 change to M6-owned files, M3 authoritative contracts, shared bootstrap, de
 | Approved CRS conventions documented | Complete |
 | Existing M2 validator documented | Complete |
 | Proposed DTO documented | Provisional |
-| CRS transformation code | Implemented; runtime verification blocked by IT environment |
-| Ring orientation code | Implemented; runtime verification pending |
-| WGS84 GeoJSON code | Implemented; runtime verification pending |
+| CRS transformation code | Implemented; real runtime locally verified |
+| Ring orientation code | Implemented; runtime exercised locally |
+| WGS84 GeoJSON code | Implemented; runtime exercised locally |
 | Precision/tolerance decisions | Unresolved |
 | Parcel and revision binding | Unresolved |
 | M6 compatibility verification | Pending |
@@ -199,13 +210,12 @@ No M2 change to M6-owned files, M3 authoritative contracts, shared bootstrap, de
 
 ## 10. Next Actions
 
-1. M2 completes mocked transformation-path tests while the approved PyProj runtime environment is pending.
-2. IT provides an approved environment for real PyProj runtime verification.
-3. M2 runs focused real transformation tests and the full Python regression suite in that environment.
-4. M6 verifies compatibility with its D02/D03/D04 coordinate assumptions.
-5. M4 coordinates persistence and immutable revision identity decisions.
-6. M2/M6/M4 resolve the provisional DTO, calculation CRS, coordinate frame and tolerances.
-7. Shared contract publication, D05 authorization and production activation remain subject to the required decisions and approvals.
+1. M2 retains the real PyProj runtime test and its regression evidence in the follow-up change.
+2. M6 verifies compatibility with its D02/D03/D04 coordinate assumptions.
+3. M4 coordinates persistence and immutable revision identity decisions.
+4. M2/M6/M4 resolve the provisional DTO, calculation CRS, coordinate frame and tolerances.
+5. Joint synthetic fixture acceptance and required owner decisions are completed before shared integration.
+6. Shared contract publication, D05 authorization and production activation remain subject to the required decisions and approvals.
 
 ## 11. M6 Source-Level Compatibility Findings and V2 Proposal
 
@@ -282,7 +292,7 @@ No numeric transformation result or universal tolerance is asserted by this prop
 | Confirmed land revision binding and persistence | M4, M6 | Pending |
 | Final versioned handoff DTO and diagnostics | M2, M6, M4 | Pending |
 | Joint synthetic fixture acceptance | M2, M6 | Pending |
-| Real PyProj runtime verification | M2, approved environment | Blocked |
+| Real PyProj runtime verification | M2 | Complete locally; owner acceptance pending |
 
 ### 11.7 Integration Gate
 
@@ -292,4 +302,15 @@ M2's current projected metric geometry must not be passed directly as M6 `localC
 
 This V2 proposal authorizes no shared code changes, DTO publication, dependency changes, production activation, protected-branch merge, or D05 implementation.
 
-**Current decision:** Isolated D04 development may continue. Shared integration remains NO-GO pending joint contract and fixture approval, real PyProj runtime evidence, and the required owner acceptance.
+**Current decision:** Isolated M2 development may continue. Real PyProj runtime is verified locally; shared integration remains NO-GO pending joint contract and fixture approval and required owner acceptance.
+
+## 12. Runtime Verification Update - 2026-11-23
+
+- Real PyProj transformation test: tests/test_land_crs_runtime.py - 1 passed.
+- Full Python service regression suite: 944 passed, 1 warning.
+- The runtime test exercised WGS84 (EPSG:4326) to UTM (EPSG:32644) transformation and checked the returned WGS84 GeoJSON coordinates.
+- These are local verification results. The new runtime test was not included in the already-merged D04 PR #90 CI run.
+- The runtime test file was committed in the M2 follow-up commit `2582f0e` and is no longer an untracked local change.
+- Real PyProj runtime verification is no longer blocked in the current local environment.
+- M6 compatibility acceptance, shared DTO decisions, coordinate-frame mapping, precision/tolerances and owner approvals remain pending.
+- Production integration remains NO-GO. This update does not authorize shared integration or D05 implementation.

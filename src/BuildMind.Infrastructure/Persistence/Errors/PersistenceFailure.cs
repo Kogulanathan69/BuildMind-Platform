@@ -96,6 +96,73 @@ public static partial class PersistenceErrorClassifier
         return isDatabaseFailure;
     }
 
+    public static bool TryClassifyDatabaseFailure(
+        Exception exception,
+        CancellationToken cancellationToken,
+        out PersistenceFailure failure)
+    {
+        if (TryClassifyDatabaseFailure(exception, out failure))
+        {
+            if (failure.Kind == PersistenceFailureKind.CommandTimeout &&
+                !cancellationToken.IsCancellationRequested)
+            {
+                Exception? candidate = exception;
+                for (var depth = 0;
+                     candidate is not null && depth < MaxDepth;
+                     depth++, candidate = candidate.InnerException)
+                {
+                    // Only refine the first canonical classification node.
+                    if (candidate is MySqlException provider)
+                    {
+                        if (provider.Number is 1042 or 1205 &&
+                            provider.InnerException is TimeoutException)
+                        {
+                            failure = FromProviderError(
+                                provider.Number, provider.Message);
+                        }
+
+                        break;
+                    }
+
+                    if (candidate is TimeoutException or
+                        DbUpdateConcurrencyException or
+                        Connections.MySqlConnectionGateTimeoutException)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        // Preserve outer cancellation after canonical uncertainty classification.
+        if (exception is OperationCanceledException ||
+            cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        Exception? current = exception;
+        for (var depth = 0; current is not null && depth < MaxDepth; depth++, current = current.InnerException)
+        {
+            // Cancellation before a provider failure must not become an outage.
+            if (current is OperationCanceledException)
+            {
+                return false;
+            }
+
+            if (current is MySqlException provider &&
+                KindOf(provider.Number) == PersistenceFailureKind.ConnectionFailure)
+            {
+                failure = FromProviderError(provider.Number, provider.Message);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static PersistenceFailure Classify(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);

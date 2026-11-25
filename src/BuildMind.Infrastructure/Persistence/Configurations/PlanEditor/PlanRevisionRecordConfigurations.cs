@@ -70,6 +70,11 @@ internal sealed class PlanRevisionRecordConfiguration : IEntityTypeConfiguration
         builder.Property(r => r.RegulatoryEvidenceStatus).HasColumnName("regulatory_evidence_status")
             .HasMaxLength(PlanRevisionRecord.EvidenceStatusMaxLength);
         builder.Property(r => r.HasBlockingIssues).HasColumnName("has_blocking_issues");
+        builder.Property(r => r.ValidationIssueCodesJson)
+            .HasColumnName("validation_issue_codes_json")
+            .HasColumnType("mediumtext")
+            .ForMySQLHasCharset("utf8mb4")
+            .IsRequired(false);
         builder.Property(r => r.ValidatedAtUtc).HasColumnName("validated_at_utc");
 
         builder.HasOne<PlanRecord>().WithMany().HasForeignKey(r => new { r.ProjectId, r.PlanId })

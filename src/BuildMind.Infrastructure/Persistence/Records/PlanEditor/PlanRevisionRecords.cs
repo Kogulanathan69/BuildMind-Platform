@@ -10,7 +10,7 @@ internal sealed class PlanRecord
 // Revisions are inserted as complete snapshots. There is no revision write API in this slice.
 internal sealed class PlanRevisionRecord
 {
-    public const int ProvisionalGeometryMaxBytes = 256 * 1024;
+    public const int ProvisionalGeometryMaxBytes = 4 * 1024 * 1024;
     public const int VersionLabelMaxLength = 64;
     public const int EvidenceStatusMaxLength = 64;
     public const int ChangeSummaryMaxLength = 1024;
@@ -37,5 +37,6 @@ internal sealed class PlanRevisionRecord
     public bool? RequirementsMatch { get; init; }
     public required string RegulatoryEvidenceStatus { get; init; }
     public bool HasBlockingIssues { get; init; }
+    public string? ValidationIssueCodesJson { get; init; }
     public DateTimeOffset ValidatedAtUtc { get; init; }
 }

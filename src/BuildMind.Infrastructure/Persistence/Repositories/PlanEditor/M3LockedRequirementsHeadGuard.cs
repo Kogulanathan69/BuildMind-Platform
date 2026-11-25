@@ -18,11 +18,32 @@ internal enum M3LockedRequirementsHeadStatus
 /// </summary>
 internal sealed class M3LockedRequirementsHeadGuard(BuildMindDbContext context)
 {
-    internal async Task<M3LockedRequirementsHeadStatus> CheckAsync(
+    internal Task<M3LockedRequirementsHeadStatus> CheckAsync(
         CandidateCreateMutationRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+
+        return CheckAsync(
+            request.Scope.ProjectId,
+            request.RequirementsRevisionId,
+            cancellationToken);
+    }
+
+    internal async Task<M3LockedRequirementsHeadStatus> CheckAsync(
+        Guid projectId,
+        Guid expectedRequirementsRevisionId,
+        CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (projectId == Guid.Empty)
+            throw new ArgumentException(
+                "Project identity is required.", nameof(projectId));
+
+        if (expectedRequirementsRevisionId == Guid.Empty)
+            throw new ArgumentException(
+                "Expected revision is required.",
+                nameof(expectedRequirementsRevisionId));
         if (context.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Requirements head lock requires an active protected transaction.");
 
@@ -30,12 +51,12 @@ internal sealed class M3LockedRequirementsHeadGuard(BuildMindDbContext context)
             SELECT current_revision_id AS CurrentRevisionId,
                    current_revision_number AS CurrentRevisionNumber
             FROM project_requirement_heads
-            WHERE project_id = {request.Scope.ProjectId}
+            WHERE project_id = {projectId}
             FOR UPDATE
             """).ToListAsync(cancellationToken).ConfigureAwait(false);
 
         var row = rows.SingleOrDefault();
-        return Compare(request.RequirementsRevisionId, row?.CurrentRevisionId, row?.CurrentRevisionNumber);
+        return Compare(expectedRequirementsRevisionId, row?.CurrentRevisionId, row?.CurrentRevisionNumber);
     }
 
     internal static M3LockedRequirementsHeadStatus Compare(

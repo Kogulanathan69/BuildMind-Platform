@@ -78,7 +78,13 @@ public sealed class SchemaModelTests
         Assert.Equal(
             new[]
             {
+                "fk_atomic_receipts_plans",
+                "fk_final_confirmations_plans",
+                "fk_final_confirmations_revision",
                 "fk_password_reset_tokens_users_user_id",
+                "fk_plan_candidates_applied_revision",
+                "fk_plan_candidates_base_revision",
+                "fk_plan_candidates_plans",
                 "fk_plan_revisions_parent",
                 "fk_plan_revisions_plans",
                 "fk_plans_plan_revisions_head",
@@ -91,7 +97,8 @@ public sealed class SchemaModelTests
             },
             foreignKeys.Select(fk => fk.GetConstraintName()).OrderBy(n => n, StringComparer.Ordinal));
         Assert.All(foreignKeys, fk => Assert.Equal(
-            fk.GetConstraintName() == "fk_plan_revisions_parent" ? DeleteBehavior.ClientNoAction : DeleteBehavior.Restrict,
+            fk.GetConstraintName() is "fk_plan_revisions_parent" or "fk_plan_candidates_applied_revision"
+                ? DeleteBehavior.ClientNoAction : DeleteBehavior.Restrict,
             fk.DeleteBehavior));
     }
 

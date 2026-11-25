@@ -180,7 +180,8 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                     b.HasIndex("ProjectId", "PlanId", "ConfirmedAtUtc")
                         .HasDatabaseName("ix_final_confirmations_time");
 
-                    b.HasIndex("ProjectId", "PlanId", "ExactRevisionId");
+                    b.HasIndex("ProjectId", "PlanId", "ExactRevisionId")
+                        .HasDatabaseName("ix_final_confirmations_exact_revision");
 
                     b.ToTable("final_plan_confirmations", null, t =>
                         {
@@ -304,9 +305,11 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                     b.HasKey("ProjectId", "PlanId", "CandidateId")
                         .HasName("pk_plan_edit_candidates");
 
-                    b.HasIndex("ProjectId", "PlanId", "AppliedRevisionId");
+                    b.HasIndex("ProjectId", "PlanId", "AppliedRevisionId")
+                        .HasDatabaseName("ix_plan_candidates_applied_revision");
 
-                    b.HasIndex("ProjectId", "PlanId", "BaseRevisionId");
+                    b.HasIndex("ProjectId", "PlanId", "BaseRevisionId")
+                        .HasDatabaseName("ix_plan_candidates_base_revision");
 
                     b.HasIndex("ProjectId", "PlanId", "Status", "ExpiresAtUtc")
                         .HasDatabaseName("ix_plan_candidates_status_expiry");

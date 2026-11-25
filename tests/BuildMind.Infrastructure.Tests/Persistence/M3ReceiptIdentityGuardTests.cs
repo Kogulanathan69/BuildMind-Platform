@@ -14,7 +14,7 @@ public sealed class M3ReceiptIdentityGuardTests
 
         Assert.Equal(
             M3ReceiptIdentityMatch.MetadataMatches,
-            M3ReceiptIdentityGuard.Compare(scope, identity, receipt));
+            Compare(scope, identity, receipt));
     }
 
     [Fact]
@@ -25,7 +25,7 @@ public sealed class M3ReceiptIdentityGuardTests
 
         Assert.Equal(
             M3ReceiptIdentityMatch.Mismatch,
-            M3ReceiptIdentityGuard.Compare(scope, identity, receipt));
+            Compare(scope, identity, receipt));
     }
 
     [Fact]
@@ -41,7 +41,7 @@ public sealed class M3ReceiptIdentityGuardTests
 
         Assert.Equal(
             M3ReceiptIdentityMatch.Mismatch,
-            M3ReceiptIdentityGuard.Compare(scope, identity, receipt));
+            Compare(scope, identity, receipt));
     }
 
     [Fact]
@@ -53,7 +53,7 @@ public sealed class M3ReceiptIdentityGuardTests
 
         Assert.Equal(
             M3ReceiptIdentityMatch.Mismatch,
-            M3ReceiptIdentityGuard.Compare(scope, identity, receipt));
+            Compare(scope, identity, receipt));
     }
 
     [Fact]
@@ -65,8 +65,54 @@ public sealed class M3ReceiptIdentityGuardTests
 
         Assert.Equal(
             M3ReceiptIdentityMatch.Mismatch,
-            M3ReceiptIdentityGuard.Compare(scope, identity, receipt));
+            Compare(scope, identity, receipt));
     }
+
+    [Fact]
+    public void Different_persisted_operation_is_rejected()
+    {
+        var (scope, identity, _) = CreateFixture();
+        var receipt = CreateReceipt(scope, identity, operation: AtomicReceiptOperation.CandidateApply);
+        Assert.Equal(M3ReceiptIdentityMatch.Mismatch, Compare(scope, identity, receipt));
+    }
+
+    [Fact]
+    public void Undefined_persisted_operation_is_rejected()
+    {
+        var (scope, identity, _) = CreateFixture();
+        var receipt = CreateReceipt(scope, identity, operation: (AtomicReceiptOperation)999);
+        Assert.Equal(M3ReceiptIdentityMatch.Mismatch, Compare(scope, identity, receipt));
+    }
+
+    [Fact]
+    public void Different_mutation_operation_id_is_rejected()
+    {
+        var (scope, identity, receipt) = CreateFixture();
+        Assert.Equal(M3ReceiptIdentityMatch.Mismatch, M3ReceiptIdentityGuard.Compare(
+            Expect(scope, identity), Guid.NewGuid(), ToReceiptOperation(identity.Operation), receipt));
+    }
+
+    private static M3ReceiptIdentityMatch Compare(
+        AtomicMutationScope scope, MutationIdentity identity, AtomicMutationReceiptRecord receipt) =>
+        M3ReceiptIdentityGuard.Compare(
+            Expect(scope, identity), identity.OperationId, ToReceiptOperation(identity.Operation), receipt);
+
+    private static M3ReceiptExpectation Expect(AtomicMutationScope scope, MutationIdentity identity) =>
+        new(scope.ProjectId, scope.PlanId, scope.OperationId, ToReceiptOperation(scope.Operation),
+            scope.TrustedActorId, scope.AuthorizationVersion.Value,
+            identity.FingerprintProfileVersion, identity.Fingerprint);
+
+    private static AtomicReceiptOperation ToReceiptOperation(ProvisionalMutationOperation operation) =>
+        operation switch
+        {
+            ProvisionalMutationOperation.CandidateCreate => AtomicReceiptOperation.CandidateCreate,
+            ProvisionalMutationOperation.CandidateApply => AtomicReceiptOperation.CandidateApply,
+            ProvisionalMutationOperation.CandidateReject => AtomicReceiptOperation.CandidateReject,
+            ProvisionalMutationOperation.CandidateExpire => AtomicReceiptOperation.CandidateExpire,
+            ProvisionalMutationOperation.PlanRevisionAppend => AtomicReceiptOperation.PlanRevisionAppend,
+            ProvisionalMutationOperation.FinalPlanConfirmation => AtomicReceiptOperation.FinalPlanConfirmation,
+            _ => throw new ArgumentOutOfRangeException(nameof(operation))
+        };
 
     private static (
         AtomicMutationScope Scope,
@@ -99,14 +145,15 @@ public sealed class M3ReceiptIdentityGuardTests
         Guid? actor = null,
         string? fingerprint = null,
         Guid? project = null,
-        long? authorizationVersion = null)
+        long? authorizationVersion = null,
+        AtomicReceiptOperation? operation = null)
     {
         return new AtomicMutationReceiptRecord
         {
             ProjectId = project ?? scope.ProjectId,
             PlanId = scope.PlanId,
             OperationId = scope.OperationId,
-            Operation = scope.Operation,
+            Operation = operation ?? ToReceiptOperation(scope.Operation),
             FingerprintProfileVersion = identity.FingerprintProfileVersion,
             Fingerprint = fingerprint ?? identity.Fingerprint.Value!,
             AuthenticatedActorId = actor ?? scope.TrustedActorId,

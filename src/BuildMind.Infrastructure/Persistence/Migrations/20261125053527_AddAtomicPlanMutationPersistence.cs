@@ -167,7 +167,7 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                 columns: new[] { "project_id", "plan_id", "confirmed_at_utc" });
 
             migrationBuilder.CreateIndex(
-                name: "IX_final_plan_confirmations_project_id_plan_id_exact_revision_id",
+                name: "ix_final_confirmations_exact_revision",
                 table: "final_plan_confirmations",
                 columns: new[] { "project_id", "plan_id", "exact_revision_id" });
 
@@ -177,12 +177,12 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                 columns: new[] { "project_id", "plan_id", "status", "expires_at_utc" });
 
             migrationBuilder.CreateIndex(
-                name: "IX_plan_edit_candidates_project_id_plan_id_applied_revision_id",
+                name: "ix_plan_candidates_applied_revision",
                 table: "plan_edit_candidates",
                 columns: new[] { "project_id", "plan_id", "applied_revision_id" });
 
             migrationBuilder.CreateIndex(
-                name: "IX_plan_edit_candidates_project_id_plan_id_base_revision_id",
+                name: "ix_plan_candidates_base_revision",
                 table: "plan_edit_candidates",
                 columns: new[] { "project_id", "plan_id", "base_revision_id" });
         }

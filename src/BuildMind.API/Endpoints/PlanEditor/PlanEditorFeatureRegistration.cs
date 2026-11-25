@@ -8,6 +8,8 @@ namespace BuildMind.API.Endpoints.PlanEditor;
 public static class PlanEditorFeatureRegistration
 {
     public const string RevisionHistoryEnabledKey = "PlanEditor:RevisionHistory:Enabled";
+    public const string CandidateMutationsEnabledKey =
+    "PlanEditor:CandidateMutations:Enabled";
     private const string DatabaseEnabledKey = "Database:Enabled";
 
     /// <summary>
@@ -19,6 +21,15 @@ public static class PlanEditorFeatureRegistration
         bool m1AuthenticationEnabled)
     {
         ArgumentNullException.ThrowIfNull(builder);
+        // Fail closed until the authoritative M4 atomic MySQL
+// mutation adapter and approved dependencies are integrated.
+if (builder.Configuration.GetValue<bool>(CandidateMutationsEnabledKey))
+{
+    throw new InvalidOperationException(
+        "M3 candidate mutation API activation is not ready. " +
+        "The approved M4 atomic MySQL mutation adapter and " +
+        "cross-member integration must be completed first.");
+}
 
         if (!builder.Configuration.GetValue<bool>(RevisionHistoryEnabledKey))
             return false;

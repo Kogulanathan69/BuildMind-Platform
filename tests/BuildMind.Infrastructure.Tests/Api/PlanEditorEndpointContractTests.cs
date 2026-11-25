@@ -488,6 +488,42 @@ public sealed class PlanEditorEndpointContractTests
         Assert.Equal(0, actions.ApplyCalls);
     }
 
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"acknowledgedWarnings\":null}")]
+    public async Task Missing_or_null_warning_acknowledgement_fails_before_action_facade(string content)
+    {
+        var actions = new StubActionFacade();
+        await using var app = await Host(actions);
+        using var client = AuthenticatedClient(app);
+
+        using var response = await client.PostAsync(
+            ApplyRoute,
+            new StringContent(content, Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(0, actions.ApplyCalls);
+    }
+
+    [Fact]
+    public async Task Explicit_false_warning_acknowledgement_reaches_action_facade()
+    {
+        var actions = new StubActionFacade
+        {
+            ApplyResult = new CandidateActionResult(CandidateActionStatus.DependencyUnavailable),
+        };
+        await using var app = await Host(actions);
+        using var client = AuthenticatedClient(app);
+
+        using var response = await client.PostAsync(
+            ApplyRoute,
+            JsonContent.Create(new { acknowledgedWarnings = false }));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal(new ApplyCandidateCommand(CandidateId, ProjectId, PlanId, false), actions.LastApply);
+        Assert.Equal(1, actions.ApplyCalls);
+    }
+
     [Fact]
     public async Task Wrong_owner_reject_is_generic_and_payload_free()
     {

@@ -5,6 +5,8 @@ using System.Text.Encodings.Web;
 using System.Text.Json.Nodes;
 using BuildMind.API.Endpoints.PlanEditor;
 using BuildMind.API.Errors;
+using BuildMind.API.Security;
+using BuildMind.Application.Abstractions;
 using BuildMind.Application.Abstractions.Errors;
 using BuildMind.Application.Features.PlanEditor.Confirmation;
 using BuildMind.Application.Features.PlanEditor.Diagnostics;
@@ -101,6 +103,20 @@ public sealed class FinalPlanConfirmationEndpointContractTests
         var facade = new StubFacade(Confirmed(ConfirmationPublicationStatus.Acknowledged));
         await using var app = await Host(facade);
         using var client = app.GetTestClient();
+
+        using var response = await PostAsync(client, Route, ValidBody());
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(0, facade.Calls);
+    }
+
+    [Fact]
+    public async Task Malformed_authenticated_actor_is_rejected_before_the_facade()
+    {
+        var facade = new StubFacade(Confirmed(ConfirmationPublicationStatus.Acknowledged));
+        await using var app = await Host(facade);
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-M3-Test-Auth", "invalid");
 
         using var response = await PostAsync(client, Route, ValidBody());
 
@@ -276,6 +292,51 @@ public sealed class FinalPlanConfirmationEndpointContractTests
         AssertNoProtectedResponse(body);
     }
 
+    [Fact]
+    public async Task Foreign_confirmed_actor_success_is_rejected_without_disclosure()
+    {
+        var malformed = Confirmed(ConfirmationPublicationStatus.Acknowledged) with
+        {
+            Confirmation = Snapshot() with { ConfirmedBy = Guid.NewGuid() },
+        };
+        var facade = new StubFacade(malformed);
+        await using var app = await Host(facade);
+        using var client = AuthenticatedClient(app);
+
+        using var response = await PostAsync(client, Route, ValidBody());
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal(PlanEditorErrorCodes.InvalidDependencyResponse, ProblemCode(body));
+        AssertNoProtectedResponse(body);
+        Assert.Equal(1, facade.Calls);
+    }
+
+    [Fact]
+    public async Task Caller_cancellation_reaches_the_facade_once()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var facade = new StubFacade(new ConfirmationResult(ConfirmationStatus.UnexpectedInternalFailure))
+        {
+            Handler = async (_, cancellationToken) =>
+            {
+                entered.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                return new ConfirmationResult(ConfirmationStatus.UnexpectedInternalFailure);
+            },
+        };
+        await using var app = await Host(facade);
+        using var client = AuthenticatedClient(app);
+        using var cancellation = new CancellationTokenSource();
+
+        var request = PostAsync(client, Route, ValidBody(), cancellation.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+        Assert.Equal(1, facade.Calls);
+    }
+
     private static string Route => $"/api/v1/projects/{ProjectId}/plans/{PlanId}/confirm";
 
     private static string ValidBody(bool acknowledgedWarnings = true) =>
@@ -301,10 +362,11 @@ public sealed class FinalPlanConfirmationEndpointContractTests
     private static async Task<HttpResponseMessage> PostAsync(
         HttpClient client,
         string route,
-        string body)
+        string body,
+        CancellationToken cancellationToken = default)
     {
         using var content = new StringContent(body, Encoding.UTF8, "application/json");
-        return await client.PostAsync(route, content);
+        return await client.PostAsync(route, content, cancellationToken);
     }
 
     private static HttpClient AuthenticatedClient(WebApplication app)
@@ -328,6 +390,8 @@ public sealed class FinalPlanConfirmationEndpointContractTests
         builder.Services.AddAuthorization();
         builder.Services.AddProblemDetails(options =>
             options.CustomizeProblemDetails = ProblemDetailsDefaults.Apply);
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddScoped<ICurrentUser, HttpContextCurrentUser>();
         builder.Services.AddSingleton(facade);
 
         var app = builder.Build();
@@ -377,6 +441,7 @@ public sealed class FinalPlanConfirmationEndpointContractTests
     {
         public int Calls { get; private set; }
         public ConfirmPlanCommand? LastCommand { get; private set; }
+        public Func<ConfirmPlanCommand, CancellationToken, Task<ConfirmationResult>>? Handler { get; init; }
 
         public Task<ConfirmationResult> ConfirmAsync(
             ConfirmPlanCommand command,
@@ -385,7 +450,9 @@ public sealed class FinalPlanConfirmationEndpointContractTests
             cancellationToken.ThrowIfCancellationRequested();
             Calls++;
             LastCommand = command;
-            return Task.FromResult(result);
+            return Handler is null
+                ? Task.FromResult(result)
+                : Handler(command, cancellationToken);
         }
     }
 
@@ -397,11 +464,13 @@ public sealed class FinalPlanConfirmationEndpointContractTests
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
-            if (!Request.Headers.ContainsKey("X-M3-Test-Auth"))
+            if (!Request.Headers.TryGetValue("X-M3-Test-Auth", out var auth))
                 return Task.FromResult(AuthenticateResult.NoResult());
 
             var identity = new ClaimsIdentity(
-                [new Claim(ClaimTypes.NameIdentifier, ActorId.ToString())],
+                [new Claim(
+                    ClaimTypes.NameIdentifier,
+                    auth == "invalid" ? "not-a-guid" : ActorId.ToString())],
                 Scheme.Name);
             return Task.FromResult(AuthenticateResult.Success(
                 new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));

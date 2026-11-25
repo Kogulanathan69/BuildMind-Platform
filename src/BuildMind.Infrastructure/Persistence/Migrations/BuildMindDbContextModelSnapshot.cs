@@ -50,6 +50,287 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                     b.ToTable("password_reset_tokens", (string)null);
                 });
 
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanEditor.AtomicMutationReceiptRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("plan_id");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("operation_id");
+
+                    b.Property<Guid>("AuthenticatedActorId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("authenticated_actor_id");
+
+                    b.Property<long>("AuthorizationVersion")
+                        .HasColumnType("bigint")
+                        .HasColumnName("authorization_version");
+
+                    b.Property<Guid>("DurableOutcomeId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("durable_outcome_id");
+
+                    b.Property<byte[]>("Fingerprint")
+                        .IsRequired()
+                        .HasColumnType("varbinary(32)")
+                        .HasColumnName("fingerprint");
+
+                    b.Property<int>("FingerprintProfileVersion")
+                        .HasColumnType("int")
+                        .HasColumnName("fingerprint_profile_version");
+
+                    b.Property<string>("Operation")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("operation");
+
+                    b.Property<string>("OutcomePayloadJson")
+                        .IsRequired()
+                        .HasColumnType("longtext")
+                        .HasColumnName("outcome_payload_json")
+                        .HasAnnotation("MySQL:Charset", "utf8mb4");
+
+                    b.Property<int>("OutcomePayloadVersion")
+                        .HasColumnType("int")
+                        .HasColumnName("outcome_payload_version");
+
+                    b.Property<DateTime>("RecordedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("recorded_at_utc");
+
+                    b.HasKey("ProjectId", "PlanId", "OperationId")
+                        .HasName("pk_atomic_plan_mutation_receipts");
+
+                    b.HasIndex("ProjectId", "PlanId", "DurableOutcomeId")
+                        .HasDatabaseName("ix_atomic_receipts_outcome");
+
+                    b.ToTable("atomic_plan_mutation_receipts", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_atomic_receipts_auth_version", "authorization_version > 0");
+
+                            t.HasCheckConstraint("ck_atomic_receipts_fingerprint_size", "OCTET_LENGTH(fingerprint) = 32");
+
+                            t.HasCheckConstraint("ck_atomic_receipts_fingerprint_version", "fingerprint_profile_version > 0");
+
+                            t.HasCheckConstraint("ck_atomic_receipts_operation", "BINARY operation IN ('CandidateCreate', 'CandidateApply', 'CandidateReject', 'CandidateExpire', 'PlanRevisionAppend', 'FinalPlanConfirmation')");
+
+                            t.HasCheckConstraint("ck_atomic_receipts_payload_json", "JSON_VALID(outcome_payload_json) = 1");
+
+                            t.HasCheckConstraint("ck_atomic_receipts_payload_version", "outcome_payload_version > 0");
+                        });
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanEditor.FinalPlanConfirmationRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("plan_id");
+
+                    b.Property<Guid>("ConfirmationId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("confirmation_id");
+
+                    b.Property<DateTime>("ConfirmedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("confirmed_at_utc");
+
+                    b.Property<Guid>("ConfirmedBy")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("confirmed_by");
+
+                    b.Property<Guid>("ExactRevisionId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("exact_revision_id");
+
+                    b.Property<byte[]>("GeometryHash")
+                        .IsRequired()
+                        .HasColumnType("varbinary(32)")
+                        .HasColumnName("geometry_hash");
+
+                    b.Property<Guid>("LandRevisionId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("land_revision_id");
+
+                    b.Property<Guid>("RequirementsRevisionId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("requirements_revision_id");
+
+                    b.Property<Guid>("ValidationEvidenceId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("validation_evidence_id");
+
+                    b.Property<bool>("WarningAcknowledged")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("warning_acknowledged");
+
+                    b.HasKey("ProjectId", "PlanId", "ConfirmationId")
+                        .HasName("pk_final_plan_confirmations");
+
+                    b.HasIndex("ProjectId", "PlanId", "ConfirmedAtUtc")
+                        .HasDatabaseName("ix_final_confirmations_time");
+
+                    b.HasIndex("ProjectId", "PlanId", "ExactRevisionId");
+
+                    b.ToTable("final_plan_confirmations", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_final_confirmations_geometry_hash", "OCTET_LENGTH(geometry_hash) = 32");
+                        });
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanEditor.PlanEditCandidateRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("plan_id");
+
+                    b.Property<Guid>("CandidateId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("candidate_id");
+
+                    b.Property<Guid?>("AppliedRevisionId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("applied_revision_id");
+
+                    b.Property<Guid>("BaseRevisionId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("base_revision_id");
+
+                    b.Property<Guid>("CommandId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("command_id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("expires_at_utc");
+
+                    b.Property<byte[]>("GeometryHash")
+                        .IsRequired()
+                        .HasColumnType("varbinary(32)")
+                        .HasColumnName("geometry_hash");
+
+                    b.Property<string>("GeometryJson")
+                        .IsRequired()
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("geometry_json")
+                        .HasAnnotation("MySQL:Charset", "utf8mb4");
+
+                    b.Property<string>("GeometrySchemaVersion")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("geometry_schema_version");
+
+                    b.Property<bool>("GeometryValid")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("geometry_valid");
+
+                    b.Property<bool>("HasBlockingIssues")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("has_blocking_issues");
+
+                    b.Property<Guid>("LandRevisionId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("land_revision_id");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("owner_id");
+
+                    b.Property<string>("RegulatoryEvidenceStatus")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("regulatory_evidence_status");
+
+                    b.Property<bool?>("RequirementsMatch")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("requirements_match");
+
+                    b.Property<Guid>("RequirementsRevisionId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("requirements_revision_id");
+
+                    b.Property<string>("Status")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTime>("ValidatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("validated_at_utc");
+
+                    b.Property<byte[]>("ValidationGeometryHash")
+                        .IsRequired()
+                        .HasColumnType("varbinary(32)")
+                        .HasColumnName("validation_geometry_hash");
+
+                    b.Property<Guid>("ValidationId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("validation_id");
+
+                    b.Property<string>("ValidationIssueCodesJson")
+                        .IsRequired()
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("validation_issue_codes_json")
+                        .HasAnnotation("MySQL:Charset", "utf8mb4");
+
+                    b.Property<string>("ValidatorVersion")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("validator_version");
+
+                    b.HasKey("ProjectId", "PlanId", "CandidateId")
+                        .HasName("pk_plan_edit_candidates");
+
+                    b.HasIndex("ProjectId", "PlanId", "AppliedRevisionId");
+
+                    b.HasIndex("ProjectId", "PlanId", "BaseRevisionId");
+
+                    b.HasIndex("ProjectId", "PlanId", "Status", "ExpiresAtUtc")
+                        .HasDatabaseName("ix_plan_candidates_status_expiry");
+
+                    b.ToTable("plan_edit_candidates", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_plan_candidates_applied_revision", "(status = 'Applied' AND applied_revision_id IS NOT NULL) OR (status <> 'Applied' AND applied_revision_id IS NULL)");
+
+                            t.HasCheckConstraint("ck_plan_candidates_digest_sizes", "OCTET_LENGTH(geometry_hash) = 32 AND OCTET_LENGTH(validation_geometry_hash) = 32");
+
+                            t.HasCheckConstraint("ck_plan_candidates_expiry", "expires_at_utc > created_at_utc");
+
+                            t.HasCheckConstraint("ck_plan_candidates_geometry_size", "OCTET_LENGTH(geometry_json) BETWEEN 1 AND 4194304");
+
+                            t.HasCheckConstraint("ck_plan_candidates_issue_codes_json", "JSON_VALID(validation_issue_codes_json) = 1");
+
+                            t.HasCheckConstraint("ck_plan_candidates_status", "BINARY status IN ('Pending', 'Applied', 'Rejected', 'Expired')");
+
+                            t.HasCheckConstraint("ck_plan_candidates_validation_binding", "geometry_hash = validation_geometry_hash");
+
+                            t.HasCheckConstraint("ck_plan_candidates_validation_safe", "geometry_valid = 1 AND has_blocking_issues = 0");
+                        });
+                });
+
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanEditor.PlanRecord", b =>
                 {
                     b.Property<Guid>("ProjectId")
@@ -164,6 +445,11 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .HasColumnType("char(36)")
                         .HasColumnName("validation_id");
 
+                    b.Property<string>("ValidationIssueCodesJson")
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("validation_issue_codes_json")
+                        .HasAnnotation("MySQL:Charset", "utf8mb4");
+
                     b.Property<string>("ValidatorVersion")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -188,7 +474,7 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("ck_plan_revisions_digest_sizes", "OCTET_LENGTH(geometry_hash) = 32 AND OCTET_LENGTH(validation_geometry_hash) = 32");
 
-                            t.HasCheckConstraint("ck_plan_revisions_geometry_size", "OCTET_LENGTH(geometry_json) BETWEEN 1 AND 262144");
+                            t.HasCheckConstraint("ck_plan_revisions_geometry_size", "OCTET_LENGTH(geometry_json) BETWEEN 1 AND 4194304");
 
                             t.HasCheckConstraint("ck_plan_revisions_parent", "(version_number = 1 AND parent_revision_id IS NULL) OR (version_number > 1 AND parent_revision_id IS NOT NULL AND parent_revision_id <> revision_id)");
 
@@ -460,6 +746,56 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_password_reset_tokens_users_user_id");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanEditor.AtomicMutationReceiptRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.PlanEditor.PlanRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "PlanId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_atomic_receipts_plans");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanEditor.FinalPlanConfirmationRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.PlanEditor.PlanRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "PlanId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_final_confirmations_plans");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.PlanEditor.PlanRevisionRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "PlanId", "ExactRevisionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_final_confirmations_revision");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanEditor.PlanEditCandidateRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.PlanEditor.PlanRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "PlanId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_plan_candidates_plans");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.PlanEditor.PlanRevisionRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "PlanId", "AppliedRevisionId")
+                        .OnDelete(DeleteBehavior.ClientNoAction)
+                        .HasConstraintName("fk_plan_candidates_applied_revision");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.PlanEditor.PlanRevisionRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "PlanId", "BaseRevisionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_plan_candidates_base_revision");
                 });
 
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanEditor.PlanRecord", b =>

@@ -56,44 +56,10 @@ public sealed class M5AuthenticatedIsolatedHttpTests
     private static TransactionRunner Runner(BuildMindDbContext c)=>new(new DbContextTransactionSource(c));
     private static Task<ProjectAuthorizationResult> Auth(BuildMindDbContext c,ICurrentUser user,Guid project,CancellationToken ct)=>new ProjectAuthorizationReader(c).AuthorizeOwnerAsync(project,user.GetRequiredUserId(),ct);
     private static RequirementCatalogue Catalogue()=>new("catalogue-test","requirements-v1",new(1,3),[new RoomCountPolicy("bedroom",new(1,4),true)],[],[],["manual"],false);
-    private sealed class AtomicRequirements(BuildMindDbContext c,ICurrentUser user):IRequirementsApplicationService,IRequirementsSectionApplicationService
+    private sealed class FixtureCatalogue(bool available):IRequirementCatalogueProvider
     {
-        private async Task<(ProjectAuthorizationSnapshot? Scope,RequirementRevisionDto? Current)> Read(Guid project,CancellationToken ct)
-        {
-            var auth=await Auth(c,user,project,ct); if(auth.Snapshot is not {} scope)return (null,null);
-            return await Runner(c).ExecuteAsync<(ProjectAuthorizationSnapshot?,RequirementRevisionDto?)>(async token=>{
-                if(!await new ProjectMutationAuthorization(c).LockAndCheckAsync(project,scope.ActorId,scope.Version.Value,token))return (null,null);
-                var head=await c.Set<RequirementHeadRecord>().AsNoTracking().SingleOrDefaultAsync(x=>x.ProjectId==project,token);
-                if(head is null)return (scope,null);
-                var row=await c.Set<RequirementRevisionRecord>().AsNoTracking().SingleAsync(x=>x.ProjectId==project&&x.Id==head.CurrentRevisionId,token);
-                return (scope,new RequirementRevisionDto(RequirementRevisionMapper.ToDomain(row)));
-            },ct);
-        }
-        public async Task<RequirementsOperationResult> GetAsync(Guid projectId,CancellationToken ct)
-        { var (scope,current)=await Read(projectId,ct);return scope is null?new(RequirementsOperationStatus.NotFound):current is null?new(RequirementsOperationStatus.NoSavedRevision):new(RequirementsOperationStatus.Success,current); }
-        public Task<RequirementsOperationResult> SaveAsync(Guid projectId,SaveRequirementsRequest? request,CancellationToken ct)=>Save(projectId,_=>request,ct);
-        public Task<RequirementsOperationResult> SaveDesignMethodAsync(Guid p,SaveDesignMethodRequest r,CancellationToken ct)=>Save(p,x=>x is null?null:M5C01IsolatedSectionComposer.DesignMethod(x,r),ct);
-        public Task<RequirementsOperationResult> SaveSpacesAsync(Guid p,SaveAdditionalSpacesRequest r,CancellationToken ct)=>Save(p,x=>x is null?null:M5C01IsolatedSectionComposer.Spaces(x,r),ct);
-        public Task<RequirementsOperationResult> SaveRelationshipsAsync(Guid p,SaveRoomRelationshipsRequest r,CancellationToken ct)=>Save(p,x=>x is null?null:M5C01IsolatedSectionComposer.Relationships(x,r),ct);
-        private async Task<RequirementsOperationResult> Save(Guid project,Func<RequirementRevisionDto?,SaveRequirementsRequest?> compose,CancellationToken ct)
-        {
-            var (scope,current)=await Read(project,ct); if(scope is null)return new(RequirementsOperationStatus.NotFound);
-            SaveRequirementsRequest? req;try{req=compose(current);}catch(M5C01StaleSectionException){return new(RequirementsOperationStatus.RevisionConflict);}
-            if(req is null||req.ExpectedRevisionId!=current?.RevisionId)return new(RequirementsOperationStatus.RevisionConflict);
-            var validation=RequirementContractValidator.Validate(req,Catalogue());
-            if(validation.Status!=RequirementValidationStatus.Valid)return new(RequirementsOperationStatus.ValidationFailed,issues:validation.Issues);
-            var proposed=validation.CreateRevision(Guid.NewGuid(),project,checked((current?.RevisionNumber??0)+1),Now);
-            // New server operation per HTTP request. No claim of client-retry idempotency.
-            var command=new M5C01PreparedCommand(scope,Guid.NewGuid(),req.ExpectedRevisionId,proposed);
-            var outcome=await new M5C01IsolatedMySqlAtomicPort(c,Runner(c),user).ExecuteAuthorizedOnceAsync(command,ct);
-            return outcome.Kind switch{
-                M5C01OutcomeKind.Saved when outcome.SavedRevisionId==proposed.Id=>new(RequirementsOperationStatus.Success,new RequirementRevisionDto(proposed)),
-                M5C01OutcomeKind.AccessDenied or M5C01OutcomeKind.AuthorizationChanged or M5C01OutcomeKind.ProjectNotFound=>new(RequirementsOperationStatus.NotFound),
-                M5C01OutcomeKind.RequirementRevisionConflict=>new(RequirementsOperationStatus.RevisionConflict),
-                M5C01OutcomeKind.DependencyTimeout=>new(RequirementsOperationStatus.DependencyTimeout),
-                M5C01OutcomeKind.DependencyUnavailable=>new(RequirementsOperationStatus.DependencyUnavailable),
-                _=>new(RequirementsOperationStatus.InvalidDependencyResponse)};
-        }
+        public Task<RequirementCatalogue?> GetForProjectAsync(Guid projectId,CancellationToken cancellationToken)
+        { cancellationToken.ThrowIfCancellationRequested(); return Task.FromResult<RequirementCatalogue?>(available?Catalogue():null); }
     }
     private sealed class MissingReadiness:IRequirementReadinessContextProvider
     { public Task<RequirementReadinessContext?> GetAsync(Guid projectId,Guid authenticatedUserId,CancellationToken cancellationToken)=>Task.FromResult<RequirementReadinessContext?>(null); }
@@ -124,7 +90,7 @@ public sealed class M5AuthenticatedIsolatedHttpTests
         public async ValueTask DisposeAsync(){await app.StopAsync();await app.DisposeAsync();}
     }
     private static JwtOptions Options(SymmetricSecurityKey key)=>new(){Issuer="m5-isolated",Audience="m5-tests",SigningKey=Convert.ToBase64String(key.Key)};
-    private static async Task<Host> Start(Fixture f)
+    private static async Task<Host> Start(Fixture f,bool catalogueAvailable=true)
     {
         var b=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName="Testing",Args=[]});
         b.WebHost.ConfigureKestrel(k=>{k.Listen(IPAddress.Loopback,0);k.Limits.MaxRequestBodySize=1024*1024;k.AddServerHeader=false;});
@@ -140,9 +106,12 @@ public sealed class M5AuthenticatedIsolatedHttpTests
         b.Services.AddScoped<IUserSecurityStateReader,UserSessionStore>();
         b.Services.AddAuthorization(); b.Services.AddHttpContextAccessor();b.Services.AddScoped<ICurrentUser,HttpContextCurrentUser>();
         b.Services.AddScoped<BuildMindDbContext>(_=>f.Context());b.Services.AddScoped<IProjectRepository,ProjectRepository>();
-        b.Services.AddDashboardFeature();b.Services.AddScoped<AtomicRequirements>();
-        b.Services.AddScoped<IRequirementsApplicationService>(s=>s.GetRequiredService<AtomicRequirements>());
-        b.Services.AddScoped<IRequirementsSectionApplicationService>(s=>s.GetRequiredService<AtomicRequirements>());
+        b.Services.AddDashboardFeature();
+        b.Services.AddScoped<IRequirementCatalogueProvider>(_=>new FixtureCatalogue(catalogueAvailable));
+        b.Services.AddSingleton<TimeProvider>(f.Clock);
+        b.Services.AddScoped<M5AtomicRequirementsServiceCandidate>();
+        b.Services.AddScoped<IRequirementsApplicationService>(s=>s.GetRequiredService<M5AtomicRequirementsServiceCandidate>());
+        b.Services.AddScoped<IRequirementsSectionApplicationService>(s=>s.GetRequiredService<M5AtomicRequirementsServiceCandidate>());
         b.Services.AddProblemDetails(o=>o.CustomizeProblemDetails=ProblemDetailsDefaults.Apply);b.Services.AddExceptionHandler<GlobalExceptionHandler>();
         var app=b.Build();app.UseMiddleware<SecurityHeadersMiddleware>();app.UseExceptionHandler();app.UseStatusCodePages();app.UseAuthentication();
         // Actual M1 per-request active account and token-version validation, backed by disposable MySQL.
@@ -233,6 +202,36 @@ public sealed class M5AuthenticatedIsolatedHttpTests
         await using(var c=f.Context())Assert.Equal(1,await c.Set<RequirementRevisionRecord>().CountAsync(x=>x.ProjectId==f.Project));
         await Status(next.GetAsync(route),200);await Status(next.PutAsJsonAsync(route,body),200);
         await using(var c=f.Context())Assert.Equal(2,await c.Set<RequirementRevisionRecord>().CountAsync(x=>x.ProjectId==f.Project));
+    }
+    [Fact] public async Task HTTP_10_missing_catalogue_fails_closed_without_revision_or_receipt()
+    {
+        await using var f=await Fixture.CreateAsync(); await using var h=await Start(f,catalogueAvailable:false); using var owner=h.Client(f.Owner);
+        var route=Requirements(f); var first=f.Pending.InputSnapshot.Requirements.Id;
+        var body=new{expectedRevisionId=first,catalogueVersion="catalogue-test",floorCount=1,groundFloorRooms=new[]{new{roomType="bedroom",count=2}},additionalSpaces=Array.Empty<object>(),relationships=Array.Empty<object>(),designMethod=(string?)null};
+        await Status(owner.GetAsync(route),200); await Status(owner.PutAsJsonAsync(route,body),503);
+        await using var c=f.Context(); Assert.Equal(1,await c.Set<RequirementRevisionRecord>().CountAsync(x=>x.ProjectId==f.Project));
+        Assert.Equal(0L,(await c.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM m5_isolated_requirement_receipts").ToListAsync()).Single());
+    }
+    [Fact] public async Task HTTP_11_stale_catalogue_rejected_without_revision_or_receipt()
+    {
+        await using var f=await Fixture.CreateAsync(); await using var h=await Start(f); using var owner=h.Client(f.Owner);
+        var route=Requirements(f); var first=f.Pending.InputSnapshot.Requirements.Id;
+        var body=new{expectedRevisionId=first,catalogueVersion="stale-catalogue",floorCount=1,groundFloorRooms=new[]{new{roomType="bedroom",count=2}},additionalSpaces=Array.Empty<object>(),relationships=Array.Empty<object>(),designMethod=(string?)null};
+        await Status(owner.PutAsJsonAsync(route,body),409);
+        await using var c=f.Context(); Assert.Equal(1,await c.Set<RequirementRevisionRecord>().CountAsync(x=>x.ProjectId==f.Project));
+        Assert.Equal(0L,(await c.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM m5_isolated_requirement_receipts").ToListAsync()).Single());
+    }
+    [Fact] public async Task HTTP_12_authorized_first_save_creates_one_revision_and_head()
+    {
+        await using var f=await Fixture.CreateAsync(); var project=Guid.NewGuid();
+        await using(var c=f.Context()){c.Add(new ProjectRecord{Id=project,OwnerId=f.Owner,Name="synthetic first save",Status="Created",Revision=1,AuthorizationVersion=1,CreatedAtUtc=Now});await c.SaveChangesAsync();}
+        await using var h=await Start(f); using var owner=h.Client(f.Owner);using var other=h.Client(f.Other);
+        var route=$"/api/v1/projects/{project}/requirements";
+        var body=new{expectedRevisionId=(Guid?)null,catalogueVersion="catalogue-test",floorCount=1,groundFloorRooms=new[]{new{roomType="bedroom",count=1}},additionalSpaces=Array.Empty<object>(),relationships=Array.Empty<object>(),designMethod=(string?)null};
+        await Status(owner.GetAsync(route),204);await Status(other.PutAsJsonAsync(route,body),404);await Status(owner.PutAsJsonAsync(route,body),200);await Status(owner.PutAsJsonAsync(route,body),409);
+        await using var check=f.Context();Assert.Equal(1,await check.Set<RequirementRevisionRecord>().CountAsync(x=>x.ProjectId==project));
+        Assert.Equal(1L,await check.Set<RequirementHeadRecord>().Where(x=>x.ProjectId==project).Select(x=>x.CurrentRevisionNumber).SingleAsync());
+        Assert.Equal(1L,(await check.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM m5_isolated_requirement_receipts").ToListAsync()).Single());
     }
     private sealed class Fixture(DisposableMySqlDatabase db,string directory):IAsyncDisposable
     {

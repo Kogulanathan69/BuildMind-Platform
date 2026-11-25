@@ -176,7 +176,7 @@ public sealed class M5D06D07IsolatedLiveTests
         public Report Pending {get;private set;}=null!; public ArchitectRequest Request {get;private set;}=null!;
         public FixedClock Clock {get;}=new(); public ReportSourceExpectation Expectation=>new(Pending.InputSnapshot);
         public BuildMindDbContext Context(IInterceptor? interceptor=null)
-        { var b=new DbContextOptionsBuilder<BuildMindDbContext>(); MySqlContextOptions.Apply(b,db.ConnectionString,30); if(interceptor is not null)b.AddInterceptors(interceptor);return new(b.Options); }
+        { var b=new DbContextOptionsBuilder<BuildMindDbContext>(); MySqlContextOptions.Apply(b,new MySql.Data.MySqlClient.MySqlConnectionStringBuilder(db.ConnectionString) { Pooling = false }.ConnectionString,30); if(interceptor is not null)b.AddInterceptors(interceptor);return new(b.Options); }
         private M5WorkflowStore Store(BuildMindDbContext c,long version,Guid? actor,bool enabled)=>new(c,new TransactionRunner(new DbContextTransactionSource(c)),new TestUser(actor??Owner),new ProjectAuthorizationSnapshot(Project,Owner,new AuthorizationVersion(version)),enabled);
         public M5D06ReportRepository Report(BuildMindDbContext c,long version=1,Guid? actor=null,bool enabled=true)=>new(Store(c,version,actor,enabled),directory,Clock);
         public M5D07ArchitectRepository Architect(BuildMindDbContext c,long version=1,Guid? actor=null,bool enabled=true)=>new(Store(c,version,actor,enabled),Clock);

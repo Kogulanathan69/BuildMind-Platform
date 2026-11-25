@@ -225,7 +225,7 @@ public sealed class M5C01DurableReceiptLiveTests
     private static BuildMindDbContext Context(DisposableMySqlDatabase db, IInterceptor? interceptor = null)
     {
         var builder = new DbContextOptionsBuilder<BuildMindDbContext>();
-        MySqlContextOptions.Apply(builder, db.ConnectionString, 30);
+        MySqlContextOptions.Apply(builder, new MySql.Data.MySqlClient.MySqlConnectionStringBuilder(db.ConnectionString) { Pooling = false }.ConnectionString, 30);
         if (interceptor is not null) builder.AddInterceptors(interceptor);
         return new BuildMindDbContext(builder.Options);
     }

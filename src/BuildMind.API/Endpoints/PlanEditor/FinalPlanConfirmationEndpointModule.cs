@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using BuildMind.API.Errors;
 using BuildMind.API.Routing;
+using BuildMind.Application.Abstractions;
 using BuildMind.Application.Abstractions.Errors;
 using BuildMind.Application.Features.PlanEditor.Confirmation;
 using BuildMind.Application.Features.PlanEditor.Contracts;
@@ -36,11 +37,14 @@ public sealed class FinalPlanConfirmationEndpointModule : IApiEndpointModule
         string projectId,
         string planId,
         HttpContext context,
+        ICurrentUser currentUser,
         IFinalPlanConfirmationApplicationFacade confirmations,
         CancellationToken cancellationToken)
     {
         NoStore(context);
 
+        if (!TryReadActor(currentUser, out var actorId))
+            return Problem(StatusCodes.Status401Unauthorized, SharedErrorCodes.Unauthenticated);
         if (!context.Request.HasJsonContentType())
             return Problem(StatusCodes.Status415UnsupportedMediaType, SharedErrorCodes.UnsupportedMediaType);
 
@@ -69,20 +73,21 @@ public sealed class FinalPlanConfirmationEndpointModule : IApiEndpointModule
             .ConfirmAsync(command!, cancellationToken)
             .ConfigureAwait(false);
 
-        return MapResult(result, command!);
+        return MapResult(result, command!, actorId);
     }
 
     internal static IResult MapResult(
         ConfirmationResult? result,
-        ConfirmPlanCommand expected)
+        ConfirmPlanCommand expected,
+        Guid expectedActorId)
     {
         ArgumentNullException.ThrowIfNull(expected);
 
-        if (result is null || !Enum.IsDefined(result.Status))
+        if (expectedActorId == Guid.Empty || result is null || !Enum.IsDefined(result.Status))
             return InvalidDependency();
 
         if (result.Status == ConfirmationStatus.Confirmed)
-            return MapConfirmed(result, expected);
+            return MapConfirmed(result, expected, expectedActorId);
 
         if (result.Confirmation is not null)
             return InvalidDependency();
@@ -142,7 +147,8 @@ public sealed class FinalPlanConfirmationEndpointModule : IApiEndpointModule
 
     private static IResult MapConfirmed(
         ConfirmationResult result,
-        ConfirmPlanCommand expected)
+        ConfirmPlanCommand expected,
+        Guid expectedActorId)
     {
         var confirmation = result.Confirmation;
         if (confirmation is null ||
@@ -154,7 +160,7 @@ public sealed class FinalPlanConfirmationEndpointModule : IApiEndpointModule
             confirmation.ConfirmedRevisionId != expected.RevisionId ||
             !string.Equals(confirmation.GeometryHash, expected.ExpectedGeometryHash, StringComparison.Ordinal) ||
             confirmation.ValidationId == Guid.Empty ||
-            confirmation.ConfirmedBy == Guid.Empty ||
+            confirmation.ConfirmedBy != expectedActorId ||
             confirmation.ConfirmedAtUtc == default ||
             confirmation.WarningAcknowledgement != expected.AcknowledgedWarnings)
         {
@@ -185,6 +191,19 @@ public sealed class FinalPlanConfirmationEndpointModule : IApiEndpointModule
 
     private static IResult UnsettledContract() =>
         Problem(StatusCodes.Status500InternalServerError, SharedErrorCodes.InternalError);
+
+    private static bool TryReadActor(ICurrentUser currentUser, out Guid actorId)
+    {
+        ArgumentNullException.ThrowIfNull(currentUser);
+        if (currentUser.UserId is { } resolved && resolved != Guid.Empty)
+        {
+            actorId = resolved;
+            return true;
+        }
+
+        actorId = Guid.Empty;
+        return false;
+    }
 
     private static IResult Problem(int status, string code) =>
         Results.Problem(

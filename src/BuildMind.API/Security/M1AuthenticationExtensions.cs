@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 using BuildMind.API.Routing;
 using BuildMind.Infrastructure.Identity;
+using BuildMind.Infrastructure.Persistence.Repositories.Projects;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.RateLimiting;
 
@@ -92,6 +93,12 @@ public static class M1AuthenticationExtensions
         builder.Services.AddSingleton<
             IApiEndpointModule,
             AuthenticationEndpointModule>();
+
+        if (builder.Configuration.GetValue<bool>("Authentication:EnableLocalProjects"))
+        {
+            builder.Services.AddM1Projects();
+            builder.Services.AddSingleton<IApiEndpointModule, ProjectEndpointModule>();
+        }
 
         return true;
     }

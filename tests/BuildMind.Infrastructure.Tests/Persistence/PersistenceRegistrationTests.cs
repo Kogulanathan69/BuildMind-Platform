@@ -24,7 +24,7 @@ public sealed class PersistenceRegistrationTests
     internal const string SessionSecurityMigrationId = "20261120202215_AddSessionSecurity";
     internal const string PlanRevisionHistoryMigrationId = "20261122080431_AddPlanRevisionHistory";
     internal static readonly string[] ApprovedTables =
-        ["password_reset_tokens", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
+        ["land_revisions", "password_reset_tokens", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
 
     [Fact]
     public async Task Shipped_configuration_starts_with_the_database_disabled()

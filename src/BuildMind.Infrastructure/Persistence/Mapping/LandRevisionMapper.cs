@@ -1,6 +1,7 @@
-
+﻿
 using BuildMind.Domain.Entities;
 using BuildMind.Domain.ValueObjects;
+using BuildMind.Domain.ValueObjects.Land;
 using BuildMind.Infrastructure.Persistence.Records;
 
 namespace BuildMind.Infrastructure.Persistence.Mapping;
@@ -35,6 +36,20 @@ internal static class LandRevisionMapper
             CreatedAtUtc = revision.CreatedAtUtc
         };
 
+        if (revision.Location.State == LandLocationState.Provided)
+        {
+            record.LocationLocalityId = revision.Location.LocalityId;
+            record.LocationLocalityName = revision.Location.LocalityName;
+            record.LocationLatitude = revision.Location.Latitude;
+            record.LocationLongitude = revision.Location.Longitude;
+            record.LocationSource = revision.Location.Source.ToString();
+            record.LocationVerificationStatus =
+                revision.Location.VerificationStatus.ToString();
+            record.LocationVerificationProvider =
+                revision.Location.VerificationProvider;
+            record.LocationVerifiedAtUtc = revision.Location.VerifiedAtUtc;
+        }
+
         if (revision.ReportedArea is { } reported)
         {
             record.ReportedAreaOriginalValue = reported.OriginalValue;
@@ -56,6 +71,7 @@ internal static class LandRevisionMapper
         try
         {
             var reportedArea = RestoreReportedArea(record);
+            var location = RestoreLocation(record);
 
             return LandRevision.Rehydrate(
                 record.Id,
@@ -67,7 +83,8 @@ internal static class LandRevisionMapper
                 record.AreaM2,
                 record.PerimeterM,
                 record.CreatedAtUtc,
-                reportedArea);
+                reportedArea,
+                location);
         }
         catch (Exception exception) when (
             exception is ArgumentException
@@ -77,6 +94,69 @@ internal static class LandRevisionMapper
             // Never expose stored geometry or survey data in the exception message.
             throw new InvalidDataException(
                 "A stored land revision violates the domain contract.",
+                exception);
+        }
+    }
+
+    private static LandLocation RestoreLocation(LandRevisionRecord record)
+    {
+        var hasAnyLocationValue =
+            record.LocationLocalityId is not null
+            || record.LocationLocalityName is not null
+            || record.LocationLatitude.HasValue
+            || record.LocationLongitude.HasValue
+            || record.LocationSource is not null
+            || record.LocationVerificationStatus is not null
+            || record.LocationVerificationProvider is not null
+            || record.LocationVerifiedAtUtc.HasValue;
+
+        if (!hasAnyLocationValue)
+        {
+            return LandLocation.Missing();
+        }
+
+        if (string.IsNullOrWhiteSpace(record.LocationLocalityName)
+            || string.IsNullOrWhiteSpace(record.LocationSource)
+            || string.IsNullOrWhiteSpace(record.LocationVerificationStatus))
+        {
+            throw new InvalidDataException(
+                "Stored land-location fields are incomplete.");
+        }
+
+        if (!Enum.GetNames<LandLocationSource>()
+                .Contains(record.LocationSource, StringComparer.Ordinal)
+            || !Enum.TryParse<LandLocationSource>(
+                record.LocationSource, false, out var source))
+        {
+            throw new InvalidDataException(
+                "Stored land-location source is invalid.");
+        }
+
+        if (!Enum.GetNames<LandLocationVerificationStatus>()
+                .Contains(record.LocationVerificationStatus, StringComparer.Ordinal)
+            || !Enum.TryParse<LandLocationVerificationStatus>(
+                record.LocationVerificationStatus, false, out var verificationStatus))
+        {
+            throw new InvalidDataException(
+                "Stored land-location verification status is invalid.");
+        }
+
+        try
+        {
+            return LandLocation.Create(
+                record.LocationLocalityName,
+                source,
+                record.LocationLocalityId,
+                record.LocationLatitude,
+                record.LocationLongitude,
+                verificationStatus,
+                record.LocationVerificationProvider,
+                record.LocationVerifiedAtUtc);
+        }
+        catch (ArgumentException exception)
+        {
+            throw new InvalidDataException(
+                "Stored land-location fields violate the domain contract.",
                 exception);
         }
     }

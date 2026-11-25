@@ -156,7 +156,7 @@ public sealed class LandRevisionTests
     [Fact]
     public void Create_RejectsInvalidJson()
     {
-        Assert.Throws<JsonException>(() =>
+        Assert.ThrowsAny<JsonException>(() =>
             LandRevision.Create(
                 Guid.NewGuid(),
                 Guid.NewGuid(),

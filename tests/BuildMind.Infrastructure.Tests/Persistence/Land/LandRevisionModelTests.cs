@@ -1,4 +1,4 @@
-﻿using BuildMind.Infrastructure.Persistence.DesignTime;
+using BuildMind.Infrastructure.Persistence.DesignTime;
 using BuildMind.Infrastructure.Persistence.Records;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -39,7 +39,7 @@ public sealed class LandRevisionModelTests
         var area = entity.FindProperty(nameof(LandRevisionRecord.AreaM2))!;
         var perimeter = entity.FindProperty(nameof(LandRevisionRecord.PerimeterM))!;
 
-        Assert.Equal("json", geometry.GetColumnType());
+        Assert.Equal("mediumtext", geometry.GetColumnType());
         Assert.False(geometry.IsNullable);
 
         Assert.Equal("varbinary(32)", hash.GetColumnType());
@@ -97,6 +97,47 @@ public sealed class LandRevisionModelTests
         Assert.Equal(
             new[] { "project_id", "revision_number" },
             index.Properties.Select(p => p.GetColumnName()));
+    }
+
+    [Fact]
+    public void Location_fields_are_optional()
+    {
+        var entity = LandEntity();
+
+        Assert.True(entity.FindProperty(nameof(LandRevisionRecord.LocationLocalityId))!.IsNullable);
+        Assert.True(entity.FindProperty(nameof(LandRevisionRecord.LocationLocalityName))!.IsNullable);
+        Assert.True(entity.FindProperty(nameof(LandRevisionRecord.LocationLatitude))!.IsNullable);
+        Assert.True(entity.FindProperty(nameof(LandRevisionRecord.LocationLongitude))!.IsNullable);
+        Assert.True(entity.FindProperty(nameof(LandRevisionRecord.LocationSource))!.IsNullable);
+        Assert.True(entity.FindProperty(nameof(LandRevisionRecord.LocationVerificationStatus))!.IsNullable);
+        Assert.True(entity.FindProperty(nameof(LandRevisionRecord.LocationVerificationProvider))!.IsNullable);
+        Assert.True(entity.FindProperty(nameof(LandRevisionRecord.LocationVerifiedAtUtc))!.IsNullable);
+    }
+
+    [Fact]
+    public void Location_string_lengths_follow_record_contract()
+    {
+        var entity = LandEntity();
+
+        Assert.Equal(
+            LandRevisionRecord.LocationLocalityIdMaxLength,
+            entity.FindProperty(nameof(LandRevisionRecord.LocationLocalityId))!.GetMaxLength());
+
+        Assert.Equal(
+            LandRevisionRecord.LocationLocalityNameMaxLength,
+            entity.FindProperty(nameof(LandRevisionRecord.LocationLocalityName))!.GetMaxLength());
+
+        Assert.Equal(
+            LandRevisionRecord.LocationEnumMaxLength,
+            entity.FindProperty(nameof(LandRevisionRecord.LocationSource))!.GetMaxLength());
+
+        Assert.Equal(
+            LandRevisionRecord.LocationEnumMaxLength,
+            entity.FindProperty(nameof(LandRevisionRecord.LocationVerificationStatus))!.GetMaxLength());
+
+        Assert.Equal(
+            LandRevisionRecord.LocationVerificationProviderMaxLength,
+            entity.FindProperty(nameof(LandRevisionRecord.LocationVerificationProvider))!.GetMaxLength());
     }
 
     [Fact]

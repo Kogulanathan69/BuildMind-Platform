@@ -1,5 +1,6 @@
-using BuildMind.Domain.Entities;
+﻿using BuildMind.Domain.Entities;
 using BuildMind.Domain.ValueObjects;
+using BuildMind.Domain.ValueObjects.Land;
 using BuildMind.Infrastructure.Persistence.Mapping;
 using BuildMind.Infrastructure.Persistence.Records;
 
@@ -24,7 +25,8 @@ public sealed class LandRevisionMapperTests
 
     private static LandRevision SampleRevision(
         ReportedLandArea? reportedArea = null,
-        string schemaVersion = "land-geometry-v1")
+        string schemaVersion = "land-geometry-v1",
+        LandLocation? location = null)
     {
         return LandRevision.Create(
             RevisionId,
@@ -35,7 +37,8 @@ public sealed class LandRevisionMapperTests
             120.5,
             44.2,
             CreatedAt,
-            reportedArea);
+            reportedArea,
+            location);
     }
 
     private static ReportedLandArea SampleReportedArea(
@@ -68,6 +71,92 @@ public sealed class LandRevisionMapperTests
         Assert.Equal(original.AreaM2, restored.AreaM2);
         Assert.Equal(original.PerimeterM, restored.PerimeterM);
         Assert.Null(restored.ReportedArea);
+    }
+
+    [Fact]
+    public void Missing_location_round_trips_as_missing()
+    {
+        var record = LandRevisionMapper.ToRecord(SampleRevision());
+
+        Assert.Null(record.LocationLocalityName);
+        Assert.Null(record.LocationSource);
+
+        var restored = LandRevisionMapper.ToDomain(record);
+
+        Assert.Equal(LandLocationState.Missing, restored.Location.State);
+    }
+
+    [Fact]
+    public void Provided_location_round_trips()
+    {
+        var location = LandLocation.Create(
+            "Jaffna",
+            LandLocationSource.UserSelected,
+            localityId: "JAF-001",
+            latitude: 9.6615,
+            longitude: 80.0255);
+
+        var original = SampleRevision(location: location);
+        var record = LandRevisionMapper.ToRecord(original);
+        var restored = LandRevisionMapper.ToDomain(record);
+
+        Assert.Equal(LandLocationState.Provided, restored.Location.State);
+        Assert.Equal("Jaffna", restored.Location.LocalityName);
+        Assert.Equal("JAF-001", restored.Location.LocalityId);
+        Assert.Equal(9.6615, restored.Location.Latitude);
+        Assert.Equal(80.0255, restored.Location.Longitude);
+        Assert.Equal(LandLocationSource.UserSelected, restored.Location.Source);
+        Assert.Equal(
+            LandLocationVerificationStatus.NotVerified,
+            restored.Location.VerificationStatus);
+    }
+
+    [Fact]
+    public void Verified_location_round_trips()
+    {
+        var verifiedAt = new DateTimeOffset(
+            2026, 11, 24, 10, 0, 0, TimeSpan.Zero);
+
+        var location = LandLocation.Create(
+            "Colombo",
+            LandLocationSource.GeocodingProvider,
+            localityId: "COL-001",
+            latitude: 6.9271,
+            longitude: 79.8612,
+            verificationStatus: LandLocationVerificationStatus.Verified,
+            verificationProvider: "TestGeocoder",
+            verifiedAtUtc: verifiedAt);
+
+        var restored = LandRevisionMapper.ToDomain(
+            LandRevisionMapper.ToRecord(SampleRevision(location: location)));
+
+        Assert.Equal(LandLocationVerificationStatus.Verified,
+            restored.Location.VerificationStatus);
+        Assert.Equal("TestGeocoder", restored.Location.VerificationProvider);
+        Assert.Equal(verifiedAt, restored.Location.VerifiedAtUtc);
+    }
+
+    [Fact]
+    public void Incomplete_stored_location_is_rejected()
+    {
+        var record = LandRevisionMapper.ToRecord(SampleRevision());
+        record.LocationLatitude = 6.9271;
+
+        Assert.Throws<InvalidDataException>(
+            () => LandRevisionMapper.ToDomain(record));
+    }
+
+    [Fact]
+    public void Numeric_location_source_is_rejected()
+    {
+        var record = LandRevisionMapper.ToRecord(SampleRevision(
+            location: LandLocation.Create(
+                "Jaffna", LandLocationSource.UserSelected)));
+
+        record.LocationSource = "1";
+
+        Assert.Throws<InvalidDataException>(
+            () => LandRevisionMapper.ToDomain(record));
     }
 
     [Fact]

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using BuildMind.Domain.ValueObjects;
+using BuildMind.Domain.ValueObjects.Land;
 
 namespace BuildMind.Domain.Entities;
 
@@ -20,6 +21,7 @@ public sealed class LandRevision
     public double AreaM2 { get; }
     public double PerimeterM { get; }
     public ReportedLandArea? ReportedArea { get; }
+    public LandLocation Location { get; }
     public DateTimeOffset CreatedAtUtc { get; }
 
     private LandRevision(
@@ -32,7 +34,8 @@ public sealed class LandRevision
         double areaM2,
         double perimeterM,
         DateTimeOffset createdAtUtc,
-        ReportedLandArea? reportedArea)
+        ReportedLandArea? reportedArea,
+        LandLocation? location)
     {
         if (id == Guid.Empty)
             throw new ArgumentException("Revision identity is required.", nameof(id));
@@ -74,6 +77,7 @@ public sealed class LandRevision
         AreaM2 = areaM2;
         PerimeterM = perimeterM;
         ReportedArea = reportedArea;
+        Location = location ?? LandLocation.Missing();
         CreatedAtUtc = createdAtUtc.ToUniversalTime();
     }
 
@@ -86,7 +90,8 @@ public sealed class LandRevision
         double areaM2,
         double perimeterM,
         DateTimeOffset createdAtUtc,
-        ReportedLandArea? reportedArea = null)
+        ReportedLandArea? reportedArea = null,
+        LandLocation? location = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(boundaryGeometryJson);
 
@@ -100,7 +105,8 @@ public sealed class LandRevision
             areaM2,
             perimeterM,
             createdAtUtc,
-            reportedArea);
+            reportedArea,
+            location);
     }
 
     public static LandRevision Rehydrate(
@@ -113,7 +119,8 @@ public sealed class LandRevision
         double areaM2,
         double perimeterM,
         DateTimeOffset createdAtUtc,
-        ReportedLandArea? reportedArea = null) =>
+        ReportedLandArea? reportedArea = null,
+        LandLocation? location = null) =>
         new(
             id,
             projectId,
@@ -124,7 +131,8 @@ public sealed class LandRevision
             areaM2,
             perimeterM,
             createdAtUtc,
-            reportedArea);
+            reportedArea,
+            location);
 
     private static string ComputeGeometryHash(string geometryJson)
     {

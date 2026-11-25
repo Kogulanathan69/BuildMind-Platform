@@ -1,7 +1,8 @@
-﻿using BuildMind.Infrastructure.Persistence.Records;
+using BuildMind.Infrastructure.Persistence.Records;
 using BuildMind.Infrastructure.Persistence.Configurations.PlanEditor;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using MySql.EntityFrameworkCore.Extensions;
 
 namespace BuildMind.Infrastructure.Persistence.Configurations.Land;
 
@@ -21,8 +22,65 @@ internal sealed class LandRevisionRecordConfiguration
                 "area_m2 > 0 AND perimeter_m > 0");
 
             table.HasCheckConstraint(
+                "ck_land_revisions_geometry_json_valid",
+                "JSON_VALID(boundary_geometry_json)");
+
+            table.HasCheckConstraint(
                 "ck_land_revisions_geometry_hash_size",
                 "OCTET_LENGTH(geometry_hash) = 32");
+
+            table.HasCheckConstraint(
+                "ck_land_revisions_location",
+                """
+                (
+                    location_locality_id IS NULL
+                    AND location_locality_name IS NULL
+                    AND location_latitude IS NULL
+                    AND location_longitude IS NULL
+                    AND location_source IS NULL
+                    AND location_verification_status IS NULL
+                    AND location_verification_provider IS NULL
+                    AND location_verified_at_utc IS NULL
+                )
+                OR
+                (
+                    location_locality_name IS NOT NULL
+                    AND CHAR_LENGTH(TRIM(location_locality_name)) BETWEEN 1 AND 200
+                    AND (
+                        location_locality_id IS NULL
+                        OR CHAR_LENGTH(TRIM(location_locality_id)) BETWEEN 1 AND 100
+                    )
+                    AND location_source IS NOT NULL
+                    AND location_source IN ('UserSelected', 'SurveyDocument', 'GeocodingProvider')
+                    AND location_verification_status IS NOT NULL
+                    AND location_verification_status IN ('NotVerified', 'Verified')
+                    AND (
+                        (location_latitude IS NULL AND location_longitude IS NULL)
+                        OR
+                        (
+                            location_latitude IS NOT NULL
+                            AND location_longitude IS NOT NULL
+                            AND location_latitude BETWEEN -90 AND 90
+                            AND location_longitude BETWEEN -180 AND 180
+                        )
+                    )
+                    AND (
+                        (
+                            location_verification_status = 'NotVerified'
+                            AND location_verification_provider IS NULL
+                            AND location_verified_at_utc IS NULL
+                        )
+                        OR
+                        (
+                            location_verification_status = 'Verified'
+                            AND location_source = 'GeocodingProvider'
+                            AND location_verification_provider IS NOT NULL
+                            AND CHAR_LENGTH(TRIM(location_verification_provider)) BETWEEN 1 AND 100
+                            AND location_verified_at_utc IS NOT NULL
+                        )
+                    )
+                )
+                """);
 
             table.HasCheckConstraint(
                 "ck_land_revisions_reported_area",
@@ -88,7 +146,8 @@ internal sealed class LandRevisionRecordConfiguration
 
         builder.Property(r => r.BoundaryGeometryJson)
             .HasColumnName("boundary_geometry_json")
-            .HasColumnType("json")
+            .HasColumnType("mediumtext")
+            .ForMySQLHasCharset("utf8mb4")
             .IsRequired();
 
         builder.Property(r => r.GeometryHash)
@@ -132,6 +191,35 @@ internal sealed class LandRevisionRecordConfiguration
         builder.Property(r => r.ReportedAreaReviewStatus)
             .HasColumnName("reported_area_review_status")
             .HasMaxLength(LandRevisionRecord.ReviewStatusMaxLength);
+
+        builder.Property(r => r.LocationLocalityId)
+            .HasColumnName("location_locality_id")
+            .HasMaxLength(LandRevisionRecord.LocationLocalityIdMaxLength);
+
+        builder.Property(r => r.LocationLocalityName)
+            .HasColumnName("location_locality_name")
+            .HasMaxLength(LandRevisionRecord.LocationLocalityNameMaxLength);
+
+        builder.Property(r => r.LocationLatitude)
+            .HasColumnName("location_latitude");
+
+        builder.Property(r => r.LocationLongitude)
+            .HasColumnName("location_longitude");
+
+        builder.Property(r => r.LocationSource)
+            .HasColumnName("location_source")
+            .HasMaxLength(LandRevisionRecord.LocationEnumMaxLength);
+
+        builder.Property(r => r.LocationVerificationStatus)
+            .HasColumnName("location_verification_status")
+            .HasMaxLength(LandRevisionRecord.LocationEnumMaxLength);
+
+        builder.Property(r => r.LocationVerificationProvider)
+            .HasColumnName("location_verification_provider")
+            .HasMaxLength(LandRevisionRecord.LocationVerificationProviderMaxLength);
+
+        builder.Property(r => r.LocationVerifiedAtUtc)
+            .HasColumnName("location_verified_at_utc");
 
         builder.HasOne<ProjectRecord>()
             .WithMany()

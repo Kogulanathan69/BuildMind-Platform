@@ -78,6 +78,7 @@ public sealed class SchemaModelTests
         Assert.Equal(
             new[]
             {
+                "fk_land_revisions_projects_project_id",
                 "fk_password_reset_tokens_users_user_id",
                 "fk_plan_revisions_parent",
                 "fk_plan_revisions_plans",

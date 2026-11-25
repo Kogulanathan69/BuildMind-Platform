@@ -11,6 +11,10 @@ internal sealed class LandRevisionRecord
     public const int ReportedAreaUnitMaxLength = 16;
     public const int ReviewStatusMaxLength = 32;
     public const int SourceReferenceTextMaxLength = 500;
+    public const int LocationLocalityIdMaxLength = 100;
+    public const int LocationLocalityNameMaxLength = 200;
+    public const int LocationEnumMaxLength = 32;
+    public const int LocationVerificationProviderMaxLength = 100;
 
     public Guid Id { get; set; }
 
@@ -45,4 +49,21 @@ internal sealed class LandRevisionRecord
     public string? ReportedAreaSourceReferenceText { get; set; }
 
     public string? ReportedAreaReviewStatus { get; set; }
+
+    // Optional survey/site location. All-null means a legacy or missing location.
+    public string? LocationLocalityId { get; set; }
+
+    public string? LocationLocalityName { get; set; }
+
+    public double? LocationLatitude { get; set; }
+
+    public double? LocationLongitude { get; set; }
+
+    public string? LocationSource { get; set; }
+
+    public string? LocationVerificationStatus { get; set; }
+
+    public string? LocationVerificationProvider { get; set; }
+
+    public DateTimeOffset? LocationVerifiedAtUtc { get; set; }
 }

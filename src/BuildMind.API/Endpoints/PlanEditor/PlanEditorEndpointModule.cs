@@ -591,7 +591,7 @@ public sealed class PlanEditorEndpointModule : IApiEndpointModule
         CandidateActionStatus.WarningAcknowledgementRequired or
         CandidateActionStatus.TransactionOutcomeUnknown;
 
-    private static bool TryValidateCandidate(
+    internal static bool TryValidateCandidate(
         CandidatePreviewSnapshot? candidate,
         Guid expectedActorId,
         Guid expectedProjectId,

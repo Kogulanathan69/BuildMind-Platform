@@ -22,8 +22,9 @@ internal static class M3CandidateRecordMapper
         var geometry = candidate.Geometry;
         var validation = candidate.Validation;
 
-        if (scope.Operation != ProvisionalMutationOperation.CandidateCreate ||
-            candidate.OwnerId != scope.TrustedActorId ||
+        // The sealed request's private constructor and validating factory enforce
+        // the create-operation invariant. Do not consume provisional operation types here.
+        if (candidate.OwnerId != scope.TrustedActorId ||
             candidate.BaseRevisionId != request.ExpectedBaseRevisionId ||
             candidate.LandRevisionId != request.LandRevisionId ||
             candidate.RequirementsRevisionId != request.RequirementsRevisionId ||

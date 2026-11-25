@@ -57,10 +57,18 @@ public sealed class M3CandidateRecordMapperTests
             M3CandidateRecordMapper.ToPendingRecord(request, candidate));
     }
 
+    [Fact]
+    public void Wrong_operation_cannot_construct_candidate_create_request()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            CreateInput(operationKind: ProvisionalMutationOperation.CandidateApply));
+    }
+
     private static (
         CandidateCreateMutationRequest Request,
         PreparedCandidateSnapshot Candidate)
-        CreateInput(bool foreignOwner = false, bool foreignPlan = false)
+        CreateInput(bool foreignOwner = false, bool foreignPlan = false,
+            ProvisionalMutationOperation operationKind = ProvisionalMutationOperation.CandidateCreate)
     {
         var project = Guid.NewGuid();
         var plan = Guid.NewGuid();
@@ -73,7 +81,7 @@ public sealed class M3CandidateRecordMapperTests
 
         var scope = AtomicMutationScope.Create(
             project, plan, operation,
-            ProvisionalMutationOperation.CandidateCreate,
+            operationKind,
             actor, version);
 
         using var payload = JsonDocument.Parse(

@@ -83,6 +83,9 @@ internal sealed class FinalPlanConfirmationRecordConfiguration
             .HasConstraintName("fk_final_confirmations_revision")
             .OnDelete(DeleteBehavior.Restrict);
 
+        builder.HasIndex(r => new { r.ProjectId, r.PlanId, r.ExactRevisionId })
+            .HasDatabaseName("ix_final_confirmations_exact_revision");
+
         builder.HasIndex(r => new
         {
             r.ProjectId,

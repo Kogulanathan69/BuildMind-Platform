@@ -166,6 +166,12 @@ internal sealed class PlanEditCandidateRecordConfiguration
             .HasConstraintName("fk_plan_candidates_applied_revision")
             .OnDelete(DeleteBehavior.ClientNoAction);
 
+        builder.HasIndex(r => new { r.ProjectId, r.PlanId, r.AppliedRevisionId })
+            .HasDatabaseName("ix_plan_candidates_applied_revision");
+
+        builder.HasIndex(r => new { r.ProjectId, r.PlanId, r.BaseRevisionId })
+            .HasDatabaseName("ix_plan_candidates_base_revision");
+
         builder.HasIndex(r => new
         {
             r.ProjectId,

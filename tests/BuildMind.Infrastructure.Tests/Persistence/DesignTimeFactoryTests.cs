@@ -40,7 +40,8 @@ public sealed class DesignTimeFactoryTests
         PersistenceRegistrationTests.InitialMigrationId,
         PersistenceRegistrationTests.AuthorizationMigrationId,
         PersistenceRegistrationTests.SessionSecurityMigrationId,
-        PersistenceRegistrationTests.PlanRevisionHistoryMigrationId
+        PersistenceRegistrationTests.PlanRevisionHistoryMigrationId,
+        PersistenceRegistrationTests.AtomicPlanMutationMigrationId
      },
      context.Database.GetMigrations());
     }

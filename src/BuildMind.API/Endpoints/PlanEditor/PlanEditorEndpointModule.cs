@@ -206,9 +206,13 @@ public sealed class PlanEditorEndpointModule : IApiEndpointModule
 
         if (request is null)
             return InvalidRequest("request", "A complete apply request is required.");
+        if (request.AcknowledgedWarnings is null)
+            return InvalidRequest(
+                "acknowledgedWarnings",
+                "An explicit acknowledgedWarnings value is required.");
 
         var result = await facade.ApplyAsync(
-            new ApplyCandidateCommand(candidate, project, plan, request.AcknowledgedWarnings),
+            new ApplyCandidateCommand(candidate, project, plan, request.AcknowledgedWarnings.Value),
             cancellationToken).ConfigureAwait(false);
 
         return MapActionResult(result, actor, project, plan, candidate, CandidateActionStatus.Applied);
@@ -854,7 +858,7 @@ public sealed record CandidateCreationHttpResponse(
     DateTimeOffset ExpiresAtUtc);
 
 public sealed record ApplyCandidateHttpRequest(
-    [property: JsonPropertyName("acknowledgedWarnings")] bool AcknowledgedWarnings);
+    [property: JsonPropertyName("acknowledgedWarnings")] bool? AcknowledgedWarnings);
 
 /// <summary>Provisional reduced response for an explicit candidate action.</summary>
 public sealed record CandidateActionHttpResponse(

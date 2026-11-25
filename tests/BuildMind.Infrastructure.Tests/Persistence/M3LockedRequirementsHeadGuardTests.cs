@@ -56,6 +56,50 @@ public sealed class M3LockedRequirementsHeadGuardTests
             new M3LockedRequirementsHeadGuard(context).CheckAsync(CreateRequest(), new CancellationToken(true)));
     }
 
+    [Fact]
+    public async Task Reusable_guard_rejects_empty_project()
+    {
+        using var context = BuildMindDesignTimeDbContextFactory.Create(
+            DatabaseOptionsTests.ValidConnection);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            new M3LockedRequirementsHeadGuard(context).CheckAsync(
+                Guid.Empty, Guid.NewGuid(), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Reusable_guard_rejects_empty_revision()
+    {
+        using var context = BuildMindDesignTimeDbContextFactory.Create(
+            DatabaseOptionsTests.ValidConnection);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            new M3LockedRequirementsHeadGuard(context).CheckAsync(
+                Guid.NewGuid(), Guid.Empty, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Reusable_guard_requires_transaction()
+    {
+        using var context = BuildMindDesignTimeDbContextFactory.Create(
+            DatabaseOptionsTests.ValidConnection);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new M3LockedRequirementsHeadGuard(context).CheckAsync(
+                Guid.NewGuid(), Guid.NewGuid(), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Reusable_guard_preserves_cancellation()
+    {
+        using var context = BuildMindDesignTimeDbContextFactory.Create(
+            DatabaseOptionsTests.ValidConnection);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new M3LockedRequirementsHeadGuard(context).CheckAsync(
+                Guid.NewGuid(), Guid.NewGuid(), new CancellationToken(true)));
+    }
+
     private static CandidateCreateMutationRequest CreateRequest()
     {
         var project = Guid.NewGuid();

@@ -20,10 +20,53 @@ public sealed class CandidatePreviewService(
     TimeProvider timeProvider,
     TimeSpan candidateLifetime)
 {
-    public async Task<CandidatePreviewResult> PreviewAsync(
+    public Task<CandidatePreviewResult> PreviewAsync(
+        CreateCandidatePreviewCommand command,
+        Guid authenticatedOwnerId,
+        CancellationToken cancellationToken = default) =>
+        PreviewCoreAsync(
+            command, authenticatedOwnerId,
+            persistCandidate: true, cancellationToken);
+
+    /// <summary>
+    /// Isolated preparation only. No candidate is persisted.
+    /// Output is provisional and cannot authorize an atomic mutation.
+    /// Database time and authoritative evidence must be established
+    /// separately before any protected persistence operation.
+    /// </summary>
+    internal async Task<CandidatePreparationResult> PrepareWithoutPersistenceAsync(
         CreateCandidatePreviewCommand command,
         Guid authenticatedOwnerId,
         CancellationToken cancellationToken = default)
+    {
+        var result = await PreviewCoreAsync(
+            command, authenticatedOwnerId,
+            persistCandidate: false, cancellationToken);
+
+        if (result.Status == CandidatePreviewResultStatus.Created &&
+            result.Candidate is not null)
+        {
+            return new CandidatePreparationResult(
+                result.Candidate, null, result.Diagnostics);
+        }
+
+        if (result.Status == CandidatePreviewResultStatus.Created ||
+            result.Candidate is not null ||
+            result.Status == CandidatePreviewResultStatus.PersistenceOutcomeUnknown)
+        {
+            throw new InvalidOperationException(
+                "Invalid persistence-free preparation result.");
+        }
+
+        return new CandidatePreparationResult(
+            null, result.Status, result.Diagnostics);
+    }
+
+    private async Task<CandidatePreviewResult> PreviewCoreAsync(
+        CreateCandidatePreviewCommand command,
+        Guid authenticatedOwnerId,
+        bool persistCandidate,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (authenticatedOwnerId == Guid.Empty)
@@ -250,6 +293,19 @@ public sealed class CandidatePreviewService(
             command.BaseRevisionId, applicable.LandRevisionId, applicable.RequirementsRevisionId,
             command.Command.CommandId, geometryJson, geometryHash, computed.CandidateGeometry.SchemaVersion,
             evidence, now, now.Add(candidateLifetime), CandidatePreviewStatus.Pending);
+
+        if (!persistCandidate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Provisional prepared output only. Created is the existing
+            // feature-local result shape, not a durable outcome claim.
+            return new(
+                CandidatePreviewResultStatus.Created,
+                candidate,
+                computed.Diagnostics);
+        }
+
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -875,4 +931,13 @@ public sealed class CandidatePreviewService(
         if (candidateLifetime <= TimeSpan.Zero)
             throw new InvalidOperationException("Candidate lifetime must be supplied by trusted configuration.");
     }
+}
+
+internal sealed record CandidatePreparationResult(
+    CandidatePreviewSnapshot? Candidate,
+    CandidatePreviewResultStatus? FailureStatus,
+    IReadOnlyList<PlanEditDiagnosticDto>? Diagnostics)
+{
+    public bool IsPrepared =>
+        Candidate is not null && FailureStatus is null;
 }

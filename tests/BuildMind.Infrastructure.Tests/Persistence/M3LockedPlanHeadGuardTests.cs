@@ -44,6 +44,68 @@ public sealed class M3LockedPlanHeadGuardTests
             guard.CheckAsync(CreateRequest(), new CancellationToken(true)));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Reusable_guard_rejects_empty_revision_identity(int index)
+    {
+        using var context = BuildMindDesignTimeDbContextFactory.Create(
+            DatabaseOptionsTests.ValidConnection);
+
+        var request = CreateRequest();
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            new M3LockedPlanHeadGuard(context).CheckAsync(
+                request.Scope,
+                index == 0 ? Guid.Empty : request.ExpectedBaseRevisionId,
+                index == 1 ? Guid.Empty : request.LandRevisionId,
+                index == 2 ? Guid.Empty : request.RequirementsRevisionId,
+                CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Reusable_guard_rejects_null_scope()
+    {
+        using var context = BuildMindDesignTimeDbContextFactory.Create(
+            DatabaseOptionsTests.ValidConnection);
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            new M3LockedPlanHeadGuard(context).CheckAsync(
+                null!, Guid.NewGuid(), Guid.NewGuid(),
+                Guid.NewGuid(), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Reusable_guard_requires_transaction()
+    {
+        using var context = BuildMindDesignTimeDbContextFactory.Create(
+            DatabaseOptionsTests.ValidConnection);
+
+        var request = CreateRequest();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new M3LockedPlanHeadGuard(context).CheckAsync(
+                request.Scope, request.ExpectedBaseRevisionId,
+                request.LandRevisionId, request.RequirementsRevisionId,
+                CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Reusable_guard_preserves_cancellation()
+    {
+        using var context = BuildMindDesignTimeDbContextFactory.Create(
+            DatabaseOptionsTests.ValidConnection);
+
+        var request = CreateRequest();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new M3LockedPlanHeadGuard(context).CheckAsync(
+                request.Scope, request.ExpectedBaseRevisionId,
+                request.LandRevisionId, request.RequirementsRevisionId,
+                new CancellationToken(true)));
+    }
+
     private static CandidateCreateMutationRequest CreateRequest()
     {
         var project = Guid.NewGuid();

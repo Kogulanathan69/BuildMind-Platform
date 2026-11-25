@@ -296,6 +296,51 @@ public sealed class M5AuthenticatedIsolatedHttpTests
         using var payload=JsonDocument.Parse(await winner.Content.ReadAsStringAsync());
         Assert.Equal(head.CurrentRevisionId,payload.RootElement.GetProperty("revisionId").GetGuid());
     }
+    [Fact] public async Task HTTP_15_all_requirement_section_routes_preserve_snapshot_and_enforce_owner()
+    {
+        await using var f=await Fixture.CreateAsync(); await using var h=await Start(f);
+        using var owner=h.Client(f.Owner); using var other=h.Client(f.Other); using var anon=h.Client();
+        var route=Requirements(f); var design=$"/api/v1/projects/{f.Project}/design-method";
+        foreach(var path in new[]{route,route+"/spaces",route+"/relationships",route+"/summary"})
+        {
+            await Status(anon.GetAsync(path),401); await Status(other.GetAsync(path),404); await Status(owner.GetAsync(path),200);
+        }
+        var initial=f.Pending.InputSnapshot.Requirements.Id;
+        var spaces=new{expectedRevisionId=initial,catalogueVersion="catalogue-test",additionalSpaces=Array.Empty<object>()};
+        await Status(other.PutAsJsonAsync(route+"/spaces",spaces),404);
+        await Status(owner.PutAsJsonAsync(route+"/spaces",spaces),200);
+        using var s=JsonDocument.Parse(await owner.GetStringAsync(route+"/spaces"));
+        var second=s.RootElement.GetProperty("revisionId").GetGuid(); Assert.NotEqual(initial,second);
+        Assert.Equal(2L,s.RootElement.GetProperty("revisionNumber").GetInt64());
+        Assert.Equal(1,s.RootElement.GetProperty("floorCount").GetInt32());
+        var relationships=new{expectedRevisionId=second,catalogueVersion="catalogue-test",relationships=Array.Empty<object>()};
+        await Status(other.PutAsJsonAsync(route+"/relationships",relationships),404);
+        await Status(owner.PutAsJsonAsync(route+"/relationships",relationships),200);
+        using var r=JsonDocument.Parse(await owner.GetStringAsync(route+"/relationships"));
+        var third=r.RootElement.GetProperty("revisionId").GetGuid(); Assert.NotEqual(second,third);
+        var method=new{expectedRevisionId=third,catalogueVersion="catalogue-test",designMethod="manual"};
+        await Status(other.PutAsJsonAsync(design,method),404); await Status(owner.PutAsJsonAsync(design,method),200);
+        using var summary=JsonDocument.Parse(await owner.GetStringAsync(route+"/summary"));
+        Assert.Equal(4L,summary.RootElement.GetProperty("revisionNumber").GetInt64());
+        Assert.Equal("manual",summary.RootElement.GetProperty("designMethod").GetString());
+        Assert.Equal(1,summary.RootElement.GetProperty("groundFloorRooms")[0].GetProperty("count").GetInt32());
+        Assert.Empty(summary.RootElement.GetProperty("additionalSpaces").EnumerateArray());
+        Assert.Empty(summary.RootElement.GetProperty("relationships").EnumerateArray());
+        await using var c=f.Context(); Assert.Equal(4,await c.Set<RequirementRevisionRecord>().CountAsync(x=>x.ProjectId==f.Project));
+        Assert.Equal(3L,(await c.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM m5_isolated_requirement_receipts").ToListAsync()).Single());
+    }
+    [Fact] public async Task HTTP_16_section_invalid_or_stale_payload_never_creates_revision_or_receipt()
+    {
+        await using var f=await Fixture.CreateAsync(); await using var h=await Start(f); using var owner=h.Client(f.Owner);
+        var route=Requirements(f); var initial=f.Pending.InputSnapshot.Requirements.Id;
+        await Status(owner.PutAsJsonAsync(route+"/spaces",new{expectedRevisionId=initial,catalogueVersion="catalogue-test"}),400);
+        await Status(owner.PutAsJsonAsync(route+"/relationships",new{expectedRevisionId=(Guid?)null,catalogueVersion="catalogue-test",relationships=Array.Empty<object>()}),400);
+        await Status(owner.PutAsJsonAsync(route+"/spaces",new{expectedRevisionId=Guid.NewGuid(),catalogueVersion="catalogue-test",additionalSpaces=Array.Empty<object>()}),409);
+        await Status(owner.PutAsJsonAsync(route+"/relationships",new{expectedRevisionId=initial,catalogueVersion="stale-catalogue",relationships=Array.Empty<object>()}),409);
+        await using var c=f.Context(); Assert.Equal(1,await c.Set<RequirementRevisionRecord>().CountAsync(x=>x.ProjectId==f.Project));
+        Assert.Equal(initial,await c.Set<RequirementHeadRecord>().Where(x=>x.ProjectId==f.Project).Select(x=>x.CurrentRevisionId).SingleAsync());
+        Assert.Equal(0L,(await c.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM m5_isolated_requirement_receipts").ToListAsync()).Single());
+    }
     private sealed class Fixture(DisposableMySqlDatabase db,string directory):IAsyncDisposable
     {
         public string Directory=>directory; public Guid Project {get;}=Guid.NewGuid(); public Guid Owner {get;}=Guid.NewGuid(); public Guid Other {get;}=Guid.NewGuid();

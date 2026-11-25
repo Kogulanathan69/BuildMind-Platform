@@ -98,7 +98,8 @@ public sealed class SchemaModelTests
             foreignKeys.Select(fk => fk.GetConstraintName()).OrderBy(n => n, StringComparer.Ordinal));
         Assert.All(foreignKeys, fk => Assert.Equal(
             fk.GetConstraintName() is "fk_plan_revisions_parent" or "fk_plan_candidates_applied_revision"
-                ? DeleteBehavior.ClientNoAction : DeleteBehavior.Restrict,
+                ? DeleteBehavior.ClientNoAction
+                : DeleteBehavior.Restrict,
             fk.DeleteBehavior));
     }
 

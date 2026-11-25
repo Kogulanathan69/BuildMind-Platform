@@ -40,6 +40,7 @@ public static class M1AuthenticationExtensions
         options.Validate();
 
         builder.Services.AddM1Authentication(options);
+        builder.Services.AddScoped<BuildMind.Application.Features.Users.Abstractions.IUserProfileRepository, BuildMind.Infrastructure.Persistence.Repositories.Identity.UserProfileRepository>(); builder.Services.AddScoped<BuildMind.Application.Features.Users.Services.ProfileService>(); if (builder.Configuration.GetValue<bool>("Authentication:EnableLocalProfile")) builder.Services.AddSingleton<IApiEndpointModule, ProfileEndpointModule>();
 
         builder.Services
             .AddAuthentication(

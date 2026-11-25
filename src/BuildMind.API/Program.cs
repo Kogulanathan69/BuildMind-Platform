@@ -14,6 +14,8 @@ builder.Services
     .AddInfrastructure(builder.Configuration)
     .AddBuildMindApiInfrastructure(builder.Configuration);
 var m1AuthEnabled = builder.AddM1AuthenticationApi();
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(o => { o.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.OpenApiSecurityScheme { Type = Microsoft.OpenApi.SecuritySchemeType.Http, Scheme = "bearer", BearerFormat = "JWT", Description = "Enter JWT access token" }); o.OperationFilter<BuildMind.API.Security.M1SwaggerBearerOperationFilter>(); });
 var app = builder.Build();
 
 // D04: safe response headers first, so they are also applied to error responses.
@@ -43,6 +45,7 @@ app.MapHealthChecks(Readiness.Path, new HealthCheckOptions
 
 // C1: public product API under /api/v1; feature modules register IApiEndpointModule implementations.
 app.MapBuildMindApiV1();
+if (app.Environment.IsDevelopment()) { app.UseSwagger(); app.UseSwaggerUI(); }
 
 app.Run();
 

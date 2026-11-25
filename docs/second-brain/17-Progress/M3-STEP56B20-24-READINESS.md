@@ -60,7 +60,13 @@ Result: **152 passed, 0 failed, 0 skipped**. These are authenticated isolated ho
 
 ### M2 — confirmed land authority
 
-Provide an authoritative persisted confirmed-land head read/lock contract for a project inside the protected transaction. It must return the exact current land revision ID and coordinate-frame identity, distinguish missing/stale/unauthorized without resource leakage, and define lock ordering relative to project authorization, plan head, requirements head and candidate. An interface or request-supplied land ID is not sufficient evidence.
+**Status: BLOCKED — authoritative confirmed-land provider is not ready.**
+
+M2 dependency update received 2026-11-25. Preliminary work is on `feature/m2-survey-land-d06`; persistence PR #105; JC-01 handoff commit `0c859b7`. Available preliminary components are `LandRevisionService.GetLatestAsync()`, persisted `LandRevision` geometry/hash/area/perimeter/schema version, and `LandRevisionService.PersistValidatedAsync()`.
+
+The latest persisted land revision is not an authoritative confirmed revision and M3 must not treat it as one. The inspected preliminary model has no explicit confirmation state, approved CRS/immutable coordinate-frame identity, or transaction-compatible confirmed-head read/lock contract. M2 also reports integrated M6 Python geometry validation as pending. These components may be used only for read-only compatibility analysis; they do not unblock candidate creation, application, revision append, confirmation or production endpoint composition.
+
+M3 still requires an authoritative persisted confirmed-land head read/lock contract for a project inside the protected transaction. It must return the exact confirmed boundary revision ID and immutable coordinate-frame identity, distinguish missing/stale/unauthorized without resource leakage, and define lock ordering relative to project authorization, plan head, requirements head and candidate. `GetLatestAsync()`, an interface, or a request-supplied land ID is not sufficient authority.
 
 ### M4 — durable mutation protocol
 

@@ -7,15 +7,15 @@ namespace BuildMind.Infrastructure.Reports;
 /// Diagnostic result only: never proves an authoritative database snapshot, access
 /// authorization, a successful publication, or permission to delete any file.
 /// </summary>
-public enum IsolatedPrivateArtifactReconciliationStatus
+public enum IsolatedPrivateArtifactInspectionStatus
 {
     NoDiscrepancyObserved,
     ManualReviewRequired,
     Unavailable
 }
 
-public sealed record IsolatedPrivateArtifactReconciliationResult(
-    IsolatedPrivateArtifactReconciliationStatus Status,
+public sealed record IsolatedPrivateArtifactInspectionResult(
+    IsolatedPrivateArtifactInspectionStatus Status,
     IReadOnlyList<Guid> MissingPublishedIds,
     IReadOnlyList<Guid> UnexpectedPublishedIds,
     IReadOnlyList<Guid> IncompleteStageIds,
@@ -52,7 +52,7 @@ public sealed class IsolatedPrivateReportArtifactReconciler
     /// fail closed. A clean result only means no discrepancy was seen during this
     /// non-atomic scan; it does not prove that a report may transition to Ready.
     /// </summary>
-    public async Task<IsolatedPrivateArtifactReconciliationResult> InspectAsync(
+    public async Task<IsolatedPrivateArtifactInspectionResult> InspectAsync(
         IReadOnlyList<ReportArtifact>? purportedReadyArtifacts,
         CancellationToken cancellationToken = default)
     {
@@ -107,8 +107,8 @@ public sealed class IsolatedPrivateReportArtifactReconciler
 
             cancellationToken.ThrowIfCancellationRequested();
             var status = missing.Length + unexpected.Length + staged.Length + invalid.Count == 0
-                ? IsolatedPrivateArtifactReconciliationStatus.NoDiscrepancyObserved
-                : IsolatedPrivateArtifactReconciliationStatus.ManualReviewRequired;
+                ? IsolatedPrivateArtifactInspectionStatus.NoDiscrepancyObserved
+                : IsolatedPrivateArtifactInspectionStatus.ManualReviewRequired;
             return new(status, Array.AsReadOnly(missing), Array.AsReadOnly(unexpected),
                 Array.AsReadOnly(staged), Array.AsReadOnly(invalid.ToArray()));
         }
@@ -129,6 +129,6 @@ public sealed class IsolatedPrivateReportArtifactReconciler
         artifact.ContentHash.StartsWith("sha256:", StringComparison.Ordinal) &&
         !artifact.ContentHash.AsSpan(7).ContainsAnyExcept("0123456789abcdef");
 
-    private static IsolatedPrivateArtifactReconciliationResult Unavailable() => new(
-        IsolatedPrivateArtifactReconciliationStatus.Unavailable, [], [], [], []);
+    private static IsolatedPrivateArtifactInspectionResult Unavailable() => new(
+        IsolatedPrivateArtifactInspectionStatus.Unavailable, [], [], [], []);
 }

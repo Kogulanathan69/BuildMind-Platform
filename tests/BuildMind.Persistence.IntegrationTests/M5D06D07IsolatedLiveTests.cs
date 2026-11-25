@@ -186,10 +186,26 @@ public sealed class M5D06D07IsolatedLiveTests
         public async Task CreateRequestAsync(){await using var c=Context();Assert.Equal(ArchitectRequestWriteStatus.Created,(await Architect(c).TryCreatePendingAtomicallyAsync(Request,default)).Status);}
         public static async Task<Fixture> CreateAsync()
         {
-            var root=Environment.GetEnvironmentVariable("M5_D06D07_PRIVATE_TEST_ROOT")??throw new InvalidOperationException("Missing private test root.");
+            var root=Environment.GetEnvironmentVariable("M5_D06D07_PRIVATE_TEST_ROOT");
             var db=await DisposableMySqlDatabase.CreateAsync();
-            var dir=Path.Combine(root,Guid.NewGuid().ToString("N")); var f=new Fixture(db,dir);
-            try{System.IO.Directory.CreateDirectory(dir);await f.SeedAsync();return f;}catch{await f.DisposeAsync();throw;}
+            string? dir=null;
+            try
+            {
+                // Synthetic test data only. CI can use a unique OS temporary directory.
+                // Explicit local test-root configuration remains supported.
+                dir=string.IsNullOrWhiteSpace(root)
+                    ? System.IO.Directory.CreateTempSubdirectory("buildmind-m5-").FullName
+                    : System.IO.Directory.CreateDirectory(Path.Combine(root,Guid.NewGuid().ToString("N"))).FullName;
+                var f=new Fixture(db,dir);
+                await f.SeedAsync();
+                return f;
+            }
+            catch
+            {
+                try{await db.DisposeAsync();}
+                finally{if(dir is not null && System.IO.Directory.Exists(dir))System.IO.Directory.Delete(dir,true);}
+                throw;
+            }
         }
         private async Task SeedAsync()
         {

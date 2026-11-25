@@ -12,7 +12,7 @@ public sealed class IsolatedPrivateReportArtifactReconcilerTests
     {
         using var fixture = new PrivateDirectory();
         var result = await fixture.Reconciler().InspectAsync([]);
-        Assert.Equal(IsolatedPrivateArtifactReconciliationStatus.NoDiscrepancyObserved, result.Status);
+        Assert.Equal(IsolatedPrivateArtifactInspectionStatus.NoDiscrepancyObserved, result.Status);
         Assert.Empty(result.MissingPublishedIds);
         Assert.Empty(result.UnexpectedPublishedIds);
     }
@@ -23,7 +23,7 @@ public sealed class IsolatedPrivateReportArtifactReconcilerTests
         using var fixture = new PrivateDirectory();
         var stored = await fixture.Store().StoreAsync(Pdf);
         var result = await fixture.Reconciler().InspectAsync([stored]);
-        Assert.Equal(IsolatedPrivateArtifactReconciliationStatus.NoDiscrepancyObserved, result.Status);
+        Assert.Equal(IsolatedPrivateArtifactInspectionStatus.NoDiscrepancyObserved, result.Status);
         Assert.Empty(result.IntegrityFailureIds);
     }
 
@@ -33,7 +33,7 @@ public sealed class IsolatedPrivateReportArtifactReconcilerTests
         using var fixture = new PrivateDirectory();
         var stored = await fixture.Store().StoreAsync(Pdf);
         var result = await fixture.Reconciler().InspectAsync([]);
-        Assert.Equal(IsolatedPrivateArtifactReconciliationStatus.ManualReviewRequired, result.Status);
+        Assert.Equal(IsolatedPrivateArtifactInspectionStatus.ManualReviewRequired, result.Status);
         Assert.Equal(stored.ArtifactId, Assert.Single(result.UnexpectedPublishedIds));
         Assert.True(File.Exists(fixture.PdfPath(stored.ArtifactId)));
     }
@@ -45,7 +45,7 @@ public sealed class IsolatedPrivateReportArtifactReconcilerTests
         var stored = await fixture.Store().StoreAsync(Pdf);
         File.Delete(fixture.PdfPath(stored.ArtifactId));
         var result = await fixture.Reconciler().InspectAsync([stored]);
-        Assert.Equal(IsolatedPrivateArtifactReconciliationStatus.ManualReviewRequired, result.Status);
+        Assert.Equal(IsolatedPrivateArtifactInspectionStatus.ManualReviewRequired, result.Status);
         Assert.Equal(stored.ArtifactId, Assert.Single(result.MissingPublishedIds));
     }
 
@@ -57,7 +57,7 @@ public sealed class IsolatedPrivateReportArtifactReconcilerTests
         var path = Path.Combine(fixture.Path, $"{stageId:N}.partial");
         File.WriteAllBytes(path, Pdf);
         var result = await fixture.Reconciler().InspectAsync([]);
-        Assert.Equal(IsolatedPrivateArtifactReconciliationStatus.ManualReviewRequired, result.Status);
+        Assert.Equal(IsolatedPrivateArtifactInspectionStatus.ManualReviewRequired, result.Status);
         Assert.Equal(stageId, Assert.Single(result.IncompleteStageIds));
         Assert.True(File.Exists(path));
     }
@@ -69,7 +69,7 @@ public sealed class IsolatedPrivateReportArtifactReconcilerTests
         var stored = await fixture.Store().StoreAsync(Pdf);
         File.WriteAllBytes(fixture.PdfPath(stored.ArtifactId), "%PDF-1.7 modified report text"u8.ToArray());
         var result = await fixture.Reconciler().InspectAsync([stored]);
-        Assert.Equal(IsolatedPrivateArtifactReconciliationStatus.ManualReviewRequired, result.Status);
+        Assert.Equal(IsolatedPrivateArtifactInspectionStatus.ManualReviewRequired, result.Status);
         Assert.Equal(stored.ArtifactId, Assert.Single(result.IntegrityFailureIds));
     }
 
@@ -81,7 +81,7 @@ public sealed class IsolatedPrivateReportArtifactReconcilerTests
         var forged = new ReportArtifact(stored.ArtifactId, stored.MediaType, stored.ByteLength,
             "sha256:" + new string('0', 64), stored.CreatedAtUtc);
         var result = await fixture.Reconciler().InspectAsync([forged]);
-        Assert.Equal(IsolatedPrivateArtifactReconciliationStatus.ManualReviewRequired, result.Status);
+        Assert.Equal(IsolatedPrivateArtifactInspectionStatus.ManualReviewRequired, result.Status);
         Assert.Equal(stored.ArtifactId, Assert.Single(result.IntegrityFailureIds));
     }
 
@@ -91,7 +91,7 @@ public sealed class IsolatedPrivateReportArtifactReconcilerTests
         using var fixture = new PrivateDirectory();
         var stored = await fixture.Store().StoreAsync(Pdf);
         var result = await fixture.Reconciler().InspectAsync([stored, stored]);
-        Assert.Equal(IsolatedPrivateArtifactReconciliationStatus.Unavailable, result.Status);
+        Assert.Equal(IsolatedPrivateArtifactInspectionStatus.Unavailable, result.Status);
         Assert.Empty(result.MissingPublishedIds);
         Assert.Empty(result.UnexpectedPublishedIds);
         Assert.Empty(result.IntegrityFailureIds);
@@ -103,7 +103,7 @@ public sealed class IsolatedPrivateReportArtifactReconcilerTests
         using var fixture = new PrivateDirectory();
         File.WriteAllText(Path.Combine(fixture.Path, "unexpected.log"), "not a report artifact");
         var result = await fixture.Reconciler().InspectAsync([]);
-        Assert.Equal(IsolatedPrivateArtifactReconciliationStatus.Unavailable, result.Status);
+        Assert.Equal(IsolatedPrivateArtifactInspectionStatus.Unavailable, result.Status);
         Assert.Empty(result.UnexpectedPublishedIds);
     }
 
@@ -113,7 +113,7 @@ public sealed class IsolatedPrivateReportArtifactReconcilerTests
         using var fixture = new PrivateDirectory();
         var stored = await fixture.Store().StoreAsync(Pdf);
         var result = await fixture.Reconciler(maximumEntries: 1).InspectAsync([stored, stored]);
-        Assert.Equal(IsolatedPrivateArtifactReconciliationStatus.Unavailable, result.Status);
+        Assert.Equal(IsolatedPrivateArtifactInspectionStatus.Unavailable, result.Status);
         Assert.True(File.Exists(fixture.PdfPath(stored.ArtifactId)));
     }
 
@@ -134,7 +134,7 @@ public sealed class IsolatedPrivateReportArtifactReconcilerTests
         var first = await fixture.Store().StoreAsync(Pdf);
         var second = await fixture.Store().StoreAsync(Pdf);
         var result = await fixture.Reconciler().InspectAsync([second, first]);
-        Assert.Equal(IsolatedPrivateArtifactReconciliationStatus.NoDiscrepancyObserved, result.Status);
+        Assert.Equal(IsolatedPrivateArtifactInspectionStatus.NoDiscrepancyObserved, result.Status);
         Assert.Empty(result.IntegrityFailureIds);
     }
 

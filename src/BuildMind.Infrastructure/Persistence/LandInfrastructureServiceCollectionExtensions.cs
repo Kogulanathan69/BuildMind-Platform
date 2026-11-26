@@ -1,4 +1,6 @@
-﻿using BuildMind.Application.Features.Land.Abstractions;
+using BuildMind.Application.Features.Land.Abstractions;
+using BuildMind.Application.Features.PlanEditor.Integration;
+using BuildMind.Infrastructure.Integration.Land;
 using BuildMind.Infrastructure.Persistence.Repositories.Land;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -11,6 +13,10 @@ public static class LandInfrastructureServiceCollectionExtensions
         this IServiceCollection services)
     {
         services.TryAddScoped<ILandRevisionRepository, LandRevisionRepository>();
+        services.TryAddScoped<ILandConfirmationRepository, LandConfirmationRepository>();
+        services.TryAddScoped<ILandGeometryValidator, PythonLandGeometryValidator>();
+        services.TryAddScoped<IConfirmedLandRevisionPort, ConfirmedLandRevisionProvider>();
+
         return services;
     }
 }

@@ -1,19 +1,18 @@
-﻿using BuildMind.Application.Abstractions;
+using BuildMind.Application.Abstractions;
 using BuildMind.Application.Abstractions.Errors;
 using BuildMind.Application.Features.Land.Abstractions;
-using BuildMind.Application.Features.PlanEditor.Confirmation;
+using BuildMind.Application.Features.Land.Errors;
 using BuildMind.Domain.Entities;
 
 namespace BuildMind.Application.Features.Land.Services;
 
 /// <summary>
 /// Authenticated access to project land revisions.
-/// PersistValidatedAsync accepts only a revision produced by a trusted
-/// geometry-validation flow. It does not validate client geometry or metrics.
+/// Only server-validated revisions can be persisted.
 /// </summary>
 public sealed class LandRevisionService(
     ICurrentUser currentUser,
-    IProjectOwnershipGate ownershipGate,
+    IProjectRepository projects,
     ILandRevisionRepository repository)
 {
     public async Task<LandRevision?> GetLatestAsync(
@@ -27,12 +26,14 @@ public sealed class LandRevisionService(
         if (projectId == Guid.Empty)
             throw new ArgumentException("INVALID_PROJECT_ID", nameof(projectId));
 
-        bool ownsProject = await ownershipGate.OwnsProjectAsync(
-            projectId, userId, cancellationToken);
+        var project = await projects.GetByIdAndOwnerAsync(
+            projectId,
+            userId,
+            cancellationToken);
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!ownsProject)
+        if (project is null)
             throw new KeyNotFoundException("PROJECT_NOT_FOUND");
 
         return await repository.GetLatestAsync(projectId, cancellationToken);
@@ -40,6 +41,7 @@ public sealed class LandRevisionService(
 
     public async Task<LandRevision> PersistValidatedAsync(
         Guid projectId,
+        Guid? expectedBaseRevisionId,
         LandRevision validatedRevision,
         CancellationToken cancellationToken)
     {
@@ -54,28 +56,40 @@ public sealed class LandRevisionService(
             throw new ArgumentException("INVALID_LAND_REVISION");
         }
 
-        bool ownsProject = await ownershipGate.OwnsProjectAsync(
-            projectId, userId, cancellationToken);
+        // Obtain authorization version from the server-side owned project.
+        var project = await projects.GetByIdAndOwnerAsync(
+            projectId,
+            userId,
+            cancellationToken);
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!ownsProject)
+        if (project is null)
             throw new KeyNotFoundException("PROJECT_NOT_FOUND");
 
-        LandRevision? latest = await repository.GetLatestAsync(
-            projectId, cancellationToken);
+        var result = await repository.TrySaveAtomicallyAsync(
+            userId,
+            project.AuthorizationVersion,
+            expectedBaseRevisionId,
+            validatedRevision,
+            cancellationToken);
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        long expectedRevisionNumber = latest is null
-            ? 1
-            : checked(latest.RevisionNumber + 1);
+        return result.Status switch
+        {
+            LandRevisionSaveStatus.Saved when result.Revision is not null
+                => result.Revision,
 
-        if (validatedRevision.RevisionNumber != expectedRevisionNumber)
-            throw new InvalidOperationException("LAND_REVISION_NUMBER_CONFLICT");
+            LandRevisionSaveStatus.RevisionConflict
+                => throw new LandRevisionConflictException(),
 
-        return await repository.AddAsync(
-            validatedRevision, cancellationToken);
+            LandRevisionSaveStatus.ProjectNotFound
+                => throw new KeyNotFoundException("PROJECT_NOT_FOUND"),
+
+            _ => throw new InvalidOperationException(
+                "The land revision save returned an unexpected result.")
+        };
     }
 
     private Guid GetAuthenticatedUserId()

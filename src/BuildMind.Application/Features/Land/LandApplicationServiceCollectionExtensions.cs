@@ -1,4 +1,4 @@
-﻿using BuildMind.Application.Features.Land.Services;
+using BuildMind.Application.Features.Land.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -10,6 +10,9 @@ public static class LandApplicationServiceCollectionExtensions
         this IServiceCollection services)
     {
         services.TryAddScoped<LandRevisionService>();
+        services.TryAddScoped<LandGeometryValidationService>();
+        services.TryAddScoped<LandBoundaryEditService>();
+        services.TryAddScoped<LandConfirmationService>();
         return services;
     }
 }

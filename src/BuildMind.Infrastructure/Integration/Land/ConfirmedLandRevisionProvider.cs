@@ -17,31 +17,25 @@ internal sealed class ConfirmedLandRevisionProvider(
         if (projectId == Guid.Empty || revisionId == Guid.Empty)
             return null;
 
-        var latestId = await context.Set<LandRevisionRecord>()
-            .AsNoTracking()
-            .Where(x => x.ProjectId == projectId)
-            .OrderByDescending(x => x.RevisionNumber)
-            .Select(x => (Guid?)x.Id)
-            .FirstOrDefaultAsync(cancellationToken);
-
-        if (latestId != revisionId)
-            return null;
-
-        var confirmed = await context.Set<LandConfirmationRecord>()
-            .AsNoTracking()
-            .AnyAsync(
-                x => x.ProjectId == projectId &&
-                     x.LandRevisionId == revisionId,
-                cancellationToken);
-
-        if (!confirmed)
-            return null;
-
         var revision = await context.Set<LandRevisionRecord>()
             .AsNoTracking()
-            .SingleOrDefaultAsync(
-                x => x.ProjectId == projectId && x.Id == revisionId,
-                cancellationToken);
+            .Where(x => x.ProjectId == projectId && x.Id == revisionId)
+            .Where(x => !context.Set<LandRevisionRecord>()
+                .Any(other =>
+                    other.ProjectId == x.ProjectId &&
+                    other.RevisionNumber > x.RevisionNumber))
+            .Where(x => context.Set<LandConfirmationRecord>()
+                .Any(confirmation =>
+                    confirmation.ProjectId == x.ProjectId &&
+                    confirmation.LandRevisionId == x.Id))
+            .Select(x => new
+            {
+                x.ProjectId,
+                x.Id,
+                x.GeometrySchemaVersion,
+                x.BoundaryGeometryJson
+            })
+            .SingleOrDefaultAsync(cancellationToken);
 
         if (revision is null)
             return null;

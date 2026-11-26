@@ -1,4 +1,4 @@
-﻿using BuildMind.Infrastructure.Integration.Land;
+using BuildMind.Infrastructure.Integration.Land;
 using BuildMind.Infrastructure.Persistence;
 using BuildMind.Infrastructure.Persistence.Records;
 using Microsoft.EntityFrameworkCore;
@@ -140,4 +140,30 @@ public sealed class ConfirmedLandRevisionProviderTests
 
         Assert.Null(result);
     }
+
+    [Theory]
+    [InlineData("{ invalid json")]
+    [InlineData("[1,2,3]")]
+    public async Task GetAsync_ReturnsNull_WhenPersistedGeometryJsonIsInvalid(
+        string invalidJson)
+    {
+        await using var context = CreateContext();
+        var projectId = Guid.NewGuid();
+        var revisionId = Guid.NewGuid();
+        var revision = Revision(projectId, revisionId, 1);
+        revision.BoundaryGeometryJson = invalidJson;
+
+        context.Add(revision);
+        context.Add(Confirmation(projectId, revisionId));
+        await context.SaveChangesAsync();
+
+        var result = await new ConfirmedLandRevisionProvider(context)
+            .GetAsync(projectId, revisionId, CancellationToken.None);
+
+        Assert.Null(result);
+    }
+
 }
+
+
+

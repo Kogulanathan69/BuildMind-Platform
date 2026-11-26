@@ -40,12 +40,22 @@ internal sealed class ConfirmedLandRevisionProvider(
         if (revision is null)
             return null;
 
-        using var document = JsonDocument.Parse(revision.BoundaryGeometryJson);
+        try
+        {
+            using var document = JsonDocument.Parse(revision.BoundaryGeometryJson);
 
-        return new ConfirmedLandRevision(
-            revision.ProjectId,
-            revision.Id,
-            revision.GeometrySchemaVersion,
-            document.RootElement.Clone());
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                return null;
+
+            return new ConfirmedLandRevision(
+                revision.ProjectId,
+                revision.Id,
+                revision.GeometrySchemaVersion,
+                document.RootElement.Clone());
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 }

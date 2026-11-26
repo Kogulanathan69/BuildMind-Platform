@@ -1,7 +1,7 @@
 ﻿from io import BytesIO
 
 import pytest
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 
 from app.survey.pdf_text_extractor import (
     PdfTextExtractionError,
@@ -100,3 +100,28 @@ def test_rejects_encrypted_pdf():
 
     with pytest.raises(PdfTextExtractionError):
         extract_pdf_page_text(output.getvalue())
+
+
+
+def test_preserves_original_page_numbers_when_middle_page_has_no_text():
+    writer = PdfWriter()
+
+    first_pdf = PdfReader(BytesIO(make_text_pdf("First survey page")))
+    last_pdf = PdfReader(BytesIO(make_text_pdf("Last survey page")))
+
+    writer.add_page(first_pdf.pages[0])
+    writer.add_blank_page(width=612, height=792)
+    writer.add_page(last_pdf.pages[0])
+
+    output = BytesIO()
+    writer.write(output)
+
+    result = extract_pdf_page_text(output.getvalue())
+
+    assert len(result) == 3
+    assert result[0].page_number == 1
+    assert "First survey page" in result[0].text
+    assert result[1].page_number == 2
+    assert result[1].text == ""
+    assert result[2].page_number == 3
+    assert "Last survey page" in result[2].text

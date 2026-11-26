@@ -1509,6 +1509,7 @@ Run("GVR-17 initial and final freshness exceptions are classified", () =>
 });
 
 CandidatePreviewContractScenarios.Register(Run);
+ApplicableInputRevisionContractScenarios.Register(Run);
 RevisionHistoryContractScenarios.Register(Run);
 EditValidationApplicationFacadeContractScenarios.Register(Run);
 TrustedCandidateActionFacadeContractScenarios.Register(Run);
@@ -1527,6 +1528,7 @@ MySqlAdapterPreparationContractScenarios.Register(Run);
 DiagnosticContractScenarios.Register(Run);
 PersistenceContractScenarios.Register(Run);
 AdvancedGeometryContractScenarios.Register(Run);
+M6GeometryHashContractScenarios.Register(Run);
 AiEditOrchestrationContractScenarios.Register(Run);
 AiEditApplicationFacadeContractScenarios.Register(Run);
 

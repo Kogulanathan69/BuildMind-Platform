@@ -37,6 +37,9 @@ def _timestamp(value: object) -> datetime:
 
 
 Sha256 = Annotated[str, Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")]
+GeometrySha256 = Annotated[
+    str, Field(min_length=71, max_length=71, pattern=r"^sha256:[0-9a-f]{64}$")
+]
 UtcTimestamp = Annotated[AwareDatetime, BeforeValidator(_timestamp)]
 
 

@@ -54,17 +54,24 @@ internal sealed class RefreshTokenStore(BuildMindDbContext context, TransactionR
     public async Task CreateAsync(NewRefreshToken token, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(token);
-        context.Set<RefreshTokenRecord>().Add(new RefreshTokenRecord
+        await transactions.ExecuteAsync(async ct =>
         {
-            Id = token.Id,
-            UserId = token.UserId,
-            FamilyId = token.FamilyId,
-            TokenHash = token.TokenHash,
-            CreatedAtUtc = token.CreatedAtUtc,
-            ExpiresAtUtc = token.ExpiresAtUtc,
-            AbsoluteExpiresAtUtc = token.AbsoluteExpiresAtUtc,
-        });
-        await context.SaveChangesAsync(cancellationToken);
+            var account = await SessionSql.LockAccountAsync(context, token.UserId, ct);
+            if (account is null || !account.IsActive || token.ExpectedTokenVersion < 1 ||
+                account.TokenVersion != token.ExpectedTokenVersion)
+                throw new SessionCreationRejectedException();
+            context.Set<RefreshTokenRecord>().Add(new RefreshTokenRecord
+            {
+                Id = token.Id,
+                UserId = token.UserId,
+                FamilyId = token.FamilyId,
+                TokenHash = token.TokenHash,
+                CreatedAtUtc = token.CreatedAtUtc,
+                ExpiresAtUtc = token.ExpiresAtUtc,
+                AbsoluteExpiresAtUtc = token.AbsoluteExpiresAtUtc,
+            });
+            await context.SaveChangesAsync(ct);
+        }, cancellationToken);
     }
 
     public Task<RefreshRotationResult> RotateAsync(
@@ -76,9 +83,20 @@ internal sealed class RefreshTokenStore(BuildMindDbContext context, TransactionR
         CancellationToken cancellationToken) =>
         transactions.ExecuteAsync(async token =>
         {
+            // Nonlocking identity lookup only: never lock a token before the owning account.
+            var owner = await context.Set<RefreshTokenRecord>().AsNoTracking()
+                .Where(t => t.TokenHash == presentedTokenHash)
+                .Select(t => (Guid?)t.UserId).SingleOrDefaultAsync(token);
+            if (owner is not Guid userId)
+                return new RefreshRotationResult(RefreshRotationStatus.Invalid);
+            var account = await SessionSql.LockAccountAsync(context, userId, token);
+            if (account is null || !account.IsActive || account.TokenVersion < 1)
+                return new RefreshRotationResult(RefreshRotationStatus.Invalid);
+
+            // Re-read authoritative state after waiting for the account row (ReadCommitted).
             var current = await context.Set<RefreshTokenRecord>()
                 .AsNoTracking()
-                .Where(t => t.TokenHash == presentedTokenHash)
+                .Where(t => t.TokenHash == presentedTokenHash && t.UserId == userId)
                 .Select(t => new { t.Id, t.UserId, t.FamilyId, t.ExpiresAtUtc, t.AbsoluteExpiresAtUtc, t.ConsumedAtUtc, t.RevokedAtUtc })
                 .SingleOrDefaultAsync(token);
 
@@ -91,15 +109,14 @@ internal sealed class RefreshTokenStore(BuildMindDbContext context, TransactionR
             if (current.ExpiresAtUtc <= nowUtc || current.AbsoluteExpiresAtUtc <= nowUtc)
                 return new RefreshRotationResult(RefreshRotationStatus.Expired);
 
-            // Atomic claim: only one caller can move consumed_at from NULL. A concurrent loser waits on the row
-            // lock, re-evaluates the predicate after the winner commits, matches nothing and is treated as a replay.
+            // Account lock serializes same-user writes. Keep CAS as a second integrity fence.
             var claimed = await context.Set<RefreshTokenRecord>()
                 .Where(t => t.Id == current.Id && t.ConsumedAtUtc == null && t.RevokedAtUtc == null)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(t => t.ConsumedAtUtc, nowUtc)
                     .SetProperty(t => t.ReplacedByTokenId, replacementId), token);
-            if (claimed == 0)
-                return await ReplayAsync(current.UserId, current.FamilyId, nowUtc, token);
+            if (claimed != 1)
+                throw new InvalidOperationException("Refresh state changed outside the account lock protocol.");
 
             var expiresAt = nowUtc.Add(slidingLifetime);
             if (expiresAt > current.AbsoluteExpiresAtUtc)
@@ -117,13 +134,15 @@ internal sealed class RefreshTokenStore(BuildMindDbContext context, TransactionR
             });
             await context.SaveChangesAsync(token);
 
-            return new RefreshRotationResult(RefreshRotationStatus.Rotated, current.UserId, expiresAt);
+            return new RefreshRotationResult(RefreshRotationStatus.Rotated, current.UserId, expiresAt, account.TokenVersion);
         }, cancellationToken);
 
     public Task<bool> RevokeFamilyAsync(
         string presentedTokenHash, Guid userId, DateTimeOffset nowUtc, string reason, CancellationToken cancellationToken) =>
         transactions.ExecuteAsync(async token =>
         {
+            if (await SessionSql.LockAccountAsync(context, userId, token) is null)
+                return false;
             var family = await context.Set<RefreshTokenRecord>()
                 .AsNoTracking()
                 .Where(t => t.TokenHash == presentedTokenHash && t.UserId == userId)
@@ -132,17 +151,20 @@ internal sealed class RefreshTokenStore(BuildMindDbContext context, TransactionR
             if (family is not Guid familyId)
                 return false;
 
-            await SessionSql.RevokeFamilyAsync(context, familyId, nowUtc, reason, token);
+            await SessionSql.RevokeFamilyAsync(context, userId, familyId, nowUtc, reason, token);
             return true;
         }, cancellationToken);
 
     private async Task<RefreshRotationResult> ReplayAsync(Guid userId, Guid familyId, DateTimeOffset nowUtc, CancellationToken token)
     {
         // A consumed token was presented again: assume theft. Revoke the family and every issued access token.
-        await SessionSql.RevokeFamilyAsync(context, familyId, nowUtc, "replay_detected", token);
-        await context.Set<UserRecord>()
-            .Where(u => u.Id == userId)
+        // The caller already holds the user row. Update it before touching family rows.
+        var updated = await context.Set<UserRecord>()
+            .Where(u => u.Id == userId && u.IsActive)
             .ExecuteUpdateAsync(s => s.SetProperty(u => u.TokenVersion, u => u.TokenVersion + 1), token);
+        if (updated != 1)
+            throw new InvalidOperationException("Replay account state changed outside lock protocol.");
+        await SessionSql.RevokeFamilyAsync(context, userId, familyId, nowUtc, "replay_detected", token);
         return new RefreshRotationResult(RefreshRotationStatus.ReplayDetected, userId);
     }
 }
@@ -155,6 +177,8 @@ internal sealed class PasswordResetRepository(BuildMindDbContext context, Transa
         ArgumentNullException.ThrowIfNull(token);
         return transactions.ExecuteAsync(async ct =>
         {
+            if (await SessionSql.LockAccountAsync(context, token.UserId, ct) is null)
+                return false;
             await context.Set<PasswordResetRecord>().Where(r => r.UserId == token.UserId).ExecuteDeleteAsync(ct);
             context.Set<PasswordResetRecord>().Add(new PasswordResetRecord
             {
@@ -175,6 +199,8 @@ internal sealed class PasswordResetRepository(BuildMindDbContext context, Transa
         {
             return await transactions.ExecuteAsync(async ct =>
             {
+                if (await SessionSql.LockAccountAsync(context, userId, ct) is not { IsActive: true })
+                    return false;
                 // Single-use: exactly one request can consume an unexpired, unconsumed token.
                 var consumed = await context.Set<PasswordResetRecord>()
                     .Where(r => r.UserId == userId && r.TokenHash == tokenHash
@@ -206,6 +232,25 @@ internal sealed class PasswordResetRepository(BuildMindDbContext context, Transa
 
 internal static class SessionSql
 {
+    // All account-session mutations acquire the account primary-key lock before token rows.
+    internal static async Task<UserSecurityState?> LockAccountAsync(BuildMindDbContext context, Guid userId, CancellationToken token)
+    {
+        if (context.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Account lock requires an active transaction.");
+        var rows = await context.Database.SqlQuery<AccountLockRow>($"""
+            SELECT CASE WHEN is_active THEN 1 ELSE 0 END AS ActiveFlag, token_version AS TokenVersion
+            FROM users WHERE id = {userId} FOR UPDATE
+            """).ToListAsync(token);
+        var row = rows.SingleOrDefault();
+        return row is null ? null : new UserSecurityState(row.ActiveFlag == 1, row.TokenVersion);
+    }
+
+    private sealed class AccountLockRow
+    {
+        public int ActiveFlag { get; set; }
+        public long TokenVersion { get; set; }
+    }
+
     public static Task<int> RevokeUserRefreshTokensAsync(
         BuildMindDbContext context, Guid userId, DateTimeOffset nowUtc, string reason, CancellationToken token) =>
         context.Set<RefreshTokenRecord>()
@@ -215,9 +260,9 @@ internal static class SessionSql
                 .SetProperty(t => t.RevocationReason, reason), token);
 
     public static Task<int> RevokeFamilyAsync(
-        BuildMindDbContext context, Guid familyId, DateTimeOffset nowUtc, string reason, CancellationToken token) =>
+        BuildMindDbContext context, Guid userId, Guid familyId, DateTimeOffset nowUtc, string reason, CancellationToken token) =>
         context.Set<RefreshTokenRecord>()
-            .Where(t => t.FamilyId == familyId && t.RevokedAtUtc == null)
+            .Where(t => t.UserId == userId && t.FamilyId == familyId && t.RevokedAtUtc == null)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(t => t.RevokedAtUtc, nowUtc)
                 .SetProperty(t => t.RevocationReason, reason), token);

@@ -44,17 +44,27 @@ public sealed class SessionService(
 
     public async Task<AuthResponse?> LoginAsync(LoginRequest request, CancellationToken cancellationToken)
     {
-        var response = await authentication.LoginAsync(request, cancellationToken);
-        if (response is null || !options.Enabled)
+        var authenticated = await authentication.LoginWithEvidenceAsync(request, cancellationToken);
+        if (authenticated is not { } evidence)
+            return null;
+        var response = evidence.Response;
+        if (!options.Enabled)
             return response;
 
         var now = timeProvider.GetUtcNow();
         var token = RefreshTokenCodec.Generate();
         var expiresAt = now.Add(options.SlidingLifetime);
-        await refreshTokens.CreateAsync(
-            new NewRefreshToken(Guid.NewGuid(), response.User.Id, Guid.NewGuid(), RefreshTokenCodec.Hash(token),
-                now, expiresAt, now.Add(options.AbsoluteLifetime)),
-            cancellationToken);
+        try
+        {
+            await refreshTokens.CreateAsync(
+                new NewRefreshToken(Guid.NewGuid(), response.User.Id, Guid.NewGuid(), RefreshTokenCodec.Hash(token),
+                    now, expiresAt, now.Add(options.AbsoluteLifetime), evidence.TokenVersion),
+                cancellationToken);
+        }
+        catch (SessionCreationRejectedException)
+        {
+            return null;
+        }
 
         return WithRefresh(response, token, expiresAt);
     }
@@ -70,15 +80,16 @@ public sealed class SessionService(
             RefreshTokenCodec.Hash(refreshToken!), Guid.NewGuid(), RefreshTokenCodec.Hash(replacement),
             now, options.SlidingLifetime, cancellationToken);
 
-        if (rotation.Status != RefreshRotationStatus.Rotated || rotation.UserId is not Guid userId)
+        if (rotation.Status != RefreshRotationStatus.Rotated || rotation.UserId is not Guid userId ||
+            userId == Guid.Empty || rotation.TokenVersion is not long version || version < 1 ||
+            rotation.ExpiresAtUtc is not DateTimeOffset expiry || expiry <= now)
             return null;
 
         var user = await users.GetByIdAsync(userId, cancellationToken);
-        if (user is null || !user.IsActive)
-        {
-            await sessions.RevokeAllSessionsAsync(userId, now, ReasonInactive, cancellationToken);
+        // Never rebase a committed rotation onto a newer security generation. If revocation happens
+        // after this read, the JWT still carries the old generation and per-request validation rejects it.
+        if (user is null || user.Id != userId || !user.IsActive || user.TokenVersion != version)
             return null;
-        }
 
         var access = accessTokens.Issue(user);
         return WithRefresh(new AuthResponse
@@ -87,7 +98,7 @@ public sealed class SessionService(
             TokenType = "Bearer",
             ExpiresAtUtc = access.ExpiresAtUtc,
             User = new UserResponse { Id = user.Id, Email = user.Email, IsActive = user.IsActive, CreatedAtUtc = user.CreatedAtUtc }
-        }, replacement, rotation.ExpiresAtUtc ?? now.Add(options.SlidingLifetime));
+        }, replacement, expiry);
     }
 
     /// <summary>Ends one login session (its refresh-token family). Already issued access tokens expire naturally.</summary>

@@ -1,3 +1,4 @@
+using BuildMind.Application.Features.ArchitectRequests.Services;
 using BuildMind.Domain.Entities;
 
 namespace BuildMind.Application.Features.ArchitectRequests.Contracts;
@@ -17,7 +18,7 @@ public sealed class CreateArchitectRequestDto
     {
         RecipientId = recipientId;
         ReportId = reportId;
-        DocumentIds = documentIds is null ? null : Array.AsReadOnly(documentIds.ToArray());
+        DocumentIds = documentIds is null ? null : Array.AsReadOnly(documentIds.Take(ArchitectWorkflowCandidate.MaximumDocuments + 1).ToArray());
         ExplicitConsent = explicitConsent;
         AcknowledgedPolicyVersion = acknowledgedPolicyVersion;
     }

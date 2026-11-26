@@ -46,8 +46,20 @@ public sealed class CandidatePreviewService(
         if (result.Status == CandidatePreviewResultStatus.Created &&
             result.Candidate is not null)
         {
-            return new CandidatePreparationResult(
-                result.Candidate, null, result.Diagnostics);
+            try
+            {
+                return CandidatePreparationResult.Prepared(
+                    command,
+                    authenticatedOwnerId,
+                    result.Candidate,
+                    result.Diagnostics);
+            }
+            catch (ArgumentException)
+            {
+                return CandidatePreparationResult.Failed(
+                    CandidatePreviewResultStatus.InvalidDependencyResponse,
+                    result.Diagnostics);
+            }
         }
 
         if (result.Status == CandidatePreviewResultStatus.Created ||
@@ -58,8 +70,8 @@ public sealed class CandidatePreviewService(
                 "Invalid persistence-free preparation result.");
         }
 
-        return new CandidatePreparationResult(
-            null, result.Status, result.Diagnostics);
+        return CandidatePreparationResult.Failed(
+            result.Status, result.Diagnostics);
     }
 
     private async Task<CandidatePreviewResult> PreviewCoreAsync(
@@ -933,11 +945,57 @@ public sealed class CandidatePreviewService(
     }
 }
 
-internal sealed record CandidatePreparationResult(
-    CandidatePreviewSnapshot? Candidate,
-    CandidatePreviewResultStatus? FailureStatus,
-    IReadOnlyList<PlanEditDiagnosticDto>? Diagnostics)
+internal sealed class CandidatePreparationResult
 {
+    private readonly PlanEditDiagnosticDto[] diagnostics;
+
+    private CandidatePreparationResult(
+        CandidatePreviewSnapshot? candidate,
+        PreparedCandidateSnapshot? preparedCandidate,
+        CandidatePreviewResultStatus? failureStatus,
+        IEnumerable<PlanEditDiagnosticDto>? diagnostics)
+    {
+        Candidate = candidate;
+        PreparedCandidate = preparedCandidate;
+        FailureStatus = failureStatus;
+        this.diagnostics = diagnostics?.ToArray() ?? [];
+    }
+
+    public CandidatePreviewSnapshot? Candidate { get; }
+    public PreparedCandidateSnapshot? PreparedCandidate { get; }
+    public CandidatePreviewResultStatus? FailureStatus { get; }
+    public IReadOnlyList<PlanEditDiagnosticDto> Diagnostics =>
+        Array.AsReadOnly((PlanEditDiagnosticDto[])diagnostics.Clone());
+
     public bool IsPrepared =>
-        Candidate is not null && FailureStatus is null;
+        Candidate is not null && PreparedCandidate is not null && FailureStatus is null;
+
+    internal static CandidatePreparationResult Prepared(
+        CreateCandidatePreviewCommand command,
+        Guid authenticatedOwnerId,
+        CandidatePreviewSnapshot candidate,
+        IEnumerable<PlanEditDiagnosticDto>? diagnostics)
+    {
+        var prepared = CandidatePreparationInvariantGuard.Freeze(
+            command, authenticatedOwnerId, candidate);
+        return new CandidatePreparationResult(
+            candidate, prepared, null, diagnostics);
+    }
+
+    internal static CandidatePreparationResult Failed(
+        CandidatePreviewResultStatus failureStatus,
+        IEnumerable<PlanEditDiagnosticDto>? diagnostics)
+    {
+        if (!Enum.IsDefined(failureStatus) ||
+            failureStatus is CandidatePreviewResultStatus.Created or
+                CandidatePreviewResultStatus.PersistenceOutcomeUnknown)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(failureStatus),
+                "Preparation failure requires a definitive pre-persistence failure status.");
+        }
+
+        return new CandidatePreparationResult(
+            null, null, failureStatus, diagnostics);
+    }
 }

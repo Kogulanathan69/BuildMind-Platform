@@ -62,7 +62,7 @@ internal sealed class M5FixtureGrant
 // A scoped trusted identity/authorization snapshot is required; project lock acquired before feature access.
 // Synthetic authority is disabled unless explicitly enabled by an isolated test composition.
 internal sealed class M5WorkflowStore(BuildMindDbContext context, TransactionRunner transactions,
-    ICurrentUser user, ProjectAuthorizationSnapshot scope, bool enableSyntheticAuthority = false)
+    ICurrentUser user, ProjectAuthorizationSnapshot scope, bool enableSyntheticAuthority = false, bool requireSessionVersion = false)
 {
     internal BuildMindDbContext Context => context;
     internal ProjectAuthorizationSnapshot Scope => scope;
@@ -78,9 +78,20 @@ internal sealed class M5WorkflowStore(BuildMindDbContext context, TransactionRun
         return await transactions.ExecuteAsync(async ct =>
         {
             if (!await new ProjectMutationAuthorization(context).LockAndCheckAsync(project,scope.ActorId,scope.Version.Value,ct)) return denied;
+            // Explicit isolated HTTP mode: revalidate the authenticated session under the project lock.
+            // Existing repository-only fixtures remain test-only and do not claim session authority.
+            if(requireSessionVersion)
+            {
+                if(user.SessionVersion is not >0)return denied;
+                var account=(await context.Database.SqlQuery<SessionRow>($"""
+                    SELECT is_active AS IsActive, token_version AS TokenVersion FROM users WHERE id={scope.ActorId} FOR UPDATE
+                    """).ToListAsync(ct)).SingleOrDefault();
+                if(account is null||!account.IsActive||account.TokenVersion!=user.SessionVersion.Value)return denied;
+            }
             return await action(ct);
         },token);
     }
+    private sealed class SessionRow { public bool IsActive {get;set;} public long TokenVersion {get;set;} }
     internal async Task<M5WorkflowRow?> ReadAsync(string feature, Guid item, CancellationToken ct)
     {
         var rows=await context.Database.SqlQuery<M5WorkflowRow>($"""

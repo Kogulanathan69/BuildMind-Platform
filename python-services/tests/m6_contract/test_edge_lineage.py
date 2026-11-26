@@ -60,3 +60,34 @@ def test_positions_alone_do_not_establish_identity() -> None:
     same_positions_new_ids = _ring(("one", "two", "three", "four"))
     result = compare_edge_lineage(source, same_positions_new_ids)
     assert result.status == LineageStatus.AMBIGUOUS
+
+
+
+def test_huge_integer_source_coordinate_fails_closed():
+    source = _ring()
+    first = source.edges[0]
+    invalid = EdgeRing(
+        FRAME,
+        (
+            SourceEdge(first.edge_id, (10 ** 400, 0), first.end),
+            *source.edges[1:],
+        ),
+    )
+    result = compare_edge_lineage(invalid, source)
+    assert result.status == LineageStatus.INVALID
+    assert result.code == "EDGE_GEOMETRY_INVALID"
+
+
+def test_huge_integer_candidate_coordinate_fails_closed():
+    source = _ring()
+    first = source.edges[0]
+    invalid = EdgeRing(
+        FRAME,
+        (
+            SourceEdge(first.edge_id, first.start, (10 ** 400, 0)),
+            *source.edges[1:],
+        ),
+    )
+    result = compare_edge_lineage(source, invalid)
+    assert result.status == LineageStatus.INVALID
+    assert result.code == "EDGE_GEOMETRY_INVALID"

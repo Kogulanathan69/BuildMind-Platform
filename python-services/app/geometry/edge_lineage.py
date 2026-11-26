@@ -37,10 +37,17 @@ class LineageResult:
 
 
 def _valid_point(point: object) -> bool:
-    return (
-        isinstance(point, tuple) and len(point) == 2
-        and all(not isinstance(value, bool) and isinstance(value, (int, float)) and isfinite(value) for value in point)
-    )
+    if not isinstance(point, tuple) or len(point) != 2:
+        return False
+    try:
+        return all(
+            not isinstance(value, bool)
+            and isinstance(value, (int, float))
+            and isfinite(value)
+            for value in point
+        )
+    except (OverflowError, ValueError, TypeError):
+        return False
 
 
 def _validate(ring: EdgeRing) -> str | None:

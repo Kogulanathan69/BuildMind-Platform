@@ -1,8 +1,10 @@
 from hashlib import sha256
+import json
+from uuid import UUID, uuid4
 
 import pytest
 
-from app.geometry.land_integrity import verify_land_geometry_bytes
+from app.geometry.land_integrity import prepare_verified_land_geometry, verify_land_geometry_bytes
 
 
 PAYLOAD = b'{"type":"Polygon","coordinates":[]}'
@@ -103,3 +105,77 @@ def test_hash_verification_does_not_claim_geometry_validity():
     assert result.code == "LAND_GEOMETRY_BYTES_VERIFIED"
     assert not hasattr(result, "geometry_valid")
     assert not hasattr(result, "authoritative")
+
+
+PROJECT_ID = UUID("10000000-0000-4000-8000-000000000001")
+REVISION_ID = UUID("10000000-0000-4000-8000-000000000002")
+FRAME_ID = "synthetic-frame-v1"
+
+
+def _land_payload(*, project_id=PROJECT_ID, revision_id=REVISION_ID, frame=FRAME_ID, geometry=None):
+    document = {
+        "projectId": str(project_id),
+        "landRevisionId": str(revision_id),
+        "coordinateFrameId": frame,
+        "geometry": geometry or {
+            "type": "Polygon",
+            "coordinates": [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]],
+        },
+    }
+    return json.dumps(document, separators=(",", ":")).encode()
+
+
+def _prepare(payload=None, *, project_id=PROJECT_ID, revision_id=REVISION_ID, frame=FRAME_ID):
+    payload = payload or _land_payload()
+    return prepare_verified_land_geometry(
+        payload,
+        "sha256:" + sha256(payload).hexdigest(),
+        max_payload_bytes=4096,
+        expected_project_id=project_id,
+        expected_land_revision_id=revision_id,
+        expected_coordinate_frame_id=frame,
+    )
+
+
+def test_verified_payload_is_the_only_source_of_parcel_geometry():
+    payload = _land_payload()
+    unrelated = {"type": "Polygon", "coordinates": [[[20, 20], [21, 20], [21, 21], [20, 20]]]}
+    result = _prepare(payload)
+    assert result.prepared
+    assert result.land.parcel_geometry.bounds == (0.0, 0.0, 10.0, 10.0)
+    assert unrelated not in result.land.__dict__.values()
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        {"project_id": uuid4()},
+        {"revision_id": uuid4()},
+        {"frame": "wrong-frame"},
+    ],
+)
+def test_land_identity_binding_mismatch_is_rejected(expected):
+    assert _prepare(**expected).code == "LAND_GEOMETRY_BINDING_MISMATCH"
+
+
+def test_duplicate_json_property_is_rejected_after_hash_verification():
+    payload = _land_payload()[:-1] + b',"projectId":"10000000-0000-4000-8000-000000000001"}'
+    assert _prepare(payload).code == "LAND_GEOMETRY_JSON_INVALID"
+
+
+@pytest.mark.parametrize(
+    "geometry",
+    [
+        {"type": "MultiPolygon", "coordinates": []},
+        {"type": "Polygon", "coordinates": [[[0, 0], [1, 1], [1, 0], [0, 1], [0, 0]]]},
+        {"type": "Polygon", "coordinates": [[[0, 0, 1], [1, 0, 1], [0, 1, 1], [0, 0, 1]]]},
+    ],
+)
+def test_unsupported_or_invalid_land_geometry_is_rejected(geometry):
+    result = _prepare(_land_payload(geometry=geometry))
+    assert not result.prepared
+
+
+def test_nonfinite_land_coordinate_is_rejected():
+    payload = _land_payload().replace(b"[10,0]", b"[1e400,0]", 1)
+    assert _prepare(payload).code == "LAND_COORDINATE_INVALID"

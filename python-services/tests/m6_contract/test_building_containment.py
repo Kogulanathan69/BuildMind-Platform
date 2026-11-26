@@ -95,3 +95,30 @@ def test_frame_mismatch_and_missing_authority_fail_closed() -> None:
     )
     assert mismatch.status == ContainmentStatus.FRAME_MISMATCH
     assert missing.status == ContainmentStatus.LAND_EVIDENCE_UNAVAILABLE
+
+
+def test_truthy_non_boolean_authority_fails_closed() -> None:
+    polygon = _input(Polygon([(0, 0), (10, 0), (10, 10), (0, 10)]))
+    building = _input(Polygon([(1, 1), (2, 1), (2, 2), (1, 2)]))
+    result = assess_building_containment(polygon, building, authoritative_land_evidence=1)
+    assert result.status == ContainmentStatus.LAND_EVIDENCE_UNAVAILABLE
+
+
+def test_empty_frame_and_z_dimension_are_rejected() -> None:
+    parcel = _input(Polygon([(0, 0), (10, 0), (10, 10), (0, 10)]), " ")
+    building = _input(Polygon([(1, 1, 2), (2, 1, 2), (2, 2, 2), (1, 1, 2)]), " ")
+    assert assess_building_containment(
+        parcel, building, authoritative_land_evidence=True
+    ).status == ContainmentStatus.FRAME_MISMATCH
+    valid_parcel = _input(Polygon([(0, 0), (10, 0), (10, 10), (0, 10)]))
+    z_result = assess_building_containment(
+        valid_parcel, _input(building.geometry), authoritative_land_evidence=True
+    )
+    assert z_result.status == ContainmentStatus.INVALID_BUILDING
+
+
+def test_nonfinite_polygon_is_rejected_safely() -> None:
+    parcel = _input(Polygon([(0, 0), (10, 0), (10, 10), (0, 10)]))
+    malformed = _input(Polygon([(1, 1), (float("inf"), 1), (2, 2), (1, 1)]))
+    result = assess_building_containment(parcel, malformed, authoritative_land_evidence=True)
+    assert result.status == ContainmentStatus.INVALID_BUILDING

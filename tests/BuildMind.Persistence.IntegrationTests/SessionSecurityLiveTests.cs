@@ -256,7 +256,7 @@ public sealed class SessionSecurityLiveTests
         var a = await SeedUserAsync(db); var b = await SeedUserAsync(db);
         var first = await SeedRefreshAsync(db, a, "first");
         await using (var seed = Context(db))
-            await Refresh(seed).CreateAsync(new NewRefreshToken(Guid.NewGuid(), b, first.FamilyId, Hash("other"), Now, Now.AddDays(7), Now.AddDays(30), 1), default);
+            await Refresh(seed).CreateAsync(new NewRefreshToken(Guid.NewGuid(), b, first.FamilyId, Hash("other"), Now, Now.AddDays(7), Now.AddDays(30)), default);
         await using (var c = Context(db))
             Assert.True(await Refresh(c).RevokeFamilyAsync(first.TokenHash, a, Now, "logout", default));
         await using var check = Context(db);
@@ -270,47 +270,9 @@ public sealed class SessionSecurityLiveTests
         await using var db = await SchemaAsync();
         var userId = await SeedUserAsync(db, isActive: false);
         await using (var c = Context(db))
-            await Assert.ThrowsAsync<SessionCreationRejectedException>(() => Refresh(c).CreateAsync(new NewRefreshToken(Guid.NewGuid(), userId, Guid.NewGuid(), Hash("disabled"), Now, Now.AddDays(7), Now.AddDays(30), 1), default));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Refresh(c).CreateAsync(new NewRefreshToken(Guid.NewGuid(), userId, Guid.NewGuid(), Hash("disabled"), Now, Now.AddDays(7), Now.AddDays(30)), default));
         await using var check = Context(db);
         Assert.False(await check.Set<RefreshTokenRecord>().AsNoTracking().AnyAsync(t => t.UserId == userId));
-    }
-
-    [Fact]
-    public async Task S12_stale_login_version_cannot_create_refresh_after_logout_all()
-    {
-        await using var db = await SchemaAsync();
-        var userId = await SeedUserAsync(db);
-        await using (var c = Context(db))
-            Assert.True(await Sessions(c).RevokeAllSessionsAsync(userId, Now, "logout_all", default));
-        await using (var c = Context(db))
-            await Assert.ThrowsAsync<SessionCreationRejectedException>(() => Refresh(c).CreateAsync(
-                new NewRefreshToken(Guid.NewGuid(), userId, Guid.NewGuid(), Hash("stale"), Now, Now.AddDays(7), Now.AddDays(30), 1), default));
-        await using var check = Context(db);
-        Assert.False(await check.Set<RefreshTokenRecord>().AsNoTracking().AnyAsync(t => t.UserId == userId));
-        Assert.Equal(new UserSecurityState(true, 2), await Sessions(check).GetAsync(userId, default));
-    }
-
-    [Fact]
-    public async Task S13_rotation_returns_exact_committed_account_version()
-    {
-        await using var db = await SchemaAsync();
-        var userId = await SeedUserAsync(db);
-        await using (var c = Context(db))
-            Assert.True(await Sessions(c).RevokeAllSessionsAsync(userId, Now, "logout_all", default));
-        var first = new NewRefreshToken(Guid.NewGuid(), userId, Guid.NewGuid(), Hash("new"), Now, Now.AddDays(7), Now.AddDays(30), 2);
-        await using (var c = Context(db))
-            await Refresh(c).CreateAsync(first, default);
-        RefreshRotationResult result;
-        await using (var c = Context(db))
-            result = await Refresh(c).RotateAsync(first.TokenHash, Guid.NewGuid(), Hash("rotated"), Now, TimeSpan.FromDays(7), default);
-        Assert.Equal(RefreshRotationStatus.Rotated, result.Status);
-        Assert.Equal<long?>(2L, result.TokenVersion);
-        await using (var c = Context(db))
-            Assert.True(await Sessions(c).RevokeAllSessionsAsync(userId, Now, "logout_all", default));
-        await using var check = Context(db);
-        Assert.Equal<long?>(2L, result.TokenVersion);
-        Assert.Equal(new UserSecurityState(true, 3), await Sessions(check).GetAsync(userId, default));
-        Assert.All(await check.Set<RefreshTokenRecord>().AsNoTracking().ToListAsync(), t => Assert.NotNull(t.RevokedAtUtc));
     }
 
     private static string Hash(string seed) =>
@@ -363,7 +325,7 @@ public sealed class SessionSecurityLiveTests
         DateTimeOffset? expiresAt = null, DateTimeOffset? absoluteExpiresAt = null)
     {
         var token = new NewRefreshToken(Guid.NewGuid(), userId, Guid.NewGuid(), Hash(seed), Now.AddMinutes(-5),
-            expiresAt ?? Now.AddDays(7), absoluteExpiresAt ?? Now.AddDays(30), 1);
+            expiresAt ?? Now.AddDays(7), absoluteExpiresAt ?? Now.AddDays(30));
         await using var context = Context(db);
         await Refresh(context).CreateAsync(token, default);
         return token;

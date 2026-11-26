@@ -63,7 +63,6 @@ public sealed class SessionServiceTests
         var stored = Assert.Single(fx.Refresh.Created);
         Assert.Equal(RefreshTokenCodec.Hash(response!.RefreshToken!), stored.TokenHash);
         Assert.Equal(fx.User.Id, stored.UserId);
-        Assert.Equal(fx.User.TokenVersion, stored.ExpectedTokenVersion);
         Assert.Equal(Now.AddDays(7), stored.ExpiresAtUtc);
         Assert.Equal(Now.AddDays(30), stored.AbsoluteExpiresAtUtc);
         Assert.Equal(stored.ExpiresAtUtc, response.RefreshTokenExpiresAtUtc);
@@ -92,13 +91,13 @@ public sealed class SessionServiceTests
     }
 
     [Fact]
-    public async Task Rotation_for_an_inactive_account_fails_without_a_second_revocation()
+    public async Task Rotation_for_an_inactive_account_revokes_every_session_and_fails()
     {
         var fx = new Fixture(enabled: true, active: false);
-        fx.Refresh.NextResult = new RefreshRotationResult(RefreshRotationStatus.Rotated, fx.User.Id, Now.AddDays(7), 1);
+        fx.Refresh.NextResult = new RefreshRotationResult(RefreshRotationStatus.Rotated, fx.User.Id, Now.AddDays(7));
 
         Assert.Null(await fx.Service.RefreshAsync(RefreshTokenCodec.Generate(), default));
-        Assert.Empty(fx.Sessions.Revocations);
+        Assert.Equal([(fx.User.Id, SessionService.ReasonInactive)], fx.Sessions.Revocations);
         Assert.Equal(0, fx.Tokens.Issued);
     }
 
@@ -106,7 +105,7 @@ public sealed class SessionServiceTests
     public async Task Successful_rotation_returns_a_new_refresh_token_and_access_token()
     {
         var fx = new Fixture(enabled: true);
-        fx.Refresh.NextResult = new RefreshRotationResult(RefreshRotationStatus.Rotated, fx.User.Id, Now.AddDays(7), 1);
+        fx.Refresh.NextResult = new RefreshRotationResult(RefreshRotationStatus.Rotated, fx.User.Id, Now.AddDays(7));
         var presented = RefreshTokenCodec.Generate();
 
         var response = await fx.Service.RefreshAsync(presented, default);
@@ -137,69 +136,6 @@ public sealed class SessionServiceTests
         new RefreshTokenOptions().Validate();
     }
 
-    // Hooks place the competing operation at a deterministic service boundary (no sleeps).
-    private static void Advance(Fixture fx, bool active, long version) =>
-        fx.Users.Current = User.Restore(fx.User.Id, fx.User.Email, fx.User.NormalizedEmail,
-            fx.User.PasswordHash, null, null, active, Now, version);
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData(0L)]
-    public async Task Missing_or_invalid_rotation_version_fails_closed(long? version)
-    {
-        var fx = new Fixture(true);
-        fx.Refresh.NextResult = new(RefreshRotationStatus.Rotated, fx.User.Id, Now.AddDays(7), version);
-        Assert.Null(await fx.Service.RefreshAsync(RefreshTokenCodec.Generate(), default));
-        Assert.Equal(0, fx.Tokens.Issued);
-    }
-
-    [Theory]
-    [InlineData("logout-all")]
-    [InlineData("disable")]
-    [InlineData("replay")]
-    public async Task Revocation_between_rotation_commit_and_user_read_rejects_refresh(string operation)
-    {
-        var fx = new Fixture(true);
-        fx.Refresh.NextResult = new(RefreshRotationStatus.Rotated, fx.User.Id, Now.AddDays(7), 1);
-        fx.Users.BeforeRead = () => Advance(fx, operation != "disable", 2);
-        Assert.Null(await fx.Service.RefreshAsync(RefreshTokenCodec.Generate(), default));
-        Assert.Equal(0, fx.Tokens.Issued);
-        Assert.Empty(fx.Sessions.Revocations);
-    }
-
-    [Fact]
-    public async Task Revocation_after_user_read_never_rebases_issued_token_version()
-    {
-        var fx = new Fixture(true);
-        fx.Refresh.NextResult = new(RefreshRotationStatus.Rotated, fx.User.Id, Now.AddDays(7), 1);
-        fx.Tokens.BeforeIssue = () => Advance(fx, true, 2);
-        Assert.NotNull(await fx.Service.RefreshAsync(RefreshTokenCodec.Generate(), default));
-        Assert.Equal(1L, fx.Tokens.LastVersion);
-        Assert.Equal(2L, fx.Users.Current.TokenVersion);
-    }
-
-    [Theory]
-    [InlineData("disable")]
-    [InlineData("logout-all")]
-    [InlineData("password-reset")]
-    public async Task Login_with_stale_verified_credentials_cannot_create_session(string operation)
-    {
-        var fx = new Fixture(true);
-        fx.Refresh.BeforeCreate = () => Advance(fx, operation != "disable", 2);
-        Assert.Null(await fx.Service.LoginAsync(new LoginRequest { Email = fx.User.Email, Password = Password }, default));
-        Assert.Empty(fx.Refresh.Created);
-    }
-
-    [Fact]
-    public async Task Login_does_not_hide_unrelated_store_failure()
-    {
-        var fx = new Fixture(true);
-        fx.Refresh.BeforeCreate = () => throw new InvalidOperationException("synthetic dependency failure");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => fx.Service.LoginAsync(
-            new LoginRequest { Email = fx.User.Email, Password = Password }, default));
-        Assert.Empty(fx.Refresh.Created);
-    }
-
     private sealed class Fixture
     {
         public Fixture(bool enabled, bool active = true)
@@ -207,7 +143,6 @@ public sealed class SessionServiceTests
             User = global::BuildMind.Domain.Entities.User.Restore(Guid.NewGuid(), "dana@example.invalid", "DANA@EXAMPLE.INVALID",
                 "hash:" + Password, null, null, active, Now);
             Users = new Users(User);
-            Refresh = new RefreshStore(Users);
             Service = new SessionService(
                 new AuthenticationService(Users, new Passwords(), Tokens),
                 Users, Tokens, Refresh, Sessions, new RefreshTokenOptions { Enabled = enabled }, new FixedTime());
@@ -216,7 +151,7 @@ public sealed class SessionServiceTests
         public User User { get; }
         public Users Users { get; }
         public Tokens Tokens { get; } = new();
-        public RefreshStore Refresh { get; }
+        public RefreshStore Refresh { get; } = new();
         public SessionStore Sessions { get; } = new();
         public SessionService Service { get; }
     }
@@ -228,14 +163,8 @@ public sealed class SessionServiceTests
 
     private sealed class Users(User user) : IUserRepository
     {
-        public User Current { get; set; } = user;
-        public Action? BeforeRead { get; set; }
-        public Task<User?> GetByIdAsync(Guid id, CancellationToken ct)
-        {
-            BeforeRead?.Invoke();
-            return Task.FromResult<User?>(id == Current.Id ? Current : null);
-        }
-        public Task<User?> GetByEmailAsync(string e, CancellationToken ct) => Task.FromResult<User?>(e == Current.NormalizedEmail ? Current : null);
+        public Task<User?> GetByIdAsync(Guid id, CancellationToken ct) => Task.FromResult(id == user.Id ? user : null);
+        public Task<User?> GetByEmailAsync(string e, CancellationToken ct) => Task.FromResult(e == user.NormalizedEmail ? user : null);
         public Task<bool> ExistsByEmailAsync(string e, CancellationToken ct) => Task.FromResult(e == user.NormalizedEmail);
         public Task AddAsync(User u, CancellationToken ct) => throw new NotSupportedException();
         public Task UpdateAsync(User u, CancellationToken ct) => throw new NotSupportedException();
@@ -250,18 +179,14 @@ public sealed class SessionServiceTests
     private sealed class Tokens : IAccessTokenIssuer
     {
         public int Issued { get; private set; }
-        public long LastVersion { get; private set; }
-        public Action? BeforeIssue { get; set; }
         public AccessTokenResult Issue(User user)
         {
-            BeforeIssue?.Invoke();
-            LastVersion = user.TokenVersion;
             Issued++;
             return new AccessTokenResult("access-" + Issued, Now.AddMinutes(15));
         }
     }
 
-    private sealed class RefreshStore(Users users) : IRefreshTokenStore
+    private sealed class RefreshStore : IRefreshTokenStore
     {
         public List<NewRefreshToken> Created { get; } = [];
         public RefreshRotationResult NextResult { get; set; } = new(RefreshRotationStatus.Invalid);
@@ -269,12 +194,8 @@ public sealed class SessionServiceTests
         public string? LastPresentedHash { get; private set; }
         public string? LastReplacementHash { get; private set; }
 
-        public Action? BeforeCreate { get; set; }
         public Task CreateAsync(NewRefreshToken token, CancellationToken ct)
         {
-            BeforeCreate?.Invoke();
-            if (!users.Current.IsActive || users.Current.TokenVersion != token.ExpectedTokenVersion || token.ExpectedTokenVersion < 1)
-                throw new SessionCreationRejectedException();
             Created.Add(token);
             return Task.CompletedTask;
         }

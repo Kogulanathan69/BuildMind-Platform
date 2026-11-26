@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Globalization;
 using BuildMind.Application.Abstractions;
 using BuildMind.Application.Abstractions.Errors;
 
@@ -30,7 +31,13 @@ public sealed class HttpContextCurrentUser(IHttpContextAccessor httpContextAcces
 
     public IReadOnlySet<string> Roles => Resolve().Roles;
 
+    public long? SessionVersion => Resolve().SessionVersion;
+
     public Guid GetRequiredUserId() => Resolve().UserId ?? throw new UnauthenticatedAccessException();
+
+    public long GetRequiredSessionVersion() => Resolve().SessionVersion is > 0 and var version
+        ? version
+        : throw new UnauthenticatedAccessException();
 
     private ResolvedIdentity Resolve() => _resolved ??= ResolveFrom(httpContextAccessor.HttpContext?.User);
 
@@ -70,14 +77,28 @@ public sealed class HttpContextCurrentUser(IHttpContextAccessor httpContextAcces
             .Where(value => value.Length > 0)
             .ToHashSet(StringComparer.Ordinal);
 
-        return new ResolvedIdentity(userId, roles);
+        var versions = identity.Claims
+            .Where(claim => string.Equals(claim.Type, "tv", StringComparison.Ordinal))
+            .Select(claim => claim.Value.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        long? sessionVersion = versions.Length == 1 &&
+            long.TryParse(versions[0], NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) &&
+            parsed > 0
+                ? parsed
+                : null;
+
+        return new ResolvedIdentity(userId, roles, sessionVersion);
     }
 
     private static bool IsSubjectClaim(Claim claim) =>
         SubjectClaimTypes.Contains(claim.Type, StringComparer.Ordinal);
 
-    internal sealed record ResolvedIdentity(Guid? UserId, IReadOnlySet<string> Roles)
+    internal sealed record ResolvedIdentity(
+        Guid? UserId,
+        IReadOnlySet<string> Roles,
+        long? SessionVersion)
     {
-        public static ResolvedIdentity Anonymous { get; } = new(null, NoRoles);
+        public static ResolvedIdentity Anonymous { get; } = new(null, NoRoles, null);
     }
 }

@@ -21,6 +21,17 @@ public interface ICurrentUser
     /// <summary>Roles of the authenticated identity; empty when unauthenticated. No role is ever assumed.</summary>
     IReadOnlySet<string> Roles { get; }
 
+    /// <summary>
+    /// Authenticated session generation carried by the validated identity, or <c>null</c>
+    /// when the active authentication scheme does not provide one.
+    /// </summary>
+    long? SessionVersion => null;
+
     /// <summary>Returns the authenticated user identifier or throws <see cref="UnauthenticatedAccessException"/>.</summary>
     Guid GetRequiredUserId();
+
+    /// <summary>Returns the positive validated session generation or fails closed.</summary>
+    long GetRequiredSessionVersion() => SessionVersion is > 0 and var version
+        ? version
+        : throw new UnauthenticatedAccessException();
 }

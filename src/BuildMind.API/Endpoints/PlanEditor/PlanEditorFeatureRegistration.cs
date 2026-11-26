@@ -8,31 +8,32 @@ namespace BuildMind.API.Endpoints.PlanEditor;
 public static class PlanEditorFeatureRegistration
 {
     public const string RevisionHistoryEnabledKey = "PlanEditor:RevisionHistory:Enabled";
-    public const string CandidateMutationsEnabledKey =
-    "PlanEditor:CandidateMutations:Enabled";
+    public const string CandidateRejectEnabledKey =
+        "PlanEditor:CandidateReject:Enabled";
     private const string DatabaseEnabledKey = "Database:Enabled";
 
     /// <summary>
-    /// Registers only the real, read-only Revision History graph. Production activation and candidate mutations
-    /// remain disabled. The authentication flag must come from <c>AddM1AuthenticationApi</c> in the composition root.
+    /// Registers the real Revision History graph and, only under its separate Development gate,
+    /// the promoted Candidate Reject operation. The authentication flag must come from
+    /// <c>AddM1AuthenticationApi</c> in the composition root.
     /// </summary>
     public static bool AddM3RevisionHistoryApi(
         this WebApplicationBuilder builder,
         bool m1AuthenticationEnabled)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        // Fail closed until the authoritative M4 atomic MySQL
-// mutation adapter and approved dependencies are integrated.
-if (builder.Configuration.GetValue<bool>(CandidateMutationsEnabledKey))
-{
-    throw new InvalidOperationException(
-        "M3 candidate mutation API activation is not ready. " +
-        "The approved M4 atomic MySQL mutation adapter and " +
-        "cross-member integration must be completed first.");
-}
-
-        if (!builder.Configuration.GetValue<bool>(RevisionHistoryEnabledKey))
+        var revisionHistoryEnabled =
+            builder.Configuration.GetValue<bool>(RevisionHistoryEnabledKey);
+        var candidateRejectEnabled =
+            builder.Configuration.GetValue<bool>(CandidateRejectEnabledKey);
+        if (!revisionHistoryEnabled && !candidateRejectEnabled)
             return false;
+
+        if (candidateRejectEnabled && !revisionHistoryEnabled)
+        {
+            throw new InvalidOperationException(
+                "Candidate Reject requires the approved Revision History endpoints to remain enabled.");
+        }
 
         if (!builder.Environment.IsDevelopment())
         {
@@ -54,21 +55,29 @@ if (builder.Configuration.GetValue<bool>(CandidateMutationsEnabledKey))
 
         builder.Services.AddM3RevisionHistoryPersistence();
         builder.Services.AddScoped<IPlanRevisionHistoryService, PlanRevisionHistoryService>();
-        RegisterModuleOnce(builder.Services);
+        if (candidateRejectEnabled)
+            builder.Services.AddM3CandidateRejectPersistence();
+        RegisterModuleOnce(builder.Services, candidateRejectEnabled);
         return true;
     }
 
-    private static void RegisterModuleOnce(IServiceCollection services)
+    private static void RegisterModuleOnce(
+        IServiceCollection services,
+        bool candidateRejectEnabled)
     {
         if (services.Any(descriptor => descriptor.ServiceType == typeof(IApiEndpointModule)
                 && descriptor.ImplementationType is not null
                 && (descriptor.ImplementationType == typeof(PlanRevisionHistoryEndpointModule)
-                    || descriptor.ImplementationType == typeof(PlanEditorEndpointModule))))
+                    || descriptor.ImplementationType == typeof(PlanEditorEndpointModule)
+                    || descriptor.ImplementationType == typeof(CandidateRejectEndpointModule))))
         {
             throw new InvalidOperationException(
                 "An M3 Plan Editor endpoint module is already registered; use exactly one registration path.");
         }
 
-        services.AddSingleton<IApiEndpointModule, PlanRevisionHistoryEndpointModule>();
+        if (candidateRejectEnabled)
+            services.AddSingleton<IApiEndpointModule, CandidateRejectEndpointModule>();
+        else
+            services.AddSingleton<IApiEndpointModule, PlanRevisionHistoryEndpointModule>();
     }
 }

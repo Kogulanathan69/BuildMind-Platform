@@ -66,6 +66,47 @@ public sealed class CurrentUserTests
         Assert.Equal(SyntheticUserId, user.UserId);
         Assert.Equal(SyntheticUserId, user.GetRequiredUserId());
         Assert.Empty(user.Roles);
+        Assert.Null(user.SessionVersion);
+        Assert.Throws<UnauthenticatedAccessException>(() => user.GetRequiredSessionVersion());
+    }
+
+    [Fact]
+    public void Valid_session_generation_is_read_from_the_authenticated_identity()
+    {
+        var user = CreateUser(Authenticated(
+            new Claim("sub", SyntheticUserId.ToString()),
+            new Claim("tv", "7")));
+
+        Assert.Equal(7, user.SessionVersion);
+        Assert.Equal(7, user.GetRequiredSessionVersion());
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("not-a-version")]
+    public void Invalid_session_generation_fails_closed_for_transactional_use(string value)
+    {
+        var user = CreateUser(Authenticated(
+            new Claim("sub", SyntheticUserId.ToString()),
+            new Claim("tv", value)));
+
+        Assert.True(user.IsAuthenticated);
+        Assert.Null(user.SessionVersion);
+        Assert.Throws<UnauthenticatedAccessException>(() => user.GetRequiredSessionVersion());
+    }
+
+    [Fact]
+    public void Conflicting_session_generations_fail_closed_for_transactional_use()
+    {
+        var user = CreateUser(Authenticated(
+            new Claim("sub", SyntheticUserId.ToString()),
+            new Claim("tv", "1"),
+            new Claim("tv", "2")));
+
+        Assert.True(user.IsAuthenticated);
+        Assert.Null(user.SessionVersion);
+        Assert.Throws<UnauthenticatedAccessException>(() => user.GetRequiredSessionVersion());
     }
 
     [Fact]
@@ -175,7 +216,9 @@ public sealed class CurrentUserTests
         Assert.False(user.IsAuthenticated);
         Assert.Null(user.UserId);
         Assert.Empty(user.Roles);
+        Assert.Null(user.SessionVersion);
         Assert.Throws<UnauthenticatedAccessException>(() => user.GetRequiredUserId());
+        Assert.Throws<UnauthenticatedAccessException>(() => user.GetRequiredSessionVersion());
     }
 
     private sealed record CurrentUserView(bool IsAuthenticated, Guid? UserId, string[] Roles);

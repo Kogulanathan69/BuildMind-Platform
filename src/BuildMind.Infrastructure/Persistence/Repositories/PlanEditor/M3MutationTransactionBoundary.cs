@@ -2,6 +2,7 @@
 using BuildMind.Infrastructure.Persistence;
 using BuildMind.Infrastructure.Persistence.Repositories.Projects;
 using BuildMind.Infrastructure.Persistence.Transactions;
+using Microsoft.EntityFrameworkCore;
 
 namespace BuildMind.Infrastructure.Persistence.Repositories.PlanEditor;
 
@@ -37,6 +38,52 @@ internal sealed class M3MutationTransactionBoundary(
 
             return await operation(token).ConfigureAwait(false);
         }, cancellationToken);
+    }
+
+    public Task<T> ExecuteCandidateRejectAsync<T>(
+        AtomicMutationScope scope,
+        long expectedSessionVersion,
+        Func<CancellationToken, Task<T>> operation,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(operation);
+        if (expectedSessionVersion <= 0)
+            throw new M3MutationAuthorizationDeniedException();
+
+        return transactions.ExecuteAsync(async token =>
+        {
+            var authorized = await new ProjectMutationAuthorization(context)
+                .LockAndCheckAsync(
+                    scope.ProjectId,
+                    scope.TrustedActorId,
+                    scope.AuthorizationVersion.Value,
+                    token)
+                .ConfigureAwait(false);
+            if (!authorized)
+                throw new M3MutationAuthorizationDeniedException();
+
+            var sessions = await context.Database.SqlQuery<LockedSessionRow>($"""
+                SELECT is_active AS IsActive, token_version AS TokenVersion
+                FROM users
+                WHERE id = {scope.TrustedActorId}
+                FOR UPDATE
+                """).ToListAsync(token).ConfigureAwait(false);
+            var session = sessions.SingleOrDefault();
+            if (session is null || !session.IsActive ||
+                session.TokenVersion != expectedSessionVersion)
+            {
+                throw new M3MutationAuthorizationDeniedException();
+            }
+
+            return await operation(token).ConfigureAwait(false);
+        }, cancellationToken);
+    }
+
+    private sealed class LockedSessionRow
+    {
+        public bool IsActive { get; set; }
+        public long TokenVersion { get; set; }
     }
 }
 

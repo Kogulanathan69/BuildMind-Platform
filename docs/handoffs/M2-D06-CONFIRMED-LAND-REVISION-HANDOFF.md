@@ -1,0 +1,121 @@
+# M2 D06 — Confirmed Land Revision Technical Handoff
+
+**Branch:** `feature/m2-survey-land-d06`
+**Date:** 2026-11-26
+**Status:** PARTIAL — confirmed-revision provider implemented; cross-module geometry metadata and schema integration remain pending.
+
+## 1. Purpose
+
+This document records the current M2 confirmed-land integration contract for M3 and the outstanding M4/M6 dependencies.
+
+It does not claim that all seven D06 deliverables are complete.
+
+## 2. Confirmed land revision provider
+
+Implementation:
+
+`src/BuildMind.Infrastructure/Integration/Land/ConfirmedLandRevisionProvider.cs`
+
+Registration:
+
+`IConfirmedLandRevisionPort` is registered through the Land Infrastructure service collection extension.
+
+The provider performs one EF Core query and returns a result only when:
+
+1. The requested project ID and revision ID are non-empty.
+2. The revision belongs to the requested project.
+3. No newer revision exists for that project.
+4. A confirmation exists for that exact project and revision.
+
+The query uses `AsNoTracking()` and projects only the required fields. Boundary JSON is parsed and cloned before returning.
+
+Infrastructure project build previously succeeded after this implementation.
+
+## 3. Current M3 consumer contract
+
+Current provisional contract:
+
+`src/BuildMind.Application/Features/PlanEditor/Integration/ProvisionalIntegrationPorts.cs`
+
+`ConfirmedLandRevision` currently exposes:
+
+- `ProjectId`
+- `RevisionId`
+- `GeometrySchemaVersion`
+- `BoundaryGeometry`
+
+Current M3 candidate preview verifies that the returned land revision matches the applicable land revision ID and project ID.
+
+Current candidate preview does not consume the returned land boundary geometry to construct plan geometry. It uses the existing plan revision geometry as its source geometry.
+
+Do not assume that the current provider contract already supplies geometry hash, CRS, coordinate-frame identity, normalized metric geometry, or stable edge identifiers.
+
+## 4. D06 deliverable status
+
+| # | Deliverable | Current status | Owner / next dependency |
+|---|---|---|---|
+| 1 | Confirmed land revision provider | Implemented; Infrastructure build passed. Dedicated provider test coverage remains outstanding. | M2 |
+| 2 | Exact boundary JSON and geometry hash | Land revision persistence/domain mapping stores exact JSON and validates the stored geometry hash. Provider currently returns JSON but not the hash. | M2/M3 contract coordination |
+| 3 | Source CRS and calculation CRS | Not implemented in the current confirmed-land contract. | M6 authoritative CRS decision |
+| 4 | Projected origin and immutable coordinate-frame identity | Not implemented. | M6 coordinate-frame contract |
+| 5 | Normalized metric parcel geometry | Not exposed by current provider contract. | M6 canonical geometry rules |
+| 6 | Stable source-edge identifiers | Not implemented. | M6 edge identity and lineage contract |
+| 7 | Authoritative revision and confirmation verification | Provider verifies latest revision and matching confirmation in one query. Dedicated real-provider test coverage and M4 schema integration remain outstanding. | M2/M4 |
+
+## 5. Persistence and migration dependency — M4
+
+Land feature records/configurations exist in the Infrastructure feature code.
+
+The shared EF migration history and model snapshot inspected for this handoff do not yet contain the Land revision and Land confirmation tables.
+
+M4 owns shared migrations, model snapshot, canonical schema, and atomic persistence integration.
+
+M2 must not independently edit shared migration files, the shared model snapshot, shared DbContext, or transaction infrastructure.
+
+The separate `BuildMind.Persistence.IntegrationTests` project is a BE-M4-D02 synthetic provider-compatibility spike. Its model uses synthetic tables and is not the BuildMind Land feature schema. It must not be treated as a Land provider integration test suite.
+
+Do not run the live compatibility suite locally unless its documented disposable MySQL 8.4 environment is configured. Never use `buildmind_dev` for these tests.
+
+## 6. Geometry and coordinate dependency — M6
+
+M2 does not invent or select:
+
+- Source CRS
+- Calculation CRS
+- CRS transformation pipeline
+- Projected origin / anchor
+- Immutable coordinate-frame identity
+- Metric normalization rules
+- Stable source-edge identifiers
+- Cross-revision edge lineage rules
+- Geometry tolerances or precision policy
+
+M6 must provide the authoritative geometry and coordinate contract before these fields are implemented or exposed to M3.
+
+Geometry validation must not be represented as legal ownership verification. Legal boundary authenticity remains unverified unless supported by an authoritative external process.
+
+## 7. Required next actions
+
+### M2
+- Add dedicated provider tests against an approved Land schema/database test fixture.
+- Verify exact JSON and geometry-hash contract requirements with M3 before changing the provisional DTO.
+- Complete M2-owned feature work after M4/M6 contracts are available.
+
+### M3
+- Continue using the provider result only for the currently implemented project/revision/confirmation checks.
+- Do not assume the provider currently supplies CRS, frame, normalized geometry, or edge lineage.
+- Confirm whether M3 requires geometry hash in the consumer DTO before M2 changes that shared contract.
+
+### M4
+- Integrate Land revision and confirmation records into the canonical schema, migration history, and model snapshot.
+- Confirm transaction and persistence compatibility for the Land confirmation workflow.
+
+### M6
+- Publish the authoritative CRS, coordinate-frame, normalization, tolerance, and source-edge identity contract.
+- Provide the required geometry metadata and revision-lineage rules for M2/M3 integration.
+
+## 8. Acceptance statement
+
+The confirmed-land provider implementation is present and its Infrastructure project build passed.
+
+D06 is **not fully complete**. Completion depends on dedicated provider verification, M4 schema/migration integration, and M6's authoritative geometry/coordinate contract. The remaining items must be implemented and tested against those approved contracts before the D06 handoff is marked complete.

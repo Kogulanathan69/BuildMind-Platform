@@ -29,11 +29,7 @@ public sealed record NewRefreshToken(
     string TokenHash,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset ExpiresAtUtc,
-    DateTimeOffset AbsoluteExpiresAtUtc,
-    long ExpectedTokenVersion);
-
-/// <summary>Credentials were invalidated before a new refresh session could be committed.</summary>
-public sealed class SessionCreationRejectedException() : Exception("Session creation rejected.");
+    DateTimeOffset AbsoluteExpiresAtUtc);
 
 public enum RefreshRotationStatus
 {
@@ -43,14 +39,11 @@ public enum RefreshRotationStatus
     ReplayDetected
 }
 
-public sealed record RefreshRotationResult(RefreshRotationStatus Status, Guid? UserId = null,
-    DateTimeOffset? ExpiresAtUtc = null, long? TokenVersion = null);
+public sealed record RefreshRotationResult(RefreshRotationStatus Status, Guid? UserId = null, DateTimeOffset? ExpiresAtUtc = null);
 
 /// <summary>Refresh-token persistence (STEP 05 decision 3). Only SHA-256 hashes of tokens are ever stored.</summary>
 public interface IRefreshTokenStore
 {
-    /// <summary>Under the account lock, require active account and exact positive ExpectedTokenVersion.
-    /// Reject stale credentials with SessionCreationRejectedException; propagate dependency failures.</summary>
     Task CreateAsync(NewRefreshToken token, CancellationToken cancellationToken);
 
     /// <summary>

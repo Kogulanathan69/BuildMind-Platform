@@ -57,9 +57,8 @@ internal sealed class RefreshTokenStore(BuildMindDbContext context, TransactionR
         await transactions.ExecuteAsync(async ct =>
         {
             var account = await SessionSql.LockAccountAsync(context, token.UserId, ct);
-            if (account is null || !account.IsActive || token.ExpectedTokenVersion < 1 ||
-                account.TokenVersion != token.ExpectedTokenVersion)
-                throw new SessionCreationRejectedException();
+            if (account is null || !account.Value)
+                throw new InvalidOperationException("Refresh token creation requires an active account.");
             context.Set<RefreshTokenRecord>().Add(new RefreshTokenRecord
             {
                 Id = token.Id,
@@ -87,10 +86,7 @@ internal sealed class RefreshTokenStore(BuildMindDbContext context, TransactionR
             var owner = await context.Set<RefreshTokenRecord>().AsNoTracking()
                 .Where(t => t.TokenHash == presentedTokenHash)
                 .Select(t => (Guid?)t.UserId).SingleOrDefaultAsync(token);
-            if (owner is not Guid userId)
-                return new RefreshRotationResult(RefreshRotationStatus.Invalid);
-            var account = await SessionSql.LockAccountAsync(context, userId, token);
-            if (account is null || !account.IsActive || account.TokenVersion < 1)
+            if (owner is not Guid userId || await SessionSql.LockAccountAsync(context, userId, token) != true)
                 return new RefreshRotationResult(RefreshRotationStatus.Invalid);
 
             // Re-read authoritative state after waiting for the account row (ReadCommitted).
@@ -134,7 +130,7 @@ internal sealed class RefreshTokenStore(BuildMindDbContext context, TransactionR
             });
             await context.SaveChangesAsync(token);
 
-            return new RefreshRotationResult(RefreshRotationStatus.Rotated, current.UserId, expiresAt, account.TokenVersion);
+            return new RefreshRotationResult(RefreshRotationStatus.Rotated, current.UserId, expiresAt);
         }, cancellationToken);
 
     public Task<bool> RevokeFamilyAsync(
@@ -199,7 +195,7 @@ internal sealed class PasswordResetRepository(BuildMindDbContext context, Transa
         {
             return await transactions.ExecuteAsync(async ct =>
             {
-                if (await SessionSql.LockAccountAsync(context, userId, ct) is not { IsActive: true })
+                if (await SessionSql.LockAccountAsync(context, userId, ct) != true)
                     return false;
                 // Single-use: exactly one request can consume an unexpired, unconsumed token.
                 var consumed = await context.Set<PasswordResetRecord>()
@@ -233,22 +229,21 @@ internal sealed class PasswordResetRepository(BuildMindDbContext context, Transa
 internal static class SessionSql
 {
     // All account-session mutations acquire the account primary-key lock before token rows.
-    internal static async Task<UserSecurityState?> LockAccountAsync(BuildMindDbContext context, Guid userId, CancellationToken token)
+    internal static async Task<bool?> LockAccountAsync(BuildMindDbContext context, Guid userId, CancellationToken token)
     {
         if (context.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Account lock requires an active transaction.");
         var rows = await context.Database.SqlQuery<AccountLockRow>($"""
-            SELECT CASE WHEN is_active THEN 1 ELSE 0 END AS ActiveFlag, token_version AS TokenVersion
+            SELECT CASE WHEN is_active THEN 1 ELSE 0 END AS ActiveFlag
             FROM users WHERE id = {userId} FOR UPDATE
             """).ToListAsync(token);
         var row = rows.SingleOrDefault();
-        return row is null ? null : new UserSecurityState(row.ActiveFlag == 1, row.TokenVersion);
+        return row is null ? null : row.ActiveFlag == 1;
     }
 
     private sealed class AccountLockRow
     {
         public int ActiveFlag { get; set; }
-        public long TokenVersion { get; set; }
     }
 
     public static Task<int> RevokeUserRefreshTokensAsync(

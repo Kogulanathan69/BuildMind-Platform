@@ -44,17 +44,39 @@ def extract_survey_document(
         item.review_status == "REVIEW_REQUIRED"
         for item in measurements
     )
+    has_ambiguous_lot_reference = (
+        lot_reference is not None
+        and lot_reference.review_status == "REVIEW_REQUIRED"
+    )
+    has_ambiguous_reported_area = (
+        reported_area is not None
+        and reported_area.review_status == "REVIEW_REQUIRED"
+    )
 
     if not has_readable_text:
         status = "NEEDS_REVIEW"
         diagnostics = [
             "No readable text was found. Scanned documents require OCR or manual review."
         ]
-    elif has_ambiguous_measurements:
+    elif (
+        has_ambiguous_measurements
+        or has_ambiguous_lot_reference
+        or has_ambiguous_reported_area
+    ):
         status = "NEEDS_REVIEW"
-        diagnostics = [
-            "Conflicting measurements were found for the same boundary. Manual review is required."
-        ]
+        diagnostics = []
+        if has_ambiguous_measurements:
+            diagnostics.append(
+                "Conflicting measurements were found for the same boundary. Manual review is required."
+            )
+        if has_ambiguous_lot_reference:
+            diagnostics.append(
+                "Conflicting lot references were found. Manual review is required."
+            )
+        if has_ambiguous_reported_area:
+            diagnostics.append(
+                "Conflicting reported areas or units were found. Manual review is required."
+            )
     elif not measurements and lot_reference is None and reported_area is None:
         status = "NEEDS_REVIEW"
         diagnostics = [

@@ -28,51 +28,47 @@ def extract_boundary_lengths(
 
     for page in pages:
         for line in page.text.splitlines():
-            match = _BOUNDARY_LENGTH_PATTERN.search(line)
+            for match in _BOUNDARY_LENGTH_PATTERN.finditer(line):
+                value = float(match.group("value"))
 
-            if match is None:
-                continue
+                if not math.isfinite(value) or value <= 0:
+                    continue
 
-            value = float(match.group("value"))
+                label = match.group("label").lower()
+                raw_unit = match.group("unit").lower()
 
-            if not math.isfinite(value) or value <= 0:
-                continue
-
-            label = match.group("label").lower()
-            raw_unit = match.group("unit").lower()
-
-            unit = (
-                "m"
-                if raw_unit in {"m", "metre", "metres", "meter", "meters"}
-                else "ft"
-            )
-
-            direction = next(
-                (
-                    name
-                    for name in ("north", "south", "east", "west")
-                    if label.startswith(name)
-                ),
-                None,
-            )
-
-            measurement_name = (
-                f"{direction}_boundary" if direction else "boundary_length"
-            )
-
-            measurements.append(
-                ExtractedMeasurement(
-                    measurement_name=measurement_name,
-                    value=value,
-                    unit=unit,
-                    confidence=None,
-                    source=SourceReference(
-                        file_id=file_id,
-                        page_number=page.page_number,
-                        reference_text=line[:500],
-                    ),
+                unit = (
+                    "m"
+                    if raw_unit in {"m", "metre", "metres", "meter", "meters"}
+                    else "ft"
                 )
-            )
+
+                direction = next(
+                    (
+                        name
+                        for name in ("north", "south", "east", "west")
+                        if label.startswith(name)
+                    ),
+                    None,
+                )
+
+                measurement_name = (
+                    f"{direction}_boundary" if direction else "boundary_length"
+                )
+
+                measurements.append(
+                    ExtractedMeasurement(
+                        measurement_name=measurement_name,
+                        value=value,
+                        unit=unit,
+                        confidence=None,
+                        source=SourceReference(
+                            file_id=file_id,
+                            page_number=page.page_number,
+                            reference_text=line[:500],
+                        ),
+                    )
+                )
 
     grouped: dict[str, list[int]] = defaultdict(list)
 

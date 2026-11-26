@@ -84,3 +84,22 @@ def test_ignores_zero_boundary_length() -> None:
     )
 
     assert result == []
+
+
+def test_extracts_multiple_boundary_measurements_on_one_line() -> None:
+    result = extract_boundary_lengths(
+        uuid4(),
+        (
+            PageText(
+                1,
+                "North boundary length: 12 m; South boundary length: 11 m",
+            ),
+        ),
+    )
+
+    assert len(result) == 2
+    assert [item.measurement_name for item in result] == [
+        "north_boundary",
+        "south_boundary",
+    ]
+    assert [item.value for item in result] == [12.0, 11.0]

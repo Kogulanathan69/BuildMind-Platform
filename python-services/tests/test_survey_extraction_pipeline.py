@@ -68,3 +68,42 @@ def test_pipeline_marks_unrecognised_document_for_review():
 
     assert result.status == "NEEDS_REVIEW"
     assert result.measurements == []
+
+
+def test_pipeline_marks_conflicting_lot_references_for_manual_review():
+    pdf_bytes = make_text_pdf([
+        "Lot No: 12",
+        "Lot No: 13",
+        "North boundary length: 15 m",
+    ])
+
+    result = extract_survey_document(
+        file_id=uuid4(),
+        extraction_id=uuid4(),
+        pdf_bytes=pdf_bytes,
+    )
+
+    assert result.status == "NEEDS_REVIEW"
+    assert result.lot_reference is not None
+    assert result.lot_reference.review_status == "REVIEW_REQUIRED"
+    assert any("Conflicting lot references" in item for item in result.diagnostics)
+
+
+def test_pipeline_marks_conflicting_reported_areas_for_manual_review():
+    pdf_bytes = make_text_pdf([
+        "Lot No: 12",
+        "North boundary length: 15 m",
+        "Extent: 10 m2",
+        "Reported area: 12 m2",
+    ])
+
+    result = extract_survey_document(
+        file_id=uuid4(),
+        extraction_id=uuid4(),
+        pdf_bytes=pdf_bytes,
+    )
+
+    assert result.status == "NEEDS_REVIEW"
+    assert result.reported_area is not None
+    assert result.reported_area.review_status == "REVIEW_REQUIRED"
+    assert any("Conflicting reported areas" in item for item in result.diagnostics)

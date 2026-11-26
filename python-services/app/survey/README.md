@@ -1,42 +1,48 @@
 # Survey module
 
-**Owner M2** (survey, land, location, geometry normalization) per [V3 ownership](../../../docs/second-brain/14-Current-Backend/10-OWNERSHIP.md). Reconciled 2026-11-17 (BE-M7-D01); this file previously named M6, which is superseded. M6 is the proposed custodian of `app/main.py` and shared Python dependencies only; register routers through that custodian.
+**Owner: M2 — Survey and Land.** M6 is the custodian of `app/main.py` and shared Python dependencies. Register M2 routers through that custodian; do not create a second FastAPI application.
 
-Interface and implementation pending. Proposed internal route (not frozen): `POST /survey/extract` — see [05-API-CONTRACTS](../../../docs/second-brain/14-Current-Backend/05-API-CONTRACTS.md). Internal routes are never public frontend endpoints. Supported formats, OCR, limits and storage remain open (G05). Use synthetic fixtures only; never commit real survey documents.
+## Implemented in this module
 
+- Strict provisional Pydantic contracts for survey metadata, source references, extracted values, extraction state and draft boundary measurements.
+- Readable PDF text extraction using `pypdf`, preserving original one-based page numbers.
+- Conservative extraction of explicitly labelled boundary lengths, lot/block references and reported areas.
+- Conflicting boundary measurements, lot references and reported areas are marked `REVIEW_REQUIRED`; the extraction result becomes `NEEDS_REVIEW`.
+- Blank/scanned PDFs with no readable text return `NEEDS_REVIEW`; corrupt or encrypted PDFs return a truthful failure.
+- No geometry is inferred from incomplete measurements.
 
-## Provisional survey and land contracts (BE-M2-D01)
+## Implemented in the adjacent land-geometry module
 
-Implemented in `contracts.py`:
+- Shapely polygon validation and area/perimeter calculation.
+- Explicit PyProj source-to-projected and projected-to-WGS84 transformations.
+- CRS and coordinate range validation, metric units, ring normalization and WGS84 GeoJSON output.
+- A FastAPI geometry router exists at `app/geometry/land/routes.py`.
+- A C# `PythonLandGeometryValidator` adapter and authenticated Land API endpoint module exist.
 
-- `SurveyDocument`: private document metadata, file type, size and SHA-256.
-- `SourceReference`: source file and optional page/reference text.
-- `SurveyExtraction`: extraction status, measurements and diagnostics.
-- `ExtractedMeasurement`: source-reported measurement, confidence and review status.
-- `BoundaryMeasurement`: source-reported boundary segment length and bearing.
-- `LandBoundaryRevision`: versioned draft boundary measurements and reported area.
+## Integration status — not yet end-to-end
 
-### Validation rules
+- `python-services/app/main.py` currently exposes only `/health`; the Survey extraction and Land geometry routers are not registered.
+- No `/survey/extract` HTTP endpoint or C# extraction client is currently wired.
+- C# survey upload/status endpoint code and an isolated private-file-storage adapter exist, but there is no `ISurveyRepository` persistence implementation in this snapshot.
+- `SurveyFeatureRegistration` and `LandFeatureRegistration` are not called by the API composition root in `Program.cs`; production route/DI wiring requires M4 coordination.
+- Survey extraction results are not durably persisted and no background processing queue is implemented.
+- The upload validator accepts PDF/JPEG/PNG, but the extraction implementation currently reads readable PDFs only.
+- OCR, image extraction, geocoding and authoritative survey verification are not implemented.
+- Supported formats, reliability, quotas, page limits, OCR, storage and geometry tolerances remain subject to open decision G05 and owner review.
 
-- Unknown or missing measurements remain `None`; values are never invented.
-- Measurement units: `m`, `ft`, `unknown`.
-- Coordinate units: `m`, `ft`, `degree`, `unknown`.
-- Area units: `m2`, `ft2`, `unknown`.
-- Non-finite measurement values (NaN and Infinity) are rejected.
-- Confidence values must be between 0 and 1.
-- Extra contract fields are rejected.
-- Source references and review status are preserved.
+## Safety and interpretation
 
-### Current limitations and pending decisions
+- Missing values remain unknown; the system does not invent measurements, coordinates or a georeferenced polygon.
+- Extracted values retain source file/page/reference text and require user review where conflicts are detected.
+- Geometry validation does not establish land ownership, survey authenticity, legal boundary status or regulatory compliance.
+- Synthetic fixtures are used for tests. Do not commit real survey documents or customer data.
 
-These contracts are provisional and require cross-member review before production use.
+## Relevant tests
 
-- No survey file upload or private-storage implementation is included here.
-- No OCR or AI extraction pipeline is implemented here.
-- No coordinate reference system is inferred or transformed.
-- Source measurements are not confirmed land geometry.
-- Legal survey validity and boundary confirmation are outside these contracts.
-- API routes and shared storage conventions remain subject to M4 coordination.
-- Coordinate and geometry handoff requires M2/M6 agreement.
+Run from `python-services`:
 
-Tests: `python-services/tests/test_survey_contracts.py`
+```powershell
+py -3.13 -m pytest tests/test_survey_*.py tests/test_land_*.py -q
+```
+
+The tests establish behaviour for the supplied synthetic fixtures only. They do not establish OCR accuracy, real-world survey coverage or end-to-end service integration.

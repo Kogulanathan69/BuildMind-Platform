@@ -54,7 +54,7 @@ Do not assume that the current provider contract already supplies geometry hash,
 
 | # | Deliverable | Current status | Owner / next dependency |
 |---|---|---|---|
-| 1 | Confirmed land revision provider | Implemented; Infrastructure build passed. Dedicated provider test coverage remains outstanding. | M2 |
+| 1 | Confirmed land revision provider | Implemented; Infrastructure project build passed; dedicated `ConfirmedLandRevisionProviderTests` passed 8/8 on 2026-11-26. | M2 |
 | 2 | Exact boundary JSON and geometry hash | Land revision persistence/domain mapping stores exact JSON and validates the stored geometry hash. Provider currently returns JSON but not the hash. | M2/M3 contract coordination |
 | 3 | Source CRS and calculation CRS | Not implemented in the current confirmed-land contract. | M6 authoritative CRS decision |
 | 4 | Projected origin and immutable coordinate-frame identity | Not implemented. | M6 coordinate-frame contract |
@@ -119,3 +119,17 @@ Geometry validation must not be represented as legal ownership verification. Leg
 The confirmed-land provider implementation is present and its Infrastructure project build passed.
 
 D06 is **not fully complete**. Completion depends on dedicated provider verification, M4 schema/migration integration, and M6's authoritative geometry/coordinate contract. The remaining items must be implemented and tested against those approved contracts before the D06 handoff is marked complete.
+
+
+## 9. Verification update — 2026-11-26
+
+The following local evidence was reported from the M2 development workstation after the handoff draft:
+
+- `BuildMind.Infrastructure.Tests` project build: succeeded.
+- Filtered `ConfirmedLandRevisionProviderTests`: **8 passed, 0 failed**.
+- Provider hardening commit: `3b6e0a4` (`fix(land): fail closed on invalid confirmed geometry`).
+- The commit was pushed to `origin/feature/m2-survey-land-d06`.
+
+The snapshot ZIP does not contain `.git`, so this report preserves the supplied terminal evidence; it does not independently verify the remote branch state.
+
+D06 remains **PARTIAL**. The provider test does not replace M4 schema/migration integration, M6 coordinate-frame and edge-identity acceptance, M3 hash/DTO agreement, or joint real-provider runtime verification.

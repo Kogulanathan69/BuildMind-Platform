@@ -91,3 +91,73 @@ def test_missing_metadata_returns_none():
 
     assert extract_lot_reference(uuid4(), pages) is None
     assert extract_reported_area(uuid4(), pages) is None
+
+
+def test_conflicting_lot_references_are_marked_for_review():
+    result = extract_lot_reference(
+        uuid4(),
+        (
+            PageText(page_number=1, text="Lot No: 12"),
+            PageText(page_number=2, text="Lot No: 13"),
+        ),
+    )
+
+    assert result is not None
+    assert result.value == "12"
+    assert result.review_status == "REVIEW_REQUIRED"
+    assert result.source.page_number == 1
+
+
+def test_repeated_matching_lot_reference_is_not_ambiguous():
+    result = extract_lot_reference(
+        uuid4(),
+        (
+            PageText(page_number=1, text="Lot No: 12"),
+            PageText(page_number=2, text="Lot Number: 12"),
+        ),
+    )
+
+    assert result is not None
+    assert result.value == "12"
+    assert result.review_status == "UNREVIEWED"
+
+
+def test_conflicting_reported_areas_are_marked_for_review():
+    result = extract_reported_area(
+        uuid4(),
+        (
+            PageText(page_number=1, text="Extent: 10 m2"),
+            PageText(page_number=2, text="Reported area: 12 m2"),
+        ),
+    )
+
+    assert result is not None
+    assert result.value == 10
+    assert result.unit == "m2"
+    assert result.review_status == "REVIEW_REQUIRED"
+
+
+def test_conflicting_reported_area_units_are_marked_for_review():
+    result = extract_reported_area(
+        uuid4(),
+        (
+            PageText(page_number=1, text="Extent: 10 m2"),
+            PageText(page_number=2, text="Reported area: 10 ft2"),
+        ),
+    )
+
+    assert result is not None
+    assert result.review_status == "REVIEW_REQUIRED"
+
+
+def test_repeated_matching_reported_area_is_not_ambiguous():
+    result = extract_reported_area(
+        uuid4(),
+        (
+            PageText(page_number=1, text="Extent: 10 m2"),
+            PageText(page_number=2, text="Reported area: 10 m2"),
+        ),
+    )
+
+    assert result is not None
+    assert result.review_status == "UNREVIEWED"

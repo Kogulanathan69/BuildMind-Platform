@@ -1,4 +1,4 @@
-"""Coordinate readable PDF text and conservative survey extraction."""
+﻿"""Coordinate readable PDF text and conservative survey extraction."""
 
 from uuid import UUID
 
@@ -35,12 +35,25 @@ def extract_survey_document(
     lot_reference = extract_lot_reference(file_id, pages)
     reported_area = extract_reported_area(file_id, pages)
 
-    has_readable_text = any(any(char.isprintable() and not char.isspace() for char in page.text) for page in pages)
+    has_readable_text = any(
+        any(char.isprintable() and not char.isspace() for char in page.text)
+        for page in pages
+    )
+
+    has_ambiguous_measurements = any(
+        item.review_status == "REVIEW_REQUIRED"
+        for item in measurements
+    )
 
     if not has_readable_text:
         status = "NEEDS_REVIEW"
         diagnostics = [
             "No readable text was found. Scanned documents require OCR or manual review."
+        ]
+    elif has_ambiguous_measurements:
+        status = "NEEDS_REVIEW"
+        diagnostics = [
+            "Conflicting measurements were found for the same boundary. Manual review is required."
         ]
     elif not measurements and lot_reference is None and reported_area is None:
         status = "NEEDS_REVIEW"

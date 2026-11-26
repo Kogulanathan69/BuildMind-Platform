@@ -2,12 +2,10 @@
 
 import math
 import re
+from collections import defaultdict
 from uuid import UUID
 
-from app.survey.contracts import (
-    ExtractedMeasurement,
-    SourceReference,
-)
+from app.survey.contracts import ExtractedMeasurement, SourceReference
 from app.survey.page_text import PageText
 
 
@@ -24,7 +22,7 @@ def extract_boundary_lengths(
     file_id: UUID,
     pages: tuple[PageText, ...],
 ) -> list[ExtractedMeasurement]:
-    """Extract only explicitly labelled, positive boundary lengths."""
+    """Extract labelled lengths and flag conflicting repeated boundaries."""
 
     measurements: list[ExtractedMeasurement] = []
 
@@ -59,9 +57,7 @@ def extract_boundary_lengths(
             )
 
             measurement_name = (
-                f"{direction}_boundary"
-                if direction
-                else "boundary_length"
+                f"{direction}_boundary" if direction else "boundary_length"
             )
 
             measurements.append(
@@ -77,5 +73,22 @@ def extract_boundary_lengths(
                     ),
                 )
             )
+
+    grouped: dict[str, list[int]] = defaultdict(list)
+
+    for index, measurement in enumerate(measurements):
+        grouped[measurement.measurement_name].append(index)
+
+    for indices in grouped.values():
+        distinct_values = {
+            (measurements[index].value, measurements[index].unit)
+            for index in indices
+        }
+
+        if len(distinct_values) > 1:
+            for index in indices:
+                measurements[index] = measurements[index].model_copy(
+                    update={"review_status": "REVIEW_REQUIRED"}
+                )
 
     return measurements

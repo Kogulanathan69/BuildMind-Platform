@@ -6,6 +6,9 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
 using BuildMind.API.Endpoints.Requirements;
+using BuildMind.API.Documentation;
+using BuildMind.Application.Features.Auth.Abstractions;
+using BuildMind.Infrastructure.Persistence.Repositories.Identity;
 using BuildMind.API.Errors;
 using BuildMind.API.Routing;
 using BuildMind.API.Security;
@@ -96,32 +99,56 @@ public sealed class M5AuthenticatedIsolatedHttpTests
     { public Task<RequirementReadinessContext?> GetAsync(Guid projectId,Guid authenticatedUserId,CancellationToken cancellationToken)=>Task.FromResult<RequirementReadinessContext?>(null); }
     private sealed class Host(WebApplication app,SymmetricSecurityKey key):IAsyncDisposable
     {
-        public HttpClient Client(Guid? actor=null,bool invalid=false)
+        public HttpClient Client(Guid? actor=null,bool invalid=false,long? sessionVersion=1,bool expired=false)
         {
             var client=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){BaseAddress=new Uri(app.Urls.Single()),Timeout=TimeSpan.FromSeconds(30)};
-            if(actor is {} id){var token=new JwtSecurityToken("m5-isolated","m5-tests",[new Claim("sub",id.ToString())],DateTime.UtcNow.AddMinutes(-1),DateTime.UtcNow.AddMinutes(5),new SigningCredentials(invalid?new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32)):key,SecurityAlgorithms.HmacSha256));client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",new JwtSecurityTokenHandler().WriteToken(token));}
+                        if(actor is {} id)
+            {
+                var claims=new List<Claim>{new("sub",id.ToString())};
+                if(sessionVersion.HasValue) claims.Add(new("tv",sessionVersion.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                var token=new JwtSecurityToken("m5-isolated","m5-tests",claims,DateTime.UtcNow.AddMinutes(-10),DateTime.UtcNow.AddMinutes(expired?-1:5),new SigningCredentials(invalid?new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32)):key,SecurityAlgorithms.HmacSha256));
+                client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",new JwtSecurityTokenHandler().WriteToken(token));
+            }
             return client;
         }
         public async ValueTask DisposeAsync(){await app.StopAsync();await app.DisposeAsync();}
     }
-    private static async Task<Host> Start(Fixture f)
+    private static async Task<Host> Start(Fixture f,bool documentation=false)
     {
-        var b=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName="Testing",Args=[]});
+        var b=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName=documentation?"Development":"Testing",Args=[]});
         b.WebHost.ConfigureKestrel(k=>{k.Listen(IPAddress.Loopback,0);k.Limits.MaxRequestBodySize=1024*1024;k.AddServerHeader=false;});
         b.Logging.ClearProviders(); // test host only; no JWT / DB secret logging
         var key=new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32));
         b.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o=>{o.MapInboundClaims=false;o.IncludeErrorDetails=false;o.TokenValidationParameters=new(){ValidateIssuer=true,ValidIssuer="m5-isolated",ValidateAudience=true,ValidAudience="m5-tests",ValidateIssuerSigningKey=true,IssuerSigningKey=key,ValidateLifetime=true,ClockSkew=TimeSpan.Zero};});
         b.Services.AddAuthorization(); b.Services.AddHttpContextAccessor();b.Services.AddScoped<ICurrentUser,HttpContextCurrentUser>();
         b.Services.AddScoped<BuildMindDbContext>(_=>f.Context());b.Services.AddScoped<IProjectRepository,ProjectRepository>();
-        b.Services.AddDashboardFeature();b.Services.AddScoped<AtomicRequirements>();
-        b.Services.AddScoped<IRequirementsApplicationService>(s=>s.GetRequiredService<AtomicRequirements>());
-        b.Services.AddScoped<IRequirementsSectionApplicationService>(s=>s.GetRequiredService<AtomicRequirements>());
+        b.Services.AddDashboardFeature();
+        b.Services.AddScoped<IUserSecurityStateReader>(s=>new UserSessionStore(s.GetRequiredService<BuildMindDbContext>(),Runner(s.GetRequiredService<BuildMindDbContext>())));
+        if(!documentation) b.Services.AddIsolatedAtomicRequirementsFeature<AtomicRequirements>(b.Environment);
+        else
+        {
+            // Documentation-only custom test host, NOT Program.cs and NOT runtime activation.
+            b.Services.AddScoped<AtomicRequirements>();
+            b.Services.AddScoped<IRequirementsApplicationService>(s=>s.GetRequiredService<AtomicRequirements>());
+            b.Services.AddScoped<IRequirementsSectionApplicationService>(s=>s.GetRequiredService<AtomicRequirements>());
+            b.Services.AddSingleton<IApiEndpointModule,RequirementsEndpointModule>();
+            b.Services.AddSingleton<IApiEndpointModule,RequirementsSectionsEndpointModule>();
+        }
+        b.AddBuildMindDevelopmentSwagger(bearerAuthenticationEnabled:true);
         b.Services.AddProblemDetails(o=>o.CustomizeProblemDetails=ProblemDetailsDefaults.Apply);b.Services.AddExceptionHandler<GlobalExceptionHandler>();
-        var app=b.Build();app.UseMiddleware<SecurityHeadersMiddleware>();app.UseExceptionHandler();app.UseStatusCodePages();app.UseAuthentication();
-        // Isolated current-account gate, NOT full M1 token-version/session middleware acceptance.
-        app.Use(async (ctx,next)=>{if(ctx.User.Identity?.IsAuthenticated==true){var u=ctx.RequestServices.GetRequiredService<ICurrentUser>();var c=ctx.RequestServices.GetRequiredService<BuildMindDbContext>();if(u.UserId is not {} actor||!await c.Set<UserRecord>().AsNoTracking().AnyAsync(x=>x.Id==actor&&x.IsActive,ctx.RequestAborted)){ctx.Response.StatusCode=401;return;}}await next(ctx);});
-        app.UseAuthorization();var group=app.MapBuildMindApiV1();new RequirementsEndpointModule().MapEndpoints(group);new RequirementsSectionsEndpointModule().MapEndpoints(group);
-        var test=group.MapGroup("/_m5-test/projects/{project:guid}").RequireAuthorization();
+        var app=b.Build();app.UseMiddleware<SecurityHeadersMiddleware>();app.UseExceptionHandler();app.UseStatusCodePages();
+        app.UseBuildMindDevelopmentSwagger();app.UseAuthentication();
+        // Actual M1 account-state middleware and persisted session store, in an isolated host.
+        app.UseMiddleware<ActiveSessionMiddleware>();
+        app.UseAuthorization();
+        using(var scope=app.Services.CreateScope())
+        {
+            var full=scope.ServiceProvider.GetRequiredService<IRequirementsApplicationService>();
+            Assert.IsType<AtomicRequirements>(full);
+            Assert.Same(full,scope.ServiceProvider.GetRequiredService<IRequirementsSectionApplicationService>());
+        }
+        var group=app.MapBuildMindApiV1();
+        var test=group.MapGroup("/_m5-test/projects/{project:guid}").RequireAuthorization().ExcludeFromDescription();
         test.MapGet("/readiness",async (Guid project,BuildMindDbContext c,ICurrentUser u,CancellationToken ct)=>{
             if((await Auth(c,u,project,ct)).Snapshot is null)return Results.NotFound();
             var result=await new RequirementReadinessService(new MissingReadiness(),TimeProvider.System).GetAsync(project,u.GetRequiredUserId(),ct);
@@ -173,6 +200,92 @@ public sealed class M5AuthenticatedIsolatedHttpTests
     {await using var f=await Fixture.CreateAsync();await using var h=await Start(f);using var owner=h.Client(f.Owner);using var other=h.Client(f.Other);var route=TestRoute(f)+$"/architect/{f.Request.Id}";await Status(other.PostAsync(route,null),404);await Status(owner.PostAsync(route,null),201);await Status(other.PostAsync(route+"/withdraw",null),404);await Status(owner.PostAsync(route+"/withdraw",null),200);await Status(owner.PostAsync(route+"/withdraw",null),409);Assert.Equal(3L,await f.VersionAsync());}
     [Fact] public async Task HTTP_06_disabled_account_is_denied()
     {await using var f=await Fixture.CreateAsync();await using var h=await Start(f);using var owner=h.Client(f.Owner);await Status(owner.GetAsync(Requirements(f)),200);await using(var c=f.Context())await c.Set<UserRecord>().Where(x=>x.Id==f.Owner).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.IsActive,false));await Status(owner.GetAsync(Requirements(f)),401);}
+    [Fact]
+    public async Task HTTP_07_real_session_revocation_rejects_read_write_and_dashboard()
+    {
+        await using var f=await Fixture.CreateAsync();await using var h=await Start(f);
+        using var old=h.Client(f.Owner);var route=Requirements(f);
+        await Status(old.GetAsync(route),200);
+        await using(var c=f.Context())
+        {
+            var count=await c.Set<UserRecord>().Where(x=>x.Id==f.Owner).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.TokenVersion,2L));
+            Assert.Equal(1,count);
+        }
+        var initial=f.Pending.InputSnapshot.Requirements.Id;
+        await Status(old.GetAsync(route),401);
+        await Status(old.GetAsync("/api/v1/dashboard/summary"),401);
+        await Status(old.PutAsJsonAsync(route,new{expectedRevisionId=initial,catalogueVersion="catalogue-test",floorCount=1,groundFloorRooms=new[]{new{roomType="bedroom",count=2}},additionalSpaces=Array.Empty<object>(),relationships=Array.Empty<object>(),designMethod=(string?)null}),401);
+        using var fresh=h.Client(f.Owner,sessionVersion:2);
+        using var current=JsonDocument.Parse(await fresh.GetStringAsync(route));
+        Assert.Equal(initial,current.RootElement.GetProperty("revisionId").GetGuid());
+        Assert.Equal(1L,current.RootElement.GetProperty("revisionNumber").GetInt64());
+    }
+    [Fact]
+    public async Task HTTP_08_missing_zero_expired_or_unknown_session_is_denied()
+    {
+        await using var f=await Fixture.CreateAsync();await using var h=await Start(f);
+        using var missing=h.Client(f.Owner,sessionVersion:null);using var zero=h.Client(f.Owner,sessionVersion:0);
+        using var expired=h.Client(f.Owner,expired:true);using var unknown=h.Client(Guid.NewGuid());
+        foreach(var c in new[]{missing,zero,expired,unknown}) await Status(c.GetAsync(Requirements(f)),401);
+    }
+    [Fact]
+    public async Task HTTP_09_section_roundtrip_preserves_room_counts_and_rejects_stale_update()
+    {
+        await using var f=await Fixture.CreateAsync();await using var h=await Start(f);using var owner=h.Client(f.Owner);using var other=h.Client(f.Other);
+        var route=Requirements(f);var first=f.Pending.InputSnapshot.Requirements.Id;
+        var spaces=new{expectedRevisionId=first,catalogueVersion="catalogue-test",additionalSpaces=Array.Empty<object>()};
+        await Status(other.PutAsJsonAsync(route+"/spaces",spaces),404);
+        await Status(owner.PutAsJsonAsync(route+"/spaces",spaces),200);
+        await Status(owner.PutAsJsonAsync(route+"/spaces",spaces),409);
+        using var after=JsonDocument.Parse(await owner.GetStringAsync(route+"/spaces"));
+        var second=after.RootElement.GetProperty("revisionId").GetGuid();
+        await Status(owner.PutAsJsonAsync(route+"/relationships",new{expectedRevisionId=second,catalogueVersion="catalogue-test",relationships=Array.Empty<object>()}),200);
+        using var summary=JsonDocument.Parse(await owner.GetStringAsync(route+"/summary"));
+        Assert.Equal(3L,summary.RootElement.GetProperty("revisionNumber").GetInt64());
+        Assert.Equal(1,summary.RootElement.GetProperty("groundFloorRooms")[0].GetProperty("count").GetInt32());
+        Assert.Equal(0,summary.RootElement.GetProperty("additionalSpaces").GetArrayLength());
+        Assert.Equal(0,summary.RootElement.GetProperty("relationships").GetArrayLength());
+    }
+    [Fact]
+    public async Task HTTP_10_invalid_transport_does_not_change_persisted_revision()
+    {
+        await using var f=await Fixture.CreateAsync();await using var h=await Start(f);using var owner=h.Client(f.Owner);
+        var route=Requirements(f);var first=f.Pending.InputSnapshot.Requirements.Id;
+        using(var malformed=new StringContent("{",System.Text.Encoding.UTF8,"application/json")) await Status(owner.PutAsync(route,malformed),400);
+        using(var incomplete=new StringContent("{}",System.Text.Encoding.UTF8,"application/json")) await Status(owner.PutAsync(route,incomplete),400);
+        using(var text=new StringContent("{}",System.Text.Encoding.UTF8,"text/plain")) await Status(owner.PutAsync(route,text),415);
+        using var current=JsonDocument.Parse(await owner.GetStringAsync(route));Assert.Equal(first,current.RootElement.GetProperty("revisionId").GetGuid());
+    }
+    [Fact]
+    public async Task HTTP_11_development_document_has_nine_protected_operations_and_typed_bodies()
+    {
+        await using var f=await Fixture.CreateAsync();await using var h=await Start(f,documentation:true);using var client=h.Client();
+        using var document=JsonDocument.Parse(await client.GetStringAsync(SwaggerConfiguration.DocumentPath));
+        var paths=document.RootElement.GetProperty("paths");
+        const string root="/api/v1/projects/{id}/requirements";
+        var operations=new (string Path,string Verb,bool Body)[]{("/api/v1/dashboard/summary","get",false),(root,"get",false),(root,"put",true),(root+"/spaces","get",false),(root+"/spaces","put",true),(root+"/relationships","get",false),(root+"/relationships","put",true),(root+"/summary","get",false),("/api/v1/projects/{id}/design-method","put",true)};
+        foreach(var item in operations)
+        {
+            var operation=paths.GetProperty(item.Path).GetProperty(item.Verb);
+            Assert.Contains(operation.GetProperty("security").EnumerateArray(), x=>x.TryGetProperty("Bearer",out _));
+            Assert.True(operation.GetProperty("responses").TryGetProperty("200",out _));
+            if(item.Body) Assert.True(operation.GetProperty("requestBody").GetProperty("content").TryGetProperty("application/json",out _));
+        }
+        Assert.DoesNotContain(paths.EnumerateObject(),x=>x.Name.Contains("/_m5-test/",StringComparison.Ordinal));
+        Assert.Equal("bearer",document.RootElement.GetProperty("components").GetProperty("securitySchemes").GetProperty("Bearer").GetProperty("scheme").GetString());
+    }
+    [Fact]
+    public async Task HTTP_12_testing_swagger_is_off_and_atomic_registration_fails_outside_testing_or_on_duplicate()
+    {
+        var development=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName="Development",Args=[]});
+        Assert.Throws<InvalidOperationException>(()=>development.Services.AddIsolatedAtomicRequirementsFeature<AtomicRequirements>(development.Environment));
+        var testing=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName="Testing",Args=[]});
+        testing.Services.AddIsolatedAtomicRequirementsFeature<AtomicRequirements>(testing.Environment);
+        Assert.Throws<InvalidOperationException>(()=>testing.Services.AddIsolatedAtomicRequirementsFeature<AtomicRequirements>(testing.Environment));
+        await using var f=await Fixture.CreateAsync();await using var h=await Start(f);using var client=h.Client();
+        using var response=await client.GetAsync(SwaggerConfiguration.DocumentPath);
+        Assert.Equal(HttpStatusCode.NotFound,response.StatusCode);
+    }
     private sealed class Fixture(DisposableMySqlDatabase db,string directory):IAsyncDisposable
     {
         public string Directory=>directory; public Guid Project {get;}=Guid.NewGuid(); public Guid Owner {get;}=Guid.NewGuid(); public Guid Other {get;}=Guid.NewGuid();

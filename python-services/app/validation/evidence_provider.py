@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 from pydantic import Field
 
+from app.geometry.containment import MetricGeometryInput, assess_building_containment
 from app.geometry.footprint.contracts import Diagnostic, ResponseModel
 from app.plan_editor.schemas.geometry import PlanGeometry
 from app.validation.boundary import ContractJsonError, parse_contract_json
@@ -26,6 +27,16 @@ class TrustedValidationDependencies:
 
 
 @dataclass(frozen=True)
+class ResolvedConfirmedLand:
+    project_id: UUID
+    revision_id: UUID
+    coordinate_frame_id: str
+    geometry_hash: str
+    parcel_geometry: object
+    confirmed: bool
+
+
+@dataclass(frozen=True)
 class ResolvedCandidateSnapshot:
     project_id: UUID
     plan_id: UUID
@@ -34,6 +45,8 @@ class ResolvedCandidateSnapshot:
     requirements_revision_id: UUID
     geometry_json: str
     geometry_hash: str
+    coordinate_frame_id: str
+    confirmed_land: ResolvedConfirmedLand | None
     dependencies: TrustedValidationDependencies
 
 
@@ -43,6 +56,8 @@ class TrustedValidationEvidence(ValidationResult):
     # unprefixed digest shape until that shared contract is separately revised.
     geometryHash: GeometrySha256
     planId: UUID
+    coordinateFrameId: str
+    confirmedLandGeometryHash: GeometrySha256 | None
     validationIssueCodes: list[str] = Field(max_length=1_000)
     provenance: str
     freshnessPolicyVersion: str | None = None
@@ -77,6 +92,7 @@ def compute_validation_evidence(
             diagnostics.append(_critical("GEOMETRY_CONTRACT_INVALID", "The resolved geometry violates the supported contract."))
 
     geometry_diagnostics: list[Diagnostic] = []
+    containment_established = False
     if geometry is not None:
         if (
             geometry.projectId != snapshot.project_id
@@ -89,6 +105,51 @@ def compute_validation_evidence(
             geometry_diagnostics = validate_plan_geometry(geometry)
             diagnostics.extend(geometry_diagnostics)
 
+    land = snapshot.confirmed_land
+    if land is None:
+        diagnostic = _critical(
+            "CONFIRMED_LAND_EVIDENCE_UNAVAILABLE", "Confirmed land geometry is unavailable."
+        )
+        geometry_diagnostics.append(diagnostic)
+        diagnostics.append(diagnostic)
+    elif (
+        land.project_id != snapshot.project_id
+        or land.revision_id != snapshot.land_revision_id
+        or not is_geometry_hash(land.geometry_hash)
+        or not snapshot.coordinate_frame_id
+    ):
+        diagnostic = _critical(
+            "CONFIRMED_LAND_BINDING_MISMATCH", "Confirmed land evidence has inconsistent bindings."
+        )
+        geometry_diagnostics.append(diagnostic)
+        diagnostics.append(diagnostic)
+    elif geometry is not None and not geometry_diagnostics:
+        try:
+            from shapely.geometry import Polygon
+            from shapely.ops import unary_union
+
+            rooms = [
+                Polygon([(point.x, point.y) for point in room.polygon])
+                for floor in geometry.floors for room in floor.rooms
+            ]
+            building = unary_union(rooms) if rooms else Polygon()
+            containment = assess_building_containment(
+                MetricGeometryInput(land.coordinate_frame_id, land.parcel_geometry),
+                MetricGeometryInput(snapshot.coordinate_frame_id, building),
+                authoritative_land_evidence=land.confirmed,
+            )
+            containment_established = containment.contained
+            if not containment.contained:
+                diagnostic = _critical(containment.code, "Building containment could not be established.")
+                geometry_diagnostics.append(diagnostic)
+                diagnostics.append(diagnostic)
+        except (ImportError, ArithmeticError, TypeError, ValueError):
+            diagnostic = _critical(
+                "CONTAINMENT_CHECK_INCONCLUSIVE", "Building containment could not be evaluated safely."
+            )
+            geometry_diagnostics.append(diagnostic)
+            diagnostics.append(diagnostic)
+
     dependencies = snapshot.dependencies
     if dependencies.requirements_match is not True:
         diagnostics.append(_critical("REQUIREMENTS_NOT_SATISFIED", "The authoritative requirements check did not pass."))
@@ -99,7 +160,7 @@ def compute_validation_evidence(
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("clock must return an offset-aware timestamp")
     now = now.astimezone(timezone.utc)
-    geometry_valid = geometry is not None and not geometry_diagnostics and not any(
+    geometry_valid = geometry is not None and containment_established and not geometry_diagnostics and not any(
         item.code in {"GEOMETRY_HASH_MISMATCH", "GEOMETRY_CONTRACT_INVALID", "GEOMETRY_BINDING_MISMATCH"}
         for item in diagnostics
     )
@@ -107,6 +168,11 @@ def compute_validation_evidence(
     return TrustedValidationEvidence(
         projectId=snapshot.project_id,
         planId=snapshot.plan_id,
+        coordinateFrameId=snapshot.coordinate_frame_id,
+        confirmedLandGeometryHash=(
+            land.geometry_hash if land is not None and is_geometry_hash(land.geometry_hash)
+            else None
+        ),
         landRevisionId=snapshot.land_revision_id,
         requirementsRevisionId=snapshot.requirements_revision_id,
         validationId=id_factory(),

@@ -12,6 +12,140 @@ internal static class CandidatePreviewContractScenarios
 {
     public static void Register(Action<string, Action> run)
     {
+        run("M3-PREP-01 preparation returns bound candidate without persistence", () =>
+        {
+            var scenario = new Scenario();
+            scenario.Persistence.CreateFailure =
+                CandidateCreateFailure.BeforeMutation;
+
+            var original = scenario.Persistence.CurrentRevision;
+            var command = ValidCommand();
+
+            var result = scenario.Service.PrepareWithoutPersistenceAsync(
+                new(scenario.ProjectId, scenario.PlanId,
+                    original.RevisionId, command, "M3-PREP-01"),
+                scenario.OwnerId).GetAwaiter().GetResult();
+
+            var candidate = result.Candidate
+                ?? throw new Exception("Prepared candidate missing.");
+
+            Check(result.IsPrepared && result.FailureStatus is null &&
+                candidate.Status == CandidatePreviewStatus.Pending &&
+                candidate.OwnerId == scenario.OwnerId &&
+                candidate.ProjectId == scenario.ProjectId &&
+                candidate.PlanId == scenario.PlanId &&
+                candidate.BaseRevisionId == original.RevisionId &&
+                candidate.CommandId == command.CommandId &&
+                candidate.LandRevisionId == scenario.CurrentLandRevisionId &&
+                candidate.RequirementsRevisionId ==
+                    scenario.CurrentRequirementsRevisionId &&
+                candidate.GeometryHash ==
+                    PlanRevisionService.ComputeGeometryHash(candidate.GeometryJson) &&
+                candidate.Validation.GeometryHash == candidate.GeometryHash,
+                "Prepared candidate binding failed.");
+
+            Check(scenario.ComputeCalls == 1 &&
+                scenario.EvidenceRetrievalCalls == 1 &&
+                scenario.EvidenceVerificationCalls == 1 &&
+                scenario.Persistence.CreateCalls == 0 &&
+                scenario.Persistence.CandidateCount == 0 &&
+                scenario.Persistence.RevisionCount == 1 &&
+                scenario.Persistence.CurrentRevision == original,
+                "Preparation invoked persistence or changed the revision.");
+        });
+
+        run("M3-PREP-02 unauthorized preparation fails closed", () =>
+        {
+            var scenario = new Scenario();
+
+            var result = scenario.Service.PrepareWithoutPersistenceAsync(
+                new(scenario.ProjectId, scenario.PlanId,
+                    scenario.Persistence.CurrentRevision.RevisionId,
+                    ValidCommand(), "M3-PREP-02"),
+                Guid.NewGuid()).GetAwaiter().GetResult();
+
+            Check(!result.IsPrepared && result.FailureStatus == CandidatePreviewResultStatus.Unauthorized &&
+                result.Candidate is null &&
+                scenario.ComputeCalls == 0 &&
+                scenario.Persistence.CreateCalls == 0 &&
+                scenario.Persistence.CandidateCount == 0,
+                "Unauthorized preparation reached computation or persistence.");
+        });
+
+        run("M3-PREP-03 invalid evidence blocks preparation", () =>
+        {
+            var scenario = new Scenario
+            {
+                ReturnMismatchedEvidenceHash = true
+            };
+
+            var result = scenario.Service.PrepareWithoutPersistenceAsync(
+                new(scenario.ProjectId, scenario.PlanId,
+                    scenario.Persistence.CurrentRevision.RevisionId,
+                    ValidCommand(), "M3-PREP-03"),
+                scenario.OwnerId).GetAwaiter().GetResult();
+
+            Check(!result.IsPrepared && result.FailureStatus == CandidatePreviewResultStatus.ValidationRejected &&
+                result.Candidate is null &&
+                scenario.Persistence.CreateCalls == 0 &&
+                scenario.Persistence.CandidateCount == 0,
+                "Invalid evidence produced a prepared candidate.");
+        });
+
+        run("M3-PREP-04 stale inputs block preparation", () =>
+        {
+            var scenario = new Scenario();
+            scenario.DuringCompute = () =>
+                scenario.CurrentLandRevisionId = Guid.NewGuid();
+
+            var result = scenario.Service.PrepareWithoutPersistenceAsync(
+                new(scenario.ProjectId, scenario.PlanId,
+                    scenario.Persistence.CurrentRevision.RevisionId,
+                    ValidCommand(), "M3-PREP-04"),
+                scenario.OwnerId).GetAwaiter().GetResult();
+
+            Check(!result.IsPrepared && result.FailureStatus == CandidatePreviewResultStatus.StaleInputs &&
+                result.Candidate is null &&
+                scenario.Persistence.CreateCalls == 0 &&
+                scenario.Persistence.CandidateCount == 0,
+                "Stale inputs produced a prepared candidate.");
+        });
+
+        run("M3-PREP-05 preparation preserves caller cancellation", () =>
+        {
+            var scenario = new Scenario();
+            using var cancellation = new CancellationTokenSource();
+
+            scenario.DuringCompute = cancellation.Cancel;
+
+            CheckThrows<OperationCanceledException>(() =>
+                scenario.Service.PrepareWithoutPersistenceAsync(
+                    new(scenario.ProjectId, scenario.PlanId,
+                        scenario.Persistence.CurrentRevision.RevisionId,
+                        ValidCommand(), "M3-PREP-05"),
+                    scenario.OwnerId,
+                    cancellation.Token).GetAwaiter().GetResult());
+
+            Check(scenario.ComputeCalls == 1 &&
+                scenario.EvidenceRetrievalCalls == 0 &&
+                scenario.Persistence.CreateCalls == 0 &&
+                scenario.Persistence.CandidateCount == 0,
+                "Cancelled preparation reached downstream operations.");
+        });
+
+        run("M3-PREP-06 existing preview still persists exactly once", () =>
+        {
+            var scenario = new Scenario();
+            var result = scenario.Preview();
+
+            Check(result.Status == CandidatePreviewResultStatus.Created &&
+                result.Candidate is not null &&
+                scenario.Persistence.CreateCalls == 1 &&
+                scenario.Persistence.CandidateCount == 1 &&
+                scenario.Persistence.RevisionCount == 1,
+                "Existing Preview persistence behaviour changed.");
+        });
+
         run("candidate preview creates bound immutable pending candidate", () =>
         {
             var scenario = new Scenario();
@@ -1809,7 +1943,8 @@ internal static class CandidatePreviewContractScenarios
             {
                 "null", "command", "revision", "foreignGeometry",
                 "status", "missingGeometry", "diagnostics",
-                "changedEntities", "contradictoryRejection"
+                "nullDiagnostic", "invalidDiagnostic", "changedEntities",
+                "emptyChangedEntity", "duplicateChangedEntity", "contradictoryRejection"
             })
             {
                 var scenario = new Scenario();
@@ -1840,10 +1975,29 @@ internal static class CandidatePreviewContractScenarios
                                     scenario.CurrentLandRevisionId,
                                     scenario.CurrentRequirementsRevisionId)
                                 : response.CandidateGeometry,
-                        Diagnostics = corruption == "diagnostics"
-                            ? null! : response.Diagnostics,
-                        ChangedEntityIds = corruption == "changedEntities"
-                            ? null! : response.ChangedEntityIds
+                        Diagnostics = corruption switch
+                        {
+                            "diagnostics" => null!,
+                            "nullDiagnostic" => [null!],
+                            "invalidDiagnostic" =>
+                            [
+                                new PlanEditDiagnosticDto
+                                {
+                                    Code = " ",
+                                    Message = "Sanitized test diagnostic.",
+                                    Severity = "critical"
+                                }
+                            ],
+                            _ => response.Diagnostics
+                        },
+                        ChangedEntityIds = corruption switch
+                        {
+                            "changedEntities" => null!,
+                            "emptyChangedEntity" => [Guid.Empty],
+                            "duplicateChangedEntity" =>
+                                [response.CandidateGeometry!.Floors[0].Id, response.CandidateGeometry.Floors[0].Id],
+                            _ => response.ChangedEntityIds
+                        }
                     };
                 };
 

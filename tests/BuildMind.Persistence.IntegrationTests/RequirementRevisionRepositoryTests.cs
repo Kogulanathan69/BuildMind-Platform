@@ -40,7 +40,13 @@ public sealed class RequirementRevisionRepositoryTests(ITestOutputHelper output)
         output.WriteLine("Tables: " + string.Join(", ", tables));
         output.WriteLine("FK/unique: " + string.Join(", ", constraints));
 
-        Assert.Equal(new[] { "password_reset_tokens", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users" }, tables);
+        Assert.Equal(new[] { "atomic_plan_mutation_receipts", "final_plan_confirmations", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users" }, tables);
+        Assert.Contains("fk_atomic_receipts_plans", constraints);
+        Assert.Contains("fk_final_confirmations_plans", constraints);
+        Assert.Contains("fk_final_confirmations_revision", constraints);
+        Assert.Contains("fk_plan_candidates_applied_revision", constraints);
+        Assert.Contains("fk_plan_candidates_base_revision", constraints);
+        Assert.Contains("fk_plan_candidates_plans", constraints);
         Assert.Contains("fk_refresh_tokens_users_user_id", constraints);
         Assert.Contains("ux_refresh_tokens_token_hash", constraints);
         Assert.Contains("fk_password_reset_tokens_users_user_id", constraints);
@@ -272,6 +278,160 @@ public sealed class RequirementRevisionRepositoryTests(ITestOutputHelper output)
         Assert.Equal(RequirementSaveStatus.Saved, current.Status);
     }
 
+    // C01 live MySQL contract coverage. These intentionally exercise the existing transaction-bound
+    // M4 authorization primitive through the real repository and disposable MySQL schema.
+    [Fact]
+    public async Task C01_01_authorized_first_save_persists_exactly_one_revision_and_head()
+    {
+        await using var database = await SeededDatabaseAsync();
+        var projectId = await SeedProjectAsync(database);
+        var actor = await GetOwnerAsync(database, projectId);
+        var revision = Revision(projectId, 1);
+
+        var result = await ProtectedSave(database, actor, 1, null, revision);
+
+        Assert.Equal(RequirementSaveStatus.Saved, result.Status);
+        Assert.Equal(revision.Id, (await Read(database, r => r.GetCurrentAsync(projectId, default)))!.Id);
+        Assert.Equal(1, await CountAsync(database, "requirement_revisions"));
+        Assert.Equal(1, await CountAsync(database, "project_requirement_heads"));
+    }
+
+    [Fact]
+    public async Task C01_02_authorized_next_save_advances_head_and_preserves_history()
+    {
+        await using var database = await SeededDatabaseAsync();
+        var projectId = await SeedProjectAsync(database);
+        var actor = await GetOwnerAsync(database, projectId);
+        var first = Revision(projectId, 1);
+        var second = Revision(projectId, 2);
+        Assert.Equal(RequirementSaveStatus.Saved, (await ProtectedSave(database, actor, 1, null, first)).Status);
+
+        var result = await ProtectedSave(database, actor, 1, first.Id, second);
+
+        Assert.Equal(RequirementSaveStatus.Saved, result.Status);
+        Assert.Equal(second.Id, (await Read(database, r => r.GetCurrentAsync(projectId, default)))!.Id);
+        Assert.NotNull(await Read(database, r => r.GetAsync(projectId, first.Id, default)));
+        Assert.Equal(2, await CountAsync(database, "requirement_revisions"));
+    }
+
+    [Fact]
+    public async Task C01_03_stale_authorized_revision_conflicts_without_changing_head_or_history()
+    {
+        await using var database = await SeededDatabaseAsync();
+        var projectId = await SeedProjectAsync(database);
+        var actor = await GetOwnerAsync(database, projectId);
+        var first = Revision(projectId, 1);
+        var second = Revision(projectId, 2);
+        Assert.Equal(RequirementSaveStatus.Saved, (await ProtectedSave(database, actor, 1, null, first)).Status);
+        Assert.Equal(RequirementSaveStatus.Saved, (await ProtectedSave(database, actor, 1, first.Id, second)).Status);
+
+        var stale = await ProtectedSave(database, actor, 1, first.Id, Revision(projectId, 2));
+
+        Assert.Equal(RequirementSaveStatus.RevisionConflict, stale.Status);
+        Assert.Null(stale.SavedRevision);
+        Assert.Equal(second.Id, (await Read(database, r => r.GetCurrentAsync(projectId, default)))!.Id);
+        Assert.Equal(2, await CountAsync(database, "requirement_revisions"));
+    }
+
+    [Fact]
+    public async Task C01_07_wrong_actor_is_denied_without_protected_state_disclosure_or_write()
+    {
+        await using var database = await SeededDatabaseAsync();
+        var projectId = await SeedProjectAsync(database);
+
+        var result = await ProtectedSave(database, Guid.NewGuid(), 1, null, Revision(projectId, 1));
+
+        Assert.Equal(RequirementSaveStatus.ProjectNotFound, result.Status);
+        Assert.Null(result.SavedRevision);
+        Assert.Equal(0, await CountAsync(database, "requirement_revisions"));
+        Assert.Equal(0, await CountAsync(database, "project_requirement_heads"));
+    }
+
+    [Fact]
+    public async Task C01_08_owner_transfer_before_mutation_denies_previous_owner()
+    {
+        await using var database = await SeededDatabaseAsync();
+        var projectId = await SeedProjectAsync(database);
+        var oldOwner = await GetOwnerAsync(database, projectId);
+        var newOwner = await SeedUserAsync(database);
+        await TransferOwnerAsync(database, projectId, newOwner);
+
+        var result = await ProtectedSave(database, oldOwner, 1, null, Revision(projectId, 1));
+
+        Assert.Equal(RequirementSaveStatus.ProjectNotFound, result.Status);
+        Assert.Null(result.SavedRevision);
+        Assert.Equal(0, await CountAsync(database, "requirement_revisions"));
+    }
+
+    [Fact]
+    public async Task C01_09_stale_authorization_version_is_denied_without_write()
+    {
+        await using var database = await SeededDatabaseAsync();
+        var projectId = await SeedProjectAsync(database);
+        var owner = await GetOwnerAsync(database, projectId);
+        await IncrementAuthorizationVersionAsync(database, projectId);
+
+        var result = await ProtectedSave(database, owner, 1, null, Revision(projectId, 1));
+
+        Assert.Equal(RequirementSaveStatus.ProjectNotFound, result.Status);
+        Assert.Null(result.SavedRevision);
+        Assert.Equal(0, await CountAsync(database, "requirement_revisions"));
+    }
+
+    [Fact]
+    public async Task C01_11_concurrent_authorized_first_writes_have_one_winner()
+    {
+        await using var database = await SeededDatabaseAsync();
+        var projectId = await SeedProjectAsync(database);
+        var actor = await GetOwnerAsync(database, projectId);
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var contenders = Enumerable.Range(0, 2).Select(_ => Read(database, async repository =>
+        {
+            await start.Task;
+            return await repository.TrySaveAuthorizedAtomicallyAsync(actor, 1, null, Revision(projectId, 1), default);
+        })).ToArray();
+        start.SetResult();
+
+        var results = await Task.WhenAll(contenders);
+
+        Assert.Single(results, result => result.Status == RequirementSaveStatus.Saved);
+        Assert.Single(results, result => result.Status == RequirementSaveStatus.RevisionConflict);
+        Assert.Equal(1, await CountAsync(database, "requirement_revisions"));
+        Assert.Equal(1, await CountAsync(database, "project_requirement_heads"));
+    }
+
+    [Fact]
+    public async Task C01_12_cancelled_authorized_write_before_mutation_leaves_no_rows()
+    {
+        await using var database = await SeededDatabaseAsync();
+        var projectId = await SeedProjectAsync(database);
+        var actor = await GetOwnerAsync(database, projectId);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ProtectedSave(database, actor, 1, null, Revision(projectId, 1), cancelled.Token));
+
+        Assert.Equal(0, await CountAsync(database, "requirement_revisions"));
+        Assert.Equal(0, await CountAsync(database, "project_requirement_heads"));
+    }
+
+    [Fact]
+    public async Task C01_13_failure_after_revision_insert_rolls_back_revision_and_head()
+    {
+        await using var database = await SeededDatabaseAsync();
+        var projectId = await SeedProjectAsync(database);
+        var actor = await GetOwnerAsync(database, projectId);
+        await using var context = CreateContext(database.ConnectionString, new AbortAfterInsert(new CancellationTokenSource(), cancel: false));
+        var repository = new RequirementRevisionRepository(context, new TransactionRunner(new DbContextTransactionSource(context)));
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => repository.TrySaveAuthorizedAtomicallyAsync(
+            actor, 1, null, Revision(projectId, 1), default));
+
+        Assert.Equal(0, await CountAsync(database, "requirement_revisions"));
+        Assert.Equal(0, await CountAsync(database, "project_requirement_heads"));
+    }
+
     [Fact]
     public async Task Competing_protected_writes_have_one_winner_and_no_losing_revision()
     {
@@ -437,6 +597,46 @@ public sealed class RequirementRevisionRepositoryTests(ITestOutputHelper output)
         await using var context = CreateContext(database.ConnectionString);
         var repository = new RequirementRevisionRepository(context, new TransactionRunner(new DbContextTransactionSource(context)));
         return await repository.TrySaveAtomicallyAsync(expected, revision, CancellationToken.None);
+    }
+
+    private static async Task<RequirementSaveResult> ProtectedSave(DisposableMySqlDatabase database, Guid actor,
+        long authorizationVersion, Guid? expected, RequirementRevision revision, CancellationToken token = default) =>
+        await Read(database, repository => repository.TrySaveAuthorizedAtomicallyAsync(
+            actor, authorizationVersion, expected, revision, token));
+
+    private static async Task<Guid> GetOwnerAsync(DisposableMySqlDatabase database, Guid projectId)
+    {
+        await using var context = CreateContext(database.ConnectionString);
+        return await context.Set<ProjectRecord>().Where(project => project.Id == projectId)
+            .Select(project => project.OwnerId).SingleAsync();
+    }
+
+    private static async Task<Guid> SeedUserAsync(DisposableMySqlDatabase database)
+    {
+        await using var context = CreateContext(database.ConnectionString);
+        var user = User($"{Guid.NewGuid():N}@example.invalid");
+        context.Add(user);
+        await context.SaveChangesAsync();
+        return user.Id;
+    }
+
+    private static async Task TransferOwnerAsync(DisposableMySqlDatabase database, Guid projectId, Guid newOwnerId)
+    {
+        await using var context = CreateContext(database.ConnectionString);
+        var moved = await context.Set<ProjectRecord>().Where(project => project.Id == projectId)
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(project => project.OwnerId, newOwnerId)
+                .SetProperty(project => project.AuthorizationVersion, project => project.AuthorizationVersion + 1));
+        Assert.Equal(1, moved);
+    }
+
+    private static async Task IncrementAuthorizationVersionAsync(DisposableMySqlDatabase database, Guid projectId)
+    {
+        await using var context = CreateContext(database.ConnectionString);
+        var updated = await context.Set<ProjectRecord>().Where(project => project.Id == projectId)
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(project => project.AuthorizationVersion, project => project.AuthorizationVersion + 1));
+        Assert.Equal(1, updated);
     }
 
     private static async Task<T> Read<T>(DisposableMySqlDatabase database, Func<RequirementRevisionRepository, Task<T>> read)

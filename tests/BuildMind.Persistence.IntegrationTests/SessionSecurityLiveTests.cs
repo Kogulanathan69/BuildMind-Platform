@@ -79,7 +79,10 @@ public sealed class SessionSecurityLiveTests
         Assert.All(outcomes.Where(s => s != RefreshRotationStatus.Rotated),
             s => Assert.True(s is RefreshRotationStatus.ReplayDetected or RefreshRotationStatus.Invalid));
         await using var check = Context(db);
-        Assert.DoesNotContain(await check.Set<RefreshTokenRecord>().AsNoTracking().ToListAsync(), t => t.RevokedAtUtc == null);
+        var rows = await check.Set<RefreshTokenRecord>().AsNoTracking().ToListAsync();
+        Assert.Equal(2, rows.Count);
+        Assert.DoesNotContain(rows, t => t.RevokedAtUtc == null);
+        Assert.Equal(new UserSecurityState(true, 2), await Sessions(check).GetAsync(userId, default));
     }
 
     [Fact]
@@ -172,6 +175,104 @@ public sealed class SessionSecurityLiveTests
         Assert.Equal(new UserSecurityState(false, 2), await Sessions(check).GetAsync(alice, default));
         Assert.Equal(new UserSecurityState(true, 1), await Sessions(check).GetAsync(bob, default));
         Assert.Null((await check.Set<RefreshTokenRecord>().AsNoTracking().SingleAsync(t => t.UserId == bob)).RevokedAtUtc);
+    }
+
+    // Scratch-only M1/M4 candidate regressions. No test retries or skipped assertions.
+    [Theory]
+    [InlineData("logout-all")]
+    [InlineData("disable")]
+    [InlineData("family")]
+    public async Task S08_rotation_racing_revocation_leaves_no_live_token(string action)
+    {
+        await using var db = await SchemaAsync();
+        var userId = await SeedUserAsync(db);
+        var original = await SeedRefreshAsync(db, userId, "race");
+        await using var rotating = Context(db);
+        await using var revoking = Context(db);
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<RefreshRotationStatus> Rotate()
+        {
+            await gate.Task;
+            return (await Refresh(rotating).RotateAsync(original.TokenHash, Guid.NewGuid(), Hash("replacement"), Now, TimeSpan.FromDays(7), default)).Status;
+        }
+        async Task<bool> Revoke()
+        {
+            await gate.Task;
+            return action switch
+            {
+                "logout-all" => await Sessions(revoking).RevokeAllSessionsAsync(userId, Now, "logout_all", default),
+                "disable" => await Sessions(revoking).DisableAsync(userId, Now, default),
+                _ => await Refresh(revoking).RevokeFamilyAsync(original.TokenHash, userId, Now, "logout", default)
+            };
+        }
+        var rotation = Rotate(); var revocation = Revoke(); gate.SetResult(true);
+        await Task.WhenAll(rotation, revocation);
+        Assert.True(await revocation);
+        Assert.True((await rotation) is RefreshRotationStatus.Rotated or RefreshRotationStatus.Invalid);
+        await using var check = Context(db);
+        var rows = await check.Set<RefreshTokenRecord>().AsNoTracking().Where(t => t.UserId == userId).ToListAsync();
+        Assert.NotEmpty(rows);
+        Assert.All(rows, t => Assert.NotNull(t.RevokedAtUtc));
+        Assert.Equal(new UserSecurityState(action != "disable", action == "family" ? 1L : 2L), await Sessions(check).GetAsync(userId, default));
+    }
+
+    [Fact]
+    public async Task S09_rotation_racing_password_reset_leaves_no_live_token()
+    {
+        await using var db = await SchemaAsync();
+        var userId = await SeedUserAsync(db);
+        var original = await SeedRefreshAsync(db, userId, "race");
+        await using (var seed = Context(db))
+            Assert.True(await Resets(seed).ReplaceTokenAsync(new PasswordResetTokenRecord(userId, Hash("reset"), Now, Now.AddMinutes(15)), default));
+        await using var rotating = Context(db);
+        await using var resetting = Context(db);
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<RefreshRotationStatus> Rotate()
+        {
+            await gate.Task;
+            return (await Refresh(rotating).RotateAsync(original.TokenHash, Guid.NewGuid(), Hash("replacement"), Now, TimeSpan.FromDays(7), default)).Status;
+        }
+        async Task<bool> Reset()
+        {
+            await gate.Task;
+            return await Resets(resetting).ResetPasswordAtomicallyAsync(userId, Hash("reset"), "candidate-hash", Now, default);
+        }
+        var rotation = Rotate(); var reset = Reset(); gate.SetResult(true);
+        await Task.WhenAll(rotation, reset);
+        Assert.True(await reset);
+        Assert.True((await rotation) is RefreshRotationStatus.Rotated or RefreshRotationStatus.Invalid);
+        await using var check = Context(db);
+        var rows = await check.Set<RefreshTokenRecord>().AsNoTracking().Where(t => t.UserId == userId).ToListAsync();
+        Assert.NotEmpty(rows);
+        Assert.All(rows, t => Assert.NotNull(t.RevokedAtUtc));
+        Assert.Equal(new UserSecurityState(true, 2), await Sessions(check).GetAsync(userId, default));
+        Assert.Equal("candidate-hash", (await check.Set<UserRecord>().AsNoTracking().SingleAsync(u => u.Id == userId)).PasswordHash);
+    }
+
+    [Fact]
+    public async Task S10_family_revocation_cannot_cross_account_even_with_shared_family_id()
+    {
+        await using var db = await SchemaAsync();
+        var a = await SeedUserAsync(db); var b = await SeedUserAsync(db);
+        var first = await SeedRefreshAsync(db, a, "first");
+        await using (var seed = Context(db))
+            await Refresh(seed).CreateAsync(new NewRefreshToken(Guid.NewGuid(), b, first.FamilyId, Hash("other"), Now, Now.AddDays(7), Now.AddDays(30)), default);
+        await using (var c = Context(db))
+            Assert.True(await Refresh(c).RevokeFamilyAsync(first.TokenHash, a, Now, "logout", default));
+        await using var check = Context(db);
+        Assert.NotNull((await check.Set<RefreshTokenRecord>().AsNoTracking().SingleAsync(t => t.UserId == a)).RevokedAtUtc);
+        Assert.Null((await check.Set<RefreshTokenRecord>().AsNoTracking().SingleAsync(t => t.UserId == b)).RevokedAtUtc);
+    }
+
+    [Fact]
+    public async Task S11_disabled_account_cannot_create_refresh_token()
+    {
+        await using var db = await SchemaAsync();
+        var userId = await SeedUserAsync(db, isActive: false);
+        await using (var c = Context(db))
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Refresh(c).CreateAsync(new NewRefreshToken(Guid.NewGuid(), userId, Guid.NewGuid(), Hash("disabled"), Now, Now.AddDays(7), Now.AddDays(30)), default));
+        await using var check = Context(db);
+        Assert.False(await check.Set<RefreshTokenRecord>().AsNoTracking().AnyAsync(t => t.UserId == userId));
     }
 
     private static string Hash(string seed) =>

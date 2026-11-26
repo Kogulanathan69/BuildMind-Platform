@@ -1528,6 +1528,7 @@ MySqlAdapterPreparationContractScenarios.Register(Run);
 DiagnosticContractScenarios.Register(Run);
 PersistenceContractScenarios.Register(Run);
 AdvancedGeometryContractScenarios.Register(Run);
+M6GeometryHashContractScenarios.Register(Run);
 AiEditOrchestrationContractScenarios.Register(Run);
 AiEditApplicationFacadeContractScenarios.Register(Run);
 

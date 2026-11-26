@@ -51,12 +51,19 @@ def _valid_point(point: object) -> bool:
 
 
 def _validate(ring: EdgeRing) -> str | None:
-    if not ring.frame_id:
+    if not isinstance(ring, EdgeRing) or not isinstance(ring.frame_id, str) or not ring.frame_id.strip():
         return "FRAME_ID_REQUIRED"
+    if not isinstance(ring.edges, tuple):
+        return "EDGE_RING_INVALID"
     if len(ring.edges) < 3:
         return "EDGE_RING_TOO_SHORT"
+    if any(not isinstance(edge, SourceEdge) for edge in ring.edges):
+        return "EDGE_GEOMETRY_INVALID"
     identifiers = [edge.edge_id for edge in ring.edges]
-    if any(not isinstance(value, str) or not value.strip() for value in identifiers):
+    if any(
+        not isinstance(value, str) or not value.strip() or len(value) > 128
+        for value in identifiers
+    ):
         return "SOURCE_EDGE_ID_REQUIRED"
     if len(set(identifiers)) != len(identifiers):
         return "DUPLICATE_SOURCE_EDGE_ID"
@@ -65,13 +72,41 @@ def _validate(ring: EdgeRing) -> str | None:
             return "EDGE_GEOMETRY_INVALID"
         if edge.end != ring.edges[(index + 1) % len(ring.edges)].start:
             return "EDGE_RING_NOT_CONTIGUOUS"
+    try:
+        from shapely.geometry import LinearRing
+
+        geometry = LinearRing([edge.start for edge in ring.edges])
+        if geometry.is_empty or not geometry.is_valid or not geometry.is_simple:
+            return "EDGE_RING_INVALID"
+    except (ImportError, ArithmeticError, ValueError, TypeError, OverflowError):
+        return "EDGE_RING_INVALID"
     return None
 
 
 def _is_rotation(candidate: list[str], expected: list[str]) -> bool:
-    return len(candidate) == len(expected) and any(
-        candidate == expected[offset:] + expected[:offset] for offset in range(len(expected))
-    )
+    if len(candidate) != len(expected):
+        return False
+    if not candidate:
+        return True
+    # KMP over the doubled expected sequence keeps cyclic comparison linear.
+    pattern = candidate
+    prefix = [0] * len(pattern)
+    for index in range(1, len(pattern)):
+        matched = prefix[index - 1]
+        while matched and pattern[index] != pattern[matched]:
+            matched = prefix[matched - 1]
+        if pattern[index] == pattern[matched]:
+            matched += 1
+        prefix[index] = matched
+    matched = 0
+    for value in (expected + expected[:-1]):
+        while matched and value != pattern[matched]:
+            matched = prefix[matched - 1]
+        if value == pattern[matched]:
+            matched += 1
+        if matched == len(pattern):
+            return True
+    return False
 
 
 def compare_edge_lineage(source: EdgeRing, candidate: EdgeRing) -> LineageResult:

@@ -15,7 +15,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.validation.boundary import ContractJsonError, parse_contract_json
-from app.validation.evidence_provider import ResolvedCandidateSnapshot, compute_validation_evidence
+from app.validation.evidence_provider import (
+    ResolvedCandidateSnapshot,
+    ResolvedConfirmedLand,
+    TrustedValidationDependencies,
+    compute_validation_evidence,
+)
 from app.validation.geometry_hash import is_geometry_hash
 
 AUTH_HEADER = "X-BuildMind-Internal-Token"
@@ -82,8 +87,15 @@ def create_validation_app(
         if len(presented) != 1 or not auth.accepts(presented[0]):
             return _problem(401, "UNAUTHENTICATED")
         length = request.headers.get("content-length")
-        if length is not None and (not length.isdigit() or int(length) > MAX_BODY_BYTES):
-            return _problem(413, "PAYLOAD_TOO_LARGE")
+        if length is not None:
+            if not length.isascii() or not length.isdigit():
+                return _problem(400, "CONTENT_LENGTH_INVALID")
+            try:
+                declared_length = int(length)
+            except (ValueError, OverflowError):
+                return _problem(400, "CONTENT_LENGTH_INVALID")
+            if declared_length > MAX_BODY_BYTES:
+                return _problem(413, "PAYLOAD_TOO_LARGE")
         return await call_next(request)
 
     @app.exception_handler(Exception)
@@ -116,13 +128,25 @@ def create_validation_app(
             return _problem(404, "CANDIDATE_NOT_FOUND")
         except SnapshotUnavailable:
             return _problem(503, "VALIDATION_DEPENDENCY_UNAVAILABLE")
+        if not isinstance(snapshot, ResolvedCandidateSnapshot):
+            return _problem(503, "INVALID_DEPENDENCY_RESPONSE")
         if (
             snapshot.project_id != request.projectId
             or snapshot.plan_id != request.planId
             or snapshot.candidate_id != request.candidateId
         ):
             return _problem(503, "INVALID_DEPENDENCY_RESPONSE")
-        if snapshot.confirmed_land is None or not snapshot.confirmed_land.confirmed:
+        if snapshot.confirmed_land is None:
+            return _problem(503, "CONFIRMED_LAND_UNAVAILABLE")
+        if (
+            not isinstance(snapshot.confirmed_land, ResolvedConfirmedLand)
+            or not isinstance(snapshot.dependencies, TrustedValidationDependencies)
+            or not isinstance(snapshot.geometry_json, str)
+            or not is_geometry_hash(snapshot.geometry_hash)
+            or not isinstance(snapshot.confirmed_land.geometry_bytes, bytes)
+        ):
+            return _problem(503, "INVALID_DEPENDENCY_RESPONSE")
+        if snapshot.confirmed_land.confirmed is not True:
             return _problem(503, "CONFIRMED_LAND_UNAVAILABLE")
         if (
             snapshot.confirmed_land.project_id != snapshot.project_id

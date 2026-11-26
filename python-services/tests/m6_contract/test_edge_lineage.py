@@ -91,3 +91,24 @@ def test_huge_integer_candidate_coordinate_fails_closed():
     result = compare_edge_lineage(source, invalid)
     assert result.status == LineageStatus.INVALID
     assert result.code == "EDGE_GEOMETRY_INVALID"
+
+
+def test_self_intersecting_ring_is_rejected():
+    points = ((0.0, 0.0), (2.0, 2.0), (0.0, 2.0), (2.0, 0.0))
+    invalid = EdgeRing(
+        FRAME,
+        tuple(
+            SourceEdge(str(index), points[index], points[(index + 1) % 4])
+            for index in range(4)
+        ),
+    )
+    result = compare_edge_lineage(invalid, _ring())
+    assert result.status == LineageStatus.INVALID
+    assert result.code == "EDGE_RING_INVALID"
+
+
+def test_malformed_edge_object_is_rejected_safely():
+    invalid = EdgeRing(FRAME, (object(), object(), object()))
+    result = compare_edge_lineage(invalid, _ring())
+    assert result.status == LineageStatus.INVALID
+    assert result.code == "EDGE_GEOMETRY_INVALID"

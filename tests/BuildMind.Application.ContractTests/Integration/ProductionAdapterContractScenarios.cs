@@ -16,6 +16,7 @@ internal static class ProductionAdapterContractScenarios
 {
     public static void Register(Action<string, Action> run)
     {
+        M6TrustedValidationAdapterContractScenarios.Register(run);
         run("Production adapter constructors reject null repositories", () =>
         {
             CheckThrows<ArgumentNullException>(() => new ProjectOwnershipGate(null!));

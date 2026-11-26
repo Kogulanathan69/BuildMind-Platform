@@ -4,8 +4,11 @@ import json
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from shapely.geometry import Polygon
+
 from app.validation.evidence_provider import (
     PROVENANCE,
+    ResolvedConfirmedLand,
     ResolvedCandidateSnapshot,
     TrustedValidationDependencies,
     compute_validation_evidence,
@@ -29,6 +32,12 @@ def _snapshot(*, plan=None, dependencies=None, geometry_hash=None) -> ResolvedCa
         requirements_revision_id=UUID(plan["requirementsRevisionId"]),
         geometry_json=geometry_json,
         geometry_hash=geometry_hash or compute_geometry_hash(geometry_json),
+        coordinate_frame_id="synthetic-frame-v1",
+        confirmed_land=ResolvedConfirmedLand(
+            UUID(plan["projectId"]), UUID(plan["landRevisionId"]), "synthetic-frame-v1",
+            "sha256:" + "b" * 64,
+            Polygon([(-1, -1), (9, -1), (9, 4), (-1, 4)]), True,
+        ),
         dependencies=dependencies or TrustedValidationDependencies(True, "REVIEWED", "synthetic-rules-v1"),
     )
 
@@ -45,6 +54,8 @@ def test_computes_bound_evidence_from_exact_server_snapshot() -> None:
     assert result.planId == snapshot.plan_id
     assert result.candidateId == snapshot.candidate_id
     assert result.geometryHash == snapshot.geometry_hash
+    assert result.coordinateFrameId == snapshot.coordinate_frame_id
+    assert result.confirmedLandGeometryHash == snapshot.confirmed_land.geometry_hash
     assert result.geometryValid is True
     assert result.requirementsMatch is True
     assert result.hasBlockingIssues is False
@@ -130,3 +141,22 @@ def test_unavailable_authorities_never_become_success() -> None:
     assert result.validationIssueCodes == [
         "REQUIREMENTS_NOT_SATISFIED", "REGULATORY_EVIDENCE_INCOMPLETE"
     ]
+
+
+def test_missing_confirmed_land_evidence_fails_closed() -> None:
+    snapshot = _snapshot()
+    result = _evidence(ResolvedCandidateSnapshot(**{**snapshot.__dict__, "confirmed_land": None}))
+    assert result.geometryValid is False
+    assert "CONFIRMED_LAND_EVIDENCE_UNAVAILABLE" in result.validationIssueCodes
+
+
+def test_building_crossing_confirmed_land_fails_closed() -> None:
+    snapshot = _snapshot()
+    narrow = ResolvedConfirmedLand(
+        snapshot.project_id, snapshot.land_revision_id, snapshot.coordinate_frame_id,
+        snapshot.confirmed_land.geometry_hash,
+        Polygon([(0, 0), (5, 0), (5, 3), (0, 3)]), True,
+    )
+    result = _evidence(ResolvedCandidateSnapshot(**{**snapshot.__dict__, "confirmed_land": narrow}))
+    assert result.geometryValid is False
+    assert "BUILDING_CROSSES_PARCEL_BOUNDARY" in result.validationIssueCodes

@@ -4,9 +4,11 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
+from shapely.geometry import Polygon
 
 from app.validation.evidence_provider import (
     ResolvedCandidateSnapshot,
+    ResolvedConfirmedLand,
     TrustedValidationDependencies,
 )
 from app.validation.geometry_hash import compute_geometry_hash
@@ -29,6 +31,12 @@ def _snapshot() -> ResolvedCandidateSnapshot:
         UUID(plan["projectId"]), UUID(plan["planId"]), uuid4(),
         UUID(plan["landRevisionId"]), UUID(plan["requirementsRevisionId"]),
         geometry_json, compute_geometry_hash(geometry_json),
+        "synthetic-frame-v1",
+        ResolvedConfirmedLand(
+            UUID(plan["projectId"]), UUID(plan["landRevisionId"]), "synthetic-frame-v1",
+            "sha256:" + "b" * 64,
+            Polygon([(-1, -1), (9, -1), (9, 4), (-1, 4)]), True,
+        ),
         TrustedValidationDependencies(True, "REVIEWED", "synthetic-rules-v1"),
     )
 
@@ -103,6 +111,36 @@ def test_dependency_failure_is_sanitized() -> None:
     assert response.status_code == 503
     assert response.json() == {"code": "VALIDATION_DEPENDENCY_UNAVAILABLE"}
     assert "private" not in response.text
+
+
+def test_missing_confirmed_land_is_a_dependency_failure() -> None:
+    snapshot = _snapshot()
+    missing = ResolvedCandidateSnapshot(**{**snapshot.__dict__, "confirmed_land": None})
+
+    async def resolver(*_):
+        return missing
+
+    response = _client(resolver).post("/plans/validate", json=_request(snapshot))
+    assert response.status_code == 503
+    assert response.json() == {"code": "CONFIRMED_LAND_UNAVAILABLE"}
+
+
+def test_mismatched_confirmed_land_binding_is_rejected() -> None:
+    snapshot = _snapshot()
+    mismatched_land = ResolvedConfirmedLand(
+        snapshot.project_id, uuid4(), snapshot.coordinate_frame_id,
+        snapshot.confirmed_land.geometry_hash, snapshot.confirmed_land.parcel_geometry, True,
+    )
+    mismatched = ResolvedCandidateSnapshot(
+        **{**snapshot.__dict__, "confirmed_land": mismatched_land}
+    )
+
+    async def resolver(*_):
+        return mismatched
+
+    response = _client(resolver).post("/plans/validate", json=_request(snapshot))
+    assert response.status_code == 503
+    assert response.json() == {"code": "INVALID_DEPENDENCY_RESPONSE"}
 
 
 def test_stale_hash_is_rejected_before_evidence() -> None:

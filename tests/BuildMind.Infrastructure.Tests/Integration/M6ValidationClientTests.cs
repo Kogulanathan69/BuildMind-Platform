@@ -18,6 +18,8 @@ public sealed class M6ValidationClientTests
     private static readonly Guid Requirements = Guid.Parse("10000000-0000-4000-8000-000000000005");
     private static readonly Guid Validation = Guid.Parse("10000000-0000-4000-8000-000000000006");
     private const string Hash = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private const string LandHash = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    private const string Frame = "synthetic-frame-v1";
     private const string Token = "synthetic-internal-token-0123456789abcdef";
 
     private static PythonServiceClient Client(StubHttpHandler handler) => new(
@@ -44,6 +46,8 @@ public sealed class M6ValidationClientTests
             ["landRevisionId"] = Land,
             ["requirementsRevisionId"] = Requirements,
             ["validationId"] = Validation,
+            ["coordinateFrameId"] = Frame,
+            ["confirmedLandGeometryHash"] = LandHash,
             ["geometryHash"] = Hash,
             ["geometryValid"] = true,
             ["requirementsMatch"] = true,
@@ -68,7 +72,7 @@ public sealed class M6ValidationClientTests
         var handler = StubHttpHandler.Json(Response());
 
         var result = await Client(handler).ValidatePlanAsync(
-            Project, Plan, Candidate, Hash, Land, Requirements, CancellationToken.None);
+            Project, Plan, Candidate, Hash, Land, Requirements, Frame, LandHash, CancellationToken.None);
 
         Assert.Equal(Validation, result.ValidationId);
         var request = Assert.Single(handler.Requests);
@@ -91,6 +95,8 @@ public sealed class M6ValidationClientTests
     [InlineData("landRevisionId")]
     [InlineData("requirementsRevisionId")]
     [InlineData("validationId")]
+    [InlineData("coordinateFrameId")]
+    [InlineData("confirmedLandGeometryHash")]
     [InlineData("geometryHash")]
     [InlineData("validatorVersion")]
     [InlineData("provenance")]
@@ -102,11 +108,13 @@ public sealed class M6ValidationClientTests
             "validatorVersion" => "unsupported",
             "provenance" => "CLIENT_SUPPLIED",
             "validationId" => Guid.Empty,
+            "coordinateFrameId" => "other-frame",
+            "confirmedLandGeometryHash" => "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
             _ => Guid.NewGuid(),
         });
 
         var failure = await Assert.ThrowsAsync<DependencyFailureException>(() => Client(StubHttpHandler.Json(json))
-            .ValidatePlanAsync(Project, Plan, Candidate, Hash, Land, Requirements, CancellationToken.None));
+            .ValidatePlanAsync(Project, Plan, Candidate, Hash, Land, Requirements, Frame, LandHash, CancellationToken.None));
 
         Assert.Equal(DependencyFailureKind.MalformedResponse, failure.Kind);
     }
@@ -130,7 +138,7 @@ public sealed class M6ValidationClientTests
         });
 
         var failure = await Assert.ThrowsAsync<DependencyFailureException>(() => Client(StubHttpHandler.Json(json))
-            .ValidatePlanAsync(Project, Plan, Candidate, Hash, Land, Requirements, CancellationToken.None));
+            .ValidatePlanAsync(Project, Plan, Candidate, Hash, Land, Requirements, Frame, LandHash, CancellationToken.None));
 
         Assert.Equal(DependencyFailureKind.MalformedResponse, failure.Kind);
     }
@@ -140,7 +148,7 @@ public sealed class M6ValidationClientTests
     {
         var failure = await Assert.ThrowsAsync<DependencyFailureException>(() =>
             Client(StubHttpHandler.Status(HttpStatusCode.ServiceUnavailable)).ValidatePlanAsync(
-                Project, Plan, Candidate, Hash, Land, Requirements, CancellationToken.None));
+                Project, Plan, Candidate, Hash, Land, Requirements, Frame, LandHash, CancellationToken.None));
 
         Assert.Equal(DependencyFailureKind.Unavailable, failure.Kind);
     }
@@ -150,7 +158,7 @@ public sealed class M6ValidationClientTests
     {
         var handler = StubHttpHandler.Json(Response());
         await Assert.ThrowsAsync<ArgumentException>(() => Client(handler).ValidatePlanAsync(
-            Project, Plan, Candidate, "not-a-hash", Land, Requirements, CancellationToken.None));
+            Project, Plan, Candidate, "not-a-hash", Land, Requirements, Frame, LandHash, CancellationToken.None));
         Assert.Equal(0, handler.Calls);
     }
 }

@@ -122,6 +122,15 @@ def create_validation_app(
             or snapshot.candidate_id != request.candidateId
         ):
             return _problem(503, "INVALID_DEPENDENCY_RESPONSE")
+        if snapshot.confirmed_land is None or not snapshot.confirmed_land.confirmed:
+            return _problem(503, "CONFIRMED_LAND_UNAVAILABLE")
+        if (
+            snapshot.confirmed_land.project_id != snapshot.project_id
+            or snapshot.confirmed_land.revision_id != snapshot.land_revision_id
+            or snapshot.confirmed_land.coordinate_frame_id != snapshot.coordinate_frame_id
+            or not is_geometry_hash(snapshot.confirmed_land.geometry_hash)
+        ):
+            return _problem(503, "INVALID_DEPENDENCY_RESPONSE")
         if not hmac.compare_digest(snapshot.geometry_hash, request.geometryHash):
             return _problem(409, "CANDIDATE_SNAPSHOT_STALE")
         evidence = compute_validation_evidence(snapshot)

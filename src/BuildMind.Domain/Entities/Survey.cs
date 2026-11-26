@@ -143,27 +143,47 @@ public sealed class Survey
     public Survey BeginProcessing(long expectedStateVersion)
     {
         RequireQueued(expectedStateVersion);
-        return Copy(SurveyStatus.Processing, StateVersion + 1, null, null, null);
+
+        return Copy(
+            SurveyStatus.Processing,
+            checked(StateVersion + 1),
+            null, null, null);
     }
 
-    public Survey Complete(long expectedStateVersion, DateTimeOffset completedAtUtc)
+    public Survey Complete(
+        long expectedStateVersion,
+        DateTimeOffset completedAtUtc)
     {
         RequireProcessing(expectedStateVersion);
-        return Copy(SurveyStatus.Completed, StateVersion + 1, completedAtUtc, null, null);
+
+        return Copy(
+            SurveyStatus.Completed,
+            checked(StateVersion + 1),
+            completedAtUtc, null, null);
     }
 
-    public Survey Fail(long expectedStateVersion, string safeFailureCode, DateTimeOffset failedAtUtc)
+    public Survey Fail(
+        long expectedStateVersion,
+        string safeFailureCode,
+        DateTimeOffset failedAtUtc)
     {
-        if (expectedStateVersion != StateVersion)
-            throw new InvalidOperationException("Survey state version conflict.");
+        if (expectedStateVersion <= 0 ||
+            expectedStateVersion != StateVersion)
+            throw new InvalidOperationException(
+                "Survey state version conflict.");
 
         if (Status is not (SurveyStatus.Queued or SurveyStatus.Processing))
-            throw new InvalidOperationException("Survey cannot transition from its current state.");
+            throw new InvalidOperationException(
+                "Survey cannot transition from its current state.");
 
         if (!IsValidFailureCode(safeFailureCode))
-            throw new ArgumentException("Invalid safe failure code.", nameof(safeFailureCode));
+            throw new ArgumentException(
+                "Invalid safe failure code.", nameof(safeFailureCode));
 
-        return Copy(SurveyStatus.Failed, StateVersion + 1, null, safeFailureCode, failedAtUtc);
+        return Copy(
+            SurveyStatus.Failed,
+            checked(StateVersion + 1),
+            null, safeFailureCode, failedAtUtc);
     }
 
     private Survey Copy(

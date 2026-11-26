@@ -90,7 +90,9 @@ public sealed class Report
     public Report Fail(long expectedStateVersion, string safeFailureCode, DateTimeOffset failedAtUtc)
     {
         RequirePending(expectedStateVersion);
-        ArgumentException.ThrowIfNullOrWhiteSpace(safeFailureCode);
+        if (!IsValidFailureCode(safeFailureCode))
+            throw new ArgumentException(
+                "Invalid safe failure code.", nameof(safeFailureCode));
         return new(Id, ProjectId, RequestedBy, RequestedAtUtc, InputSnapshot, checked(StateVersion + 1),
             ReportStatus.Failed, null, null, safeFailureCode, failedAtUtc);
     }

@@ -1,3 +1,5 @@
+using BuildMind.Infrastructure.Persistence.Repositories.PlanEditor;
+using System.Data;
 using System.Text.Json.Serialization;
 using BuildMind.Infrastructure.Reports;
 using BuildMind.Application.Features.ArchitectRequests.Contracts;
@@ -495,6 +497,97 @@ public sealed class M5AuthenticatedIsolatedHttpTests
     {
         public bool IsAuthenticated=>true;public Guid? UserId=>actor;public long? SessionVersion=>version;
         public IReadOnlySet<string> Roles{get;}=new HashSet<string>();public Guid GetRequiredUserId()=>actor;
+    }
+    // These compose real M5 confirmation persistence and existing M3 requirements guard with the
+    // isolated HTTP workflow. The seeded plan confirmation, validator and recipient are STILL fixtures.
+    // No assertion that M3 final mutation, M2 land, M6 authority or G12 is actually integrated.
+    [Fact]
+    public async Task JT155_01_confirmed_requirements_guard_pdf_and_consent_workflow()
+    {
+        await using var f=await Fixture.CreateAsync();
+        var req=f.Pending.InputSnapshot.Requirements.Id;
+        var confirmation=Guid.NewGuid();
+        var scope=new ProjectAuthorizationSnapshot(f.Project,f.Owner,new AuthorizationVersion(1));
+        await using(var c=f.Context())
+        {
+            // Fixture owns a new disposable schema only; never a canonical migration.
+            await c.Database.ExecuteSqlRawAsync(M5PersistedConfirmationCandidate.ProposedSchema);
+            await using var tx=await c.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            var result=await new M5PersistedConfirmationCandidate(c).ConfirmAsync(scope,1,req,confirmation,default);
+            Assert.Equal(M5ConfirmationStatus.Confirmed,result.Status);
+            Assert.Equal(confirmation,result.Observation!.ConfirmationId);
+            Assert.Equal(req,result.Observation.RequirementsRevisionId);
+            Assert.Equal(M3LockedRequirementsHeadStatus.Matches,await new M3LockedRequirementsHeadGuard(c).CheckAsync(f.Project,req,default));
+            Assert.Same(tx,c.Database.CurrentTransaction);
+            await tx.CommitAsync();
+        }
+        await using(var c=f.Context())
+        {
+            await using var tx=await c.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            var result=await new M5PersistedConfirmationCandidate(c).ReadAsync(scope,1,req,default);
+            Assert.Equal(M5ConfirmationStatus.Confirmed,result.Status);
+            Assert.Equal(confirmation,result.Observation!.ConfirmationId);
+            await tx.CommitAsync();
+        }
+        await using var h=await Start(f);using var owner=h.Client(f.Owner);using var other=h.Client(f.Other);
+        using(var dash=JsonDocument.Parse(await owner.GetStringAsync("/api/v1/dashboard/summary")))Assert.Equal(1,dash.RootElement.GetProperty("totalProjects").GetInt32());
+        using(var saved=JsonDocument.Parse(await owner.GetStringAsync(Requirements(f))))Assert.Equal(req,saved.RootElement.GetProperty("revisionId").GetGuid());
+        // Missing external readiness still fails closed. The next PDF route is the explicit fixture route,
+        // not a successful authoritative readiness workflow or a public production endpoint.
+        await Status(owner.GetAsync(TestRoute(f)+"/readiness"),503);
+        await Status(other.PostAsync(ReportRoute(f)+"/generate",null),404);
+        await Status(owner.PostAsync(ReportRoute(f)+"/generate",null),201);
+        using(var response=await owner.GetAsync(ReportRoute(f)+"/download"))
+        {
+            Assert.Equal(HttpStatusCode.OK,response.StatusCode);
+            var bytes=await response.Content.ReadAsByteArrayAsync();
+            Assert.True(bytes.AsSpan().StartsWith("%PDF-"u8));
+            await using var c=f.Context();var report=await f.Report(c).GetAsync(f.Project,f.Pending.Id,default);
+            Assert.NotNull(report);Assert.NotNull(report.Artifact);Assert.Equal(req,report.InputSnapshot.Requirements.Id);
+            Assert.Equal(report.Artifact.ContentHash,ReportArtifactIntegrity.Hash(bytes));
+        }
+        await Status(owner.PostAsJsonAsync(ConsentRoute(f,f.ReportRequest)+"/consent",ConsentInput(f.ReportRequest)),503);
+        var consent=ConsentRoute(f,f.Request);
+        await Status(owner.PostAsJsonAsync(consent+"/consent",ConsentInput(f.Request)),201);
+        await Status(other.GetAsync(consent+"/status"),404);
+        await Status(owner.PostAsync(consent+"/withdraw",null),200);
+        Assert.Equal(3L,await f.VersionAsync());
+        await using(var c=f.Context())Assert.False(await f.Architect(c,3).IsSelectionCurrentAsync(f.Project,f.Request.Id,f.Request.RecipientId,f.Request.Consent.DocumentIds[0],false,default));
+        await Supersede(f,owner);
+        var afterVersion=await f.VersionAsync();
+        await using(var c=f.Context())
+        {
+            await using var tx=await c.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            var currentScope=new ProjectAuthorizationSnapshot(f.Project,f.Owner,new AuthorizationVersion(afterVersion));
+            var old=await new M5PersistedConfirmationCandidate(c).ReadAsync(currentScope,1,req,default);
+            Assert.Equal(M5ConfirmationStatus.Stale,old.Status);Assert.Null(old.Observation);
+            Assert.Equal(M3LockedRequirementsHeadStatus.Stale,await new M3LockedRequirementsHeadGuard(c).CheckAsync(f.Project,req,default));
+            await tx.CommitAsync();
+        }
+    }
+    [Fact]
+    public async Task JT155_02_rollback_confirmation_and_missing_authority_never_certify_readiness()
+    {
+        await using var f=await Fixture.CreateAsync();var req=f.Pending.InputSnapshot.Requirements.Id;
+        var scope=new ProjectAuthorizationSnapshot(f.Project,f.Owner,new AuthorizationVersion(1));
+        await using(var c=f.Context())
+        {
+            await c.Database.ExecuteSqlRawAsync(M5PersistedConfirmationCandidate.ProposedSchema);
+            await using var tx=await c.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            var r=await new M5PersistedConfirmationCandidate(c).ConfirmAsync(scope,1,req,Guid.NewGuid(),default);
+            Assert.Equal(M5ConfirmationStatus.Confirmed,r.Status);await tx.RollbackAsync();
+        }
+        await using(var c=f.Context())
+        {
+            await using var tx=await c.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            var r=await new M5PersistedConfirmationCandidate(c).ReadAsync(scope,1,req,default);
+            Assert.Equal(M5ConfirmationStatus.Missing,r.Status);Assert.Null(r.Observation);await tx.CommitAsync();
+        }
+        await using var h=await Start(f);using var owner=h.Client(f.Owner);using var other=h.Client(f.Other);
+        await Status(owner.GetAsync(TestRoute(f)+"/readiness"),503);
+        await Status(other.GetAsync(TestRoute(f)+"/readiness"),404);
+        Assert.Equal(0L,await f.CountAsync("report"));Assert.Equal(0L,await f.CountAsync("architect"));
+        Assert.Empty(System.IO.Directory.GetFiles(f.Directory));
     }
     private sealed class Fixture(DisposableMySqlDatabase db,string directory):IAsyncDisposable
     {

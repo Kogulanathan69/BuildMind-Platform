@@ -13,9 +13,6 @@ public interface ILandRevisionRepository
         Guid revisionId,
         CancellationToken cancellationToken);
 
-    Task<LandRevision> AddAsync(
-        LandRevision revision,
-        CancellationToken cancellationToken);
 
     Task<LandRevisionSaveResult> TrySaveAtomicallyAsync(
         Guid trustedActorId,

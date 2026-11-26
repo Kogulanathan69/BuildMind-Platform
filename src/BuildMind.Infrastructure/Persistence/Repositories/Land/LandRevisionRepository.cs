@@ -39,22 +39,6 @@ internal sealed class LandRevisionRepository(
         return record is null ? null : LandRevisionMapper.ToDomain(record);
     }
 
-    public async Task<LandRevision> AddAsync(
-        LandRevision revision,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(revision);
-
-        var record = LandRevisionMapper.ToRecord(revision);
-
-        await context.Set<LandRevisionRecord>()
-            .AddAsync(record, cancellationToken);
-
-        await context.SaveChangesAsync(cancellationToken);
-
-        return LandRevisionMapper.ToDomain(record);
-    }
-
     public async Task<LandRevisionSaveResult> TrySaveAtomicallyAsync(
         Guid trustedActorId,
         long expectedAuthorizationVersion,

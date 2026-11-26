@@ -34,6 +34,8 @@ public sealed class PythonServiceClient(HttpClient http, IOptions<ServicesOption
         string exactGeometryHash,
         Guid expectedLandRevisionId,
         Guid expectedRequirementsRevisionId,
+        string expectedCoordinateFrameId,
+        string expectedLandGeometryHash,
         CancellationToken cancellationToken)
     {
         if (projectId == Guid.Empty || planId == Guid.Empty || candidateId == Guid.Empty ||
@@ -41,13 +43,18 @@ public sealed class PythonServiceClient(HttpClient http, IOptions<ServicesOption
             throw new ArgumentException("Validation identities must be non-empty.");
         if (!IsCanonicalGeometryHash(exactGeometryHash))
             throw new ArgumentException("A canonical exact geometry hash is required.", nameof(exactGeometryHash));
+        if (string.IsNullOrWhiteSpace(expectedCoordinateFrameId) || expectedCoordinateFrameId.Length > 128)
+            throw new ArgumentException("A bounded coordinate frame identity is required.", nameof(expectedCoordinateFrameId));
+        if (!IsCanonicalGeometryHash(expectedLandGeometryHash))
+            throw new ArgumentException("A canonical land geometry hash is required.", nameof(expectedLandGeometryHash));
 
         var request = new M6ValidationRequest(projectId, planId, candidateId, exactGeometryHash);
         return PostJsonAsync<M6ValidationRequest, M6ValidationEvidenceResponse>(
             "plans/validate",
             request,
             response => IsValidEvidence(
-                response, request, expectedLandRevisionId, expectedRequirementsRevisionId),
+                response, request, expectedLandRevisionId, expectedRequirementsRevisionId,
+                expectedCoordinateFrameId, expectedLandGeometryHash),
             cancellationToken);
     }
 
@@ -55,7 +62,9 @@ public sealed class PythonServiceClient(HttpClient http, IOptions<ServicesOption
         M6ValidationEvidenceResponse response,
         M6ValidationRequest request,
         Guid expectedLandRevisionId,
-        Guid expectedRequirementsRevisionId)
+        Guid expectedRequirementsRevisionId,
+        string expectedCoordinateFrameId,
+        string expectedLandGeometryHash)
     {
         if (response.ValidationId == Guid.Empty ||
             response.ProjectId != request.ProjectId ||
@@ -63,6 +72,8 @@ public sealed class PythonServiceClient(HttpClient http, IOptions<ServicesOption
             response.CandidateId != request.CandidateId ||
             response.LandRevisionId != expectedLandRevisionId ||
             response.RequirementsRevisionId != expectedRequirementsRevisionId ||
+            !string.Equals(response.CoordinateFrameId, expectedCoordinateFrameId, StringComparison.Ordinal) ||
+            !string.Equals(response.ConfirmedLandGeometryHash, expectedLandGeometryHash, StringComparison.Ordinal) ||
             !string.Equals(response.GeometryHash, request.GeometryHash, StringComparison.Ordinal) ||
             !string.Equals(response.ValidatorVersion, "m6-plan-geometry/1", StringComparison.Ordinal) ||
             !string.Equals(response.Provenance, "SERVER_RESOLVED_EXACT_UTF8_GEOMETRY", StringComparison.Ordinal) ||
@@ -110,6 +121,8 @@ public sealed class PythonServiceClient(HttpClient http, IOptions<ServicesOption
         Guid LandRevisionId,
         Guid RequirementsRevisionId,
         Guid ValidationId,
+        string? CoordinateFrameId,
+        string? ConfirmedLandGeometryHash,
         string? GeometryHash,
         bool? GeometryValid,
         bool? RequirementsMatch,

@@ -3,6 +3,7 @@ using BuildMind.API;
 using BuildMind.API.Endpoints.PlanEditor;
 using BuildMind.API.Routing;
 using BuildMind.Application.Features.PlanEditor.Integration;
+using BuildMind.Application.Features.PlanEditor.Mutations;
 using BuildMind.Application.Features.PlanEditor.Versioning;
 using BuildMind.Infrastructure.Persistence.Repositories.PlanEditor;
 using BuildMind.Infrastructure.Persistence.Repositories.Projects;
@@ -41,19 +42,16 @@ public sealed class PlanEditorDevelopmentIntegrationTests
             path.Name.Contains("/candidates", StringComparison.Ordinal));
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Candidate_mutations_are_refused_until_real_persistence_exists(
-        bool revisionHistoryEnabled)
+    [Fact]
+    public void Candidate_reject_requires_revision_history_to_remain_enabled()
     {
         var builder = Builder(
             "Development",
-            enabled: revisionHistoryEnabled,
+            enabled: false,
             databaseEnabled: true);
 
         builder.Configuration[
-            PlanEditorFeatureRegistration.CandidateMutationsEnabledKey
+            PlanEditorFeatureRegistration.CandidateRejectEnabledKey
         ] = "true";
 
         var exception = Assert.Throws<InvalidOperationException>(
@@ -61,11 +59,33 @@ public sealed class PlanEditorDevelopmentIntegrationTests
                 m1AuthenticationEnabled: true));
 
         Assert.Contains(
-            "candidate mutation",
+            "Revision History",
             exception.Message,
             StringComparison.OrdinalIgnoreCase);
 
         Assert.DoesNotContain(builder.Services, IsM3Registration);
+    }
+
+    [Fact]
+    public void Candidate_reject_gate_registers_only_atomic_reject_and_revision_reads()
+    {
+        var builder = Builder("Development", enabled: true, databaseEnabled: true);
+        builder.Configuration[PlanEditorFeatureRegistration.CandidateRejectEnabledKey] = "true";
+
+        Assert.True(builder.AddM3RevisionHistoryApi(m1AuthenticationEnabled: true));
+
+        Assert.Single(builder.Services, descriptor =>
+            descriptor.ServiceType == typeof(IAtomicPlanMutationPort) &&
+            descriptor.ImplementationType == typeof(M3AtomicPlanMutationPort));
+        Assert.Single(builder.Services, descriptor =>
+            descriptor.ServiceType == typeof(IAtomicCandidateRejectService) &&
+            descriptor.ImplementationType == typeof(AtomicCandidateRejectService));
+        Assert.Single(builder.Services, descriptor =>
+            descriptor.ServiceType == typeof(IApiEndpointModule) &&
+            descriptor.ImplementationType == typeof(CandidateRejectEndpointModule));
+        Assert.DoesNotContain(builder.Services, descriptor =>
+            descriptor.ServiceType.Name is "ICandidatePreviewStore" or
+                "ICandidatePreviewTransaction" or "ITrustedCandidateActionFacade");
     }
 
     [Fact]
@@ -81,6 +101,19 @@ public sealed class PlanEditorDevelopmentIntegrationTests
     public void Enabled_gate_is_refused_outside_Development()
     {
         var builder = Builder("Production", enabled: true, databaseEnabled: true);
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => builder.AddM3RevisionHistoryApi(m1AuthenticationEnabled: true));
+
+        Assert.Contains("Development only", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(builder.Services, IsM3Registration);
+    }
+
+    [Fact]
+    public void Candidate_reject_gate_is_refused_outside_Development_without_partial_registration()
+    {
+        var builder = Builder("Production", enabled: true, databaseEnabled: true);
+        builder.Configuration[PlanEditorFeatureRegistration.CandidateRejectEnabledKey] = "true";
 
         var exception = Assert.Throws<InvalidOperationException>(
             () => builder.AddM3RevisionHistoryApi(m1AuthenticationEnabled: true));
@@ -168,6 +201,29 @@ public sealed class PlanEditorDevelopmentIntegrationTests
     }
 
     [Fact]
+    public void Candidate_reject_module_maps_exactly_three_m3_routes()
+    {
+        var builder = Builder("Development", enabled: true, databaseEnabled: true);
+        builder.Configuration[PlanEditorFeatureRegistration.CandidateRejectEnabledKey] = "true";
+        Assert.True(builder.AddM3RevisionHistoryApi(m1AuthenticationEnabled: true));
+        var app = builder.Build();
+
+        app.MapBuildMindApiV1();
+
+        var routes = ((IEndpointRouteBuilder)app).DataSources
+            .SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Select(endpoint => endpoint.RoutePattern.RawText)
+            .Where(route => route is not null)
+            .ToArray();
+
+        Assert.Contains("/api/v1/projects/{projectId}/plans/{planId}/versions", routes);
+        Assert.Contains("/api/v1/projects/{projectId}/plans/{planId}/versions/{revisionId}", routes);
+        Assert.Contains("/api/v1/projects/{projectId}/plans/{planId}/candidates/{candidateId}/reject", routes);
+        Assert.Equal(3, routes.Length);
+    }
+
+    [Fact]
     public void Competing_authorization_adapter_is_refused()
     {
         var builder = Builder("Development", enabled: true, databaseEnabled: true);
@@ -206,5 +262,8 @@ public sealed class PlanEditorDevelopmentIntegrationTests
         descriptor.ServiceType == typeof(IProjectAuthorizationPort)
         || descriptor.ServiceType == typeof(IPlanRevisionHistoryQueryPort)
         || descriptor.ServiceType == typeof(IPlanRevisionHistoryService)
-        || descriptor.ImplementationType == typeof(PlanRevisionHistoryEndpointModule);
+        || descriptor.ServiceType == typeof(IAtomicPlanMutationPort)
+        || descriptor.ServiceType == typeof(IAtomicCandidateRejectService)
+        || descriptor.ImplementationType == typeof(PlanRevisionHistoryEndpointModule)
+        || descriptor.ImplementationType == typeof(CandidateRejectEndpointModule);
 }

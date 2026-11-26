@@ -1,4 +1,5 @@
 using BuildMind.Application.Features.PlanEditor.Integration;
+using BuildMind.Application.Features.PlanEditor.Mutations;
 using BuildMind.Application.Features.PlanEditor.Versioning;
 using BuildMind.Infrastructure.Persistence.Repositories.Projects;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,6 +19,32 @@ public static class PlanEditorPersistenceServiceCollectionExtensions
         // M1-M3-AUTH-V1.0 Option A: one fresh, owner-scoped authorization read adapter only.
         services.AddScoped<IProjectAuthorizationPort, ProjectOwnerAuthorizationPort>();
         services.AddScoped<IPlanRevisionHistoryQueryPort, MySqlPlanRevisionHistoryQuery>();
+        return services;
+    }
+
+    public static IServiceCollection AddM3CandidateRejectPersistence(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        var authorization = services
+            .Where(descriptor => descriptor.ServiceType == typeof(IProjectAuthorizationPort))
+            .ToArray();
+        if (authorization.Length == 0)
+        {
+            services.AddScoped<IProjectAuthorizationPort, ProjectOwnerAuthorizationPort>();
+        }
+        else if (authorization.Length != 1 ||
+                 authorization[0].ImplementationType != typeof(ProjectOwnerAuthorizationPort))
+        {
+            throw new InvalidOperationException(
+                "Candidate Reject requires the canonical owner authorization port only.");
+        }
+
+        RefuseCompetingRegistration<IAtomicPlanMutationPort>(services);
+        RefuseCompetingRegistration<IAtomicCandidateRejectService>(services);
+        services.AddScoped<IAtomicPlanMutationPort, M3AtomicPlanMutationPort>();
+        services.AddScoped<AtomicPlanMutationConsumer>();
+        services.AddScoped<IAtomicCandidateRejectService, AtomicCandidateRejectService>();
         return services;
     }
 

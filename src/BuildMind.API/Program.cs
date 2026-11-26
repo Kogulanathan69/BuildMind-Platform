@@ -25,7 +25,8 @@ var corsEnabled = builder.Services.AddBuildMindCors(builder.Configuration, build
 var m1AuthEnabled = builder.AddM1AuthenticationApi();
 
 // M3 Revision History: explicit Development-only opt-in. The registration method fails closed unless real M1
-// authentication and the M4 database adapters are enabled. Candidate mutation routes remain deliberately unmapped.
+// authentication and the M4 database adapters are enabled. Candidate Reject has a separate Development-only gate;
+// every other candidate mutation route remains deliberately unmapped.
 builder.AddM3RevisionHistoryApi(m1AuthEnabled);
 
 // M5 customer dashboard: its production dependencies (ICurrentUser from JWT, IProjectRepository from M1) exist only

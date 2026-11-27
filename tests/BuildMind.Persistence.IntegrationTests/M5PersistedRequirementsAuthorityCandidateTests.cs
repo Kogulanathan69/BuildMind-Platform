@@ -123,7 +123,7 @@ public sealed class M5PersistedRequirementsAuthorityCandidateTests
         // Reuse the existing session-aware M3 boundary only as a test harness, not as a final confirmation endpoint.
         var boundary = new M3MutationTransactionBoundary(joint, new TransactionRunner(new DbContextTransactionSource(joint)));
         var mutation = AtomicMutationScope.Create(project, request.PlanId, request.OperationId, ProvisionalMutationOperation.FinalPlanConfirmation, owner, scope.Version);
-        var result = await boundary.ExecuteCandidateRejectAsync(mutation, 1, async token =>
+        var result = await boundary.ExecuteCandidateTerminalAsync(mutation, 1, async token =>
         {
             var adapter = new M5PersistedRequirementsAuthorityCandidate(joint, 1, new FixtureDependencies(scenario));
             return await new M5JointRequirementsAuthorityCandidate(joint, adapter, TimeProvider.System).VerifyAsync(scope, request, token);

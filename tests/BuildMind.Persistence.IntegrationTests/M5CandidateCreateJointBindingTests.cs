@@ -104,9 +104,9 @@ public sealed class M5CandidateCreateJointBindingTests
         await using var joint = Context(db);
         var boundary = new M3MutationTransactionBoundary(joint, new TransactionRunner(new DbContextTransactionSource(joint)));
         var calls = 0;
-        // Reuse existing Reject-named session-aware boundary as a test harness ONLY.
+        // Reuse the existing terminal session-aware boundary as a test harness ONLY.
         // This does not implement Candidate Create or establish a general operation contract.
-        Task<M5JointAuthorityResult> Check() => boundary.ExecuteCandidateRejectAsync(mutation, scenario == 11 ? 2 : 1, async token =>
+        Task<M5JointAuthorityResult> Check() => boundary.ExecuteCandidateTerminalAsync(mutation, scenario == 11 ? 2 : 1, async token =>
         {
             calls++;
             var tx = joint.Database.CurrentTransaction;

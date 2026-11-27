@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using BuildMind.API.Security;
 using BuildMind.Application.Abstractions;
+using BuildMind.Application.Features.Generation.Abstractions;
 using BuildMind.Infrastructure.Configuration;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.Extensions.Options;
@@ -74,6 +75,15 @@ public static class ApiServiceCollectionExtensions
             .ConfigureHttpClient(client => client.Timeout = Timeout.InfiniteTimeSpan) // the client enforces TimeoutSeconds itself
             .ConfigurePrimaryHttpMessageHandler(CreateInternalServiceHandler)
             .RemoveAllLoggers(); // framework request logs would record internal URLs
+
+        // M6 D05: register only the private generation engine port. No job endpoint, repository, or
+        // orchestrator is activated before M1/M2/M4/M5/M7 authoritative integration is verified.
+        services.AddHttpClient<PythonGenerationEngineClient>()
+            .ConfigureHttpClient(client => client.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(CreateInternalServiceHandler)
+            .RemoveAllLoggers();
+        services.AddTransient<IGenerationEngineClient>(provider =>
+            provider.GetRequiredService<PythonGenerationEngineClient>());
 
         // BE-M7 (evidence contract v1, lead-approved 2026-11-19): private regulation retrieval service, same hardened
         // transport and bulkhead. Exposed to the Application layer only through IRegulationEvidenceSource.

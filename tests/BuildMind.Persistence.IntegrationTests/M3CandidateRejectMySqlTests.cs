@@ -670,7 +670,7 @@ public sealed class M3CandidateRejectMySqlTests
         Assert.Equal(1, await check.Set<AtomicMutationReceiptRecord>().CountAsync());
     }
 
-    private sealed class RejectLostCommitAcknowledgement : DbTransactionInterceptor
+    internal sealed class RejectLostCommitAcknowledgement : DbTransactionInterceptor
     {
         public int Calls { get; private set; }
 
@@ -684,7 +684,7 @@ public sealed class M3CandidateRejectMySqlTests
         }
     }
 
-    private sealed class RejectBeforeCommitFault : DbTransactionInterceptor
+    internal sealed class RejectBeforeCommitFault : DbTransactionInterceptor
     {
         public int Calls { get; private set; }
 
@@ -699,7 +699,7 @@ public sealed class M3CandidateRejectMySqlTests
         }
     }
 
-    private sealed class RejectAfterSaveFault : SaveChangesInterceptor
+    internal sealed class RejectAfterSaveFault : SaveChangesInterceptor
     {
         public int Calls { get; private set; }
         public int WrittenEntries { get; private set; }
@@ -715,7 +715,7 @@ public sealed class M3CandidateRejectMySqlTests
         }
     }
 
-    private static M3AtomicPlanMutationPort Port(
+    internal static M3AtomicPlanMutationPort Port(
         BuildMindDbContext context,
         Guid actorId,
         long sessionVersion = 1) =>
@@ -733,7 +733,7 @@ public sealed class M3CandidateRejectMySqlTests
         public Guid GetRequiredUserId() => actorId;
     }
 
-    private sealed class Fixture : IAsyncDisposable
+    internal sealed class Fixture : IAsyncDisposable
     {
         private readonly DisposableMySqlDatabase database;
         internal Guid OwnerId { get; } = Guid.NewGuid();
@@ -883,6 +883,43 @@ public sealed class M3CandidateRejectMySqlTests
                     fingerprint),
                 CandidateId,
                 reason);
+        }
+
+        internal CandidateExpireMutationRequest ExpireRequest(
+            DateTimeOffset expiresAtUtc, long authorizationVersion = 1, Guid? operationId = null,
+            Guid? projectId = null, Guid? planId = null, Guid? candidateId = null)
+        {
+            var project = projectId ?? ProjectId;
+            var plan = planId ?? PlanId;
+            var candidate = candidateId ?? CandidateId;
+            var version = new AuthorizationVersion(authorizationVersion);
+            var operation = operationId ?? Guid.NewGuid();
+            var scope = AtomicMutationScope.Create(project, plan, operation,
+                ProvisionalMutationOperation.CandidateExpire, OwnerId, version);
+            var input = new CandidateExpireFingerprintInput(
+                new MutationFingerprintScope(project, plan, operation, OwnerId, version),
+                candidate, expiresAtUtc);
+            return CandidateExpireMutationRequest.Create(scope,
+                new AuthorizationBinding(project, OwnerId, version),
+                new MutationIdentity(operation, scope.Operation,
+                    MutationFingerprintProfileV1.ProfileNumber,
+                    MutationFingerprintProfileV1.Compute(input)), candidate, expiresAtUtc);
+        }
+
+        internal async Task<DateTimeOffset> SetExpiryAsync(TimeSpan offset)
+        {
+            await using var context = Context();
+            var clockRows = await context.Database.SqlQueryRaw<DateTime>(
+                "SELECT UTC_TIMESTAMP(6) AS Value").ToListAsync();
+            var databaseNow = M3DatabaseUtcClock.NormalizeUtc(clockRows.Single());
+            var expiry = WholeMicroseconds(databaseNow.Add(offset));
+            var created = expiry.AddHours(-1);
+            await context.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE plan_edit_candidates
+                SET created_at_utc = {created}, expires_at_utc = {expiry}
+                WHERE project_id = {ProjectId} AND plan_id = {PlanId} AND candidate_id = {CandidateId}
+                """);
+            return expiry;
         }
 
         public ValueTask DisposeAsync() => database.DisposeAsync();

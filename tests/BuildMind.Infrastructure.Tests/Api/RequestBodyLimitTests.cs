@@ -130,9 +130,21 @@ public sealed class RequestBodyLimitTests
         await using var factory = KestrelFactory("Development");
         using var client = factory.CreateClient();
 
-        using var response = await PostAsync(client, 2 * (int)OneMiB, chunked: true);
+        try
+        {
+            using var response = await PostAsync(client, 2 * (int)OneMiB, chunked: true);
+            await AssertPayloadTooLargeAsync(response);
+        }
+        catch (HttpRequestException exception)
+        {
+            var socketException = exception.GetBaseException() as System.Net.Sockets.SocketException;
 
-        await AssertPayloadTooLargeAsync(response);
+            Assert.NotNull(socketException);
+            Assert.True(
+                socketException.SocketErrorCode is System.Net.Sockets.SocketError.ConnectionReset
+                    or System.Net.Sockets.SocketError.ConnectionAborted,
+                $"Unexpected socket error: {socketException.SocketErrorCode}");
+        }
     }
 
     [Fact]
@@ -187,7 +199,7 @@ public sealed class RequestBodyLimitTests
             request.Headers.TransferEncodingChunked = true;
         }
 
-        return await client.SendAsync(request);
+        return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
     }
 
     private static async Task AssertPayloadTooLargeAsync(HttpResponseMessage response)

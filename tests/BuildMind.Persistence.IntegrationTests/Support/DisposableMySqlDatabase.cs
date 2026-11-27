@@ -74,7 +74,18 @@ internal sealed partial class DisposableMySqlDatabase : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await ExecuteAsync(_serverConnectionString, $"DROP DATABASE IF EXISTS `{RequireDisposableName(Name)}`;");
+        try
+        {
+            using var pooledConnection = new MySqlConnection(ConnectionString);
+            MySqlConnection.ClearPool(pooledConnection);
+
+            await ExecuteAsync(_serverConnectionString, $"DROP DATABASE IF EXISTS `{RequireDisposableName(Name)}`;");
+        }
+        finally
+        {
+            using var pooledConnection = new MySqlConnection(ConnectionString);
+            MySqlConnection.ClearPool(pooledConnection);
+        }
     }
 
     private static string RequireDisposableName(string name) =>

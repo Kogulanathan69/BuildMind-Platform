@@ -81,6 +81,7 @@ public sealed class SchemaModelTests
                 "fk_atomic_receipts_plans",
                 "fk_final_confirmations_plans",
                 "fk_final_confirmations_revision",
+                "fk_land_revisions_projects_project_id",
                 "fk_password_reset_tokens_users_user_id",
                 "fk_plan_candidates_applied_revision",
                 "fk_plan_candidates_base_revision",

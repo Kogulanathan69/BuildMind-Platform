@@ -414,6 +414,110 @@ public sealed class M6GenerationJobOrchestratorTests
         Assert.Null(result.Job);
     }
 
+    [Fact]
+    public async Task Terminal_conflict_read_back_queued_is_not_reported_as_accepted()
+    {
+        var scenario = new Scenario();
+        ForceTerminalConflict(scenario, persistRunning: false);
+        // Deliberately leave the fake repository QUEUED while reporting RUNNING;
+        // the production orchestrator must reject the resulting stale read-back.
+        var result = await scenario.Orchestrator.StartOrReplayAsync(Request(), CancellationToken.None);
+
+        Assert.Equal(GenerationOperationStatus.RevisionConflict, result.Status);
+        Assert.Null(result.Job);
+        Assert.Equal(1, scenario.Engine.Calls);
+    }
+
+    [Fact]
+    public async Task Terminal_conflict_read_back_running_is_not_reported_as_accepted()
+    {
+        var scenario = new Scenario();
+        GenerationJobDto? running = null;
+        ForceTerminalConflict(scenario, onRunning: value => running = value);
+        scenario.Repository.LookupOverride = (_, _) => running;
+
+        var result = await scenario.Orchestrator.StartOrReplayAsync(Request(), CancellationToken.None);
+
+        Assert.NotNull(running);
+        Assert.Equal(GenerationJobStates.Running, running!.State);
+        Assert.Equal(GenerationOperationStatus.RevisionConflict, result.Status);
+        Assert.Null(result.Job);
+    }
+
+    [Fact]
+    public async Task Terminal_conflict_read_back_with_wrong_fingerprint_is_not_accepted()
+    {
+        var scenario = new Scenario();
+        GenerationJobDto? terminal = null;
+        ForceTerminalConflict(scenario, onTerminal: value => terminal = value);
+        scenario.Repository.LookupOverride = (_, _) =>
+        {
+            if (terminal is null) return null;
+            var differentHash = terminal.InputFingerprint[0] == 'a'
+                ? new string('b', 64) : new string('a', 64);
+            return MutateIdentity(terminal, fingerprint: differentHash);
+        };
+
+        var result = await scenario.Orchestrator.StartOrReplayAsync(Request(), CancellationToken.None);
+
+        Assert.NotNull(terminal);
+        Assert.Equal(GenerationOperationStatus.RevisionConflict, result.Status);
+        Assert.Null(result.Job);
+    }
+
+    [Fact]
+    public async Task Terminal_conflict_read_back_exact_terminal_is_reconciled()
+    {
+        var scenario = new Scenario();
+        GenerationJobDto? terminal = null;
+        ForceTerminalConflict(scenario, onTerminal: value => terminal = value);
+        scenario.Repository.LookupOverride = (_, _) => terminal;
+
+        var result = await scenario.Orchestrator.StartOrReplayAsync(Request(), CancellationToken.None);
+
+        Assert.NotNull(terminal);
+        Assert.Equal(GenerationJobStates.Failed, terminal!.State);
+        Assert.Equal(GenerationOperationStatus.Accepted, result.Status);
+        Assert.Same(terminal, result.Job);
+    }
+
+    [Fact]
+    public async Task Terminal_conflict_missing_read_back_remains_a_conflict()
+    {
+        var scenario = new Scenario();
+        ForceTerminalConflict(scenario);
+        scenario.Repository.LookupOverride = (_, _) => null;
+
+        var result = await scenario.Orchestrator.StartOrReplayAsync(Request(), CancellationToken.None);
+
+        Assert.Equal(GenerationOperationStatus.RevisionConflict, result.Status);
+        Assert.Null(result.Job);
+    }
+
+    private static void ForceTerminalConflict(
+        Scenario scenario,
+        Action<GenerationJobDto>? onRunning = null,
+        Action<GenerationJobDto>? onTerminal = null,
+        bool persistRunning = true)
+    {
+        scenario.Repository.TransitionOverride = (_, proposed) =>
+        {
+            if (proposed.State == GenerationJobStates.Running)
+            {
+                // The override bypasses FakeRepository's usual persistence path.
+                // Persist RUNNING for terminal-CAS tests so the final transition
+                // reaches the conflict callback; retain a stale-QUEUED scenario above.
+                if (persistRunning)
+                    scenario.Repository.PersistRunningForTest(proposed);
+                onRunning?.Invoke(proposed);
+                return new GenerationJobTransitionResult(GenerationJobTransitionStatus.Transitioned, proposed);
+            }
+
+            onTerminal?.Invoke(proposed);
+            return new GenerationJobTransitionResult(GenerationJobTransitionStatus.Conflict);
+        };
+    }
+
     private static GenerationJobDto MutateIdentity(
         GenerationJobDto job, Guid? projectId = null,
         Guid? jobId = null, string? fingerprint = null)
@@ -542,6 +646,19 @@ public sealed class M6GenerationJobOrchestratorTests
         public Func<Guid, Guid, GenerationJobDto?>? LookupOverride { get; set; }
         public List<string> States { get; } = [];
         private GenerationJobDto? _current;
+
+        // Only used by terminal-conflict fixtures. A TransitionOverride returns
+        // before the fake's normal _current assignment, unlike a durable repository.
+        public void PersistRunningForTest(GenerationJobDto running)
+        {
+            if (_current?.State != GenerationJobStates.Queued ||
+                _current.JobId != running.JobId ||
+                running.State != GenerationJobStates.Running)
+                throw new InvalidOperationException("Invalid synthetic RUNNING transition");
+
+            _current = running;
+            States.Add(running.State);
+        }
 
         public List<GenerationAuthorizationSnapshot> WriteScopes { get; } = [];
         public List<GenerationAuthorizationSnapshot> ReadScopes { get; } = [];

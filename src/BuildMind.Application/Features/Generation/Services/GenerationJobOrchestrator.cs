@@ -274,9 +274,14 @@ public sealed partial class GenerationJobOrchestrator(
         if (finishTransition.Status == GenerationJobTransitionStatus.AuthorizationVersionMismatch)
             return new(GenerationOperationStatus.RevisionConflict);
 
+        // A conflicting terminal CAS does not mean this operation completed. An owner-scoped
+        // lookup can legitimately return a still-RUNNING job or another worker's terminal
+        // snapshot for the same project/job. Never report Accepted for a different state,
+        // fingerprint, result, or failure. Only an exact persisted terminal read-back can
+        // reconcile this attempt; all other observations remain a conflict for M4 recovery.
         var latest = await _repository.GetByIdAsync(authSnapshot, running.JobId, CancellationToken.None)
             .ConfigureAwait(false);
-        return GenerationJobRepositoryResponseGuard.MatchesLookup(request.ProjectId, running.JobId, latest)
+        return GenerationJobRepositoryResponseGuard.MatchesExactSnapshot(terminal, latest)
             ? new(GenerationOperationStatus.Accepted, latest)
             : new(GenerationOperationStatus.RevisionConflict);
     }

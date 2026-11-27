@@ -13,14 +13,14 @@ public sealed class RequirementsSectionsEndpointModule : IApiEndpointModule
     {
         ArgumentNullException.ThrowIfNull(apiV1);
         var group = apiV1.MapGroup("/projects/{id}/requirements").WithTags("Requirements").RequireAuthorization();
-        group.MapGet("/spaces", GetAsync).WithName("GetRequirementSpaces");
-        group.MapGet("/relationships", GetAsync).WithName("GetRequirementRelationships");
+        group.MapGet("/spaces", GetAsync).WithName("GetRequirementSpaces").Produces<RequirementRevisionDto>(200).Produces(204).ProducesProblem(401).ProducesProblem(404);
+        group.MapGet("/relationships", GetAsync).WithName("GetRequirementRelationships").Produces<RequirementRevisionDto>(200).Produces(204).ProducesProblem(401).ProducesProblem(404);
         // Provisional summary is the complete persisted DTO, not a readiness certification.
-        group.MapGet("/summary", GetAsync).WithName("GetRequirementsSummary");
+        group.MapGet("/summary", GetAsync).WithName("GetRequirementsSummary").Produces<RequirementRevisionDto>(200).Produces(204).ProducesProblem(401).ProducesProblem(404);
         apiV1.MapPut("/projects/{id}/design-method", PutDesignMethodAsync)
-            .WithTags("Requirements").RequireAuthorization().WithName("ReplaceRequirementDesignMethod");
-        group.MapPut("/spaces", PutSpacesAsync).WithName("ReplaceRequirementSpaces");
-        group.MapPut("/relationships", PutRelationshipsAsync).WithName("ReplaceRequirementRelationships");
+            .WithTags("Requirements").RequireAuthorization().WithName("ReplaceRequirementDesignMethod").Accepts<PutDesignMethodHttpRequest>("application/json").Produces<RequirementRevisionDto>(200).ProducesProblem(400).ProducesProblem(401).ProducesProblem(404).ProducesProblem(409).ProducesProblem(415);
+        group.MapPut("/spaces", PutSpacesAsync).WithName("ReplaceRequirementSpaces").Accepts<PutAdditionalSpacesHttpRequest>("application/json").Produces<RequirementRevisionDto>(200).ProducesProblem(400).ProducesProblem(401).ProducesProblem(404).ProducesProblem(409).ProducesProblem(415);
+        group.MapPut("/relationships", PutRelationshipsAsync).WithName("ReplaceRequirementRelationships").Accepts<PutRoomRelationshipsHttpRequest>("application/json").Produces<RequirementRevisionDto>(200).ProducesProblem(400).ProducesProblem(401).ProducesProblem(404).ProducesProblem(409).ProducesProblem(415);
     }
 
     private static async Task<IResult> GetAsync(string id, HttpContext context, IRequirementsSectionApplicationService service, CancellationToken cancellationToken)

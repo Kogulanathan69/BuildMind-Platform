@@ -2,7 +2,7 @@
 
 **Branch:** `feature/m2-survey-land-d06`
 **Date:** 2026-11-26
-**Status:** PARTIAL — confirmed-revision provider implemented; cross-module geometry metadata and schema integration remain pending.
+**Status:** PARTIAL — confirmed-revision provider and M6 land-router integration merged; canonical schema integration and shared geometry-contract acceptance remain pending.
 
 ## 1. Purpose
 
@@ -60,7 +60,7 @@ Do not assume that the current provider contract already supplies geometry hash,
 | 4 | Projected origin and immutable coordinate-frame identity | Not implemented. | M6 coordinate-frame contract |
 | 5 | Normalized metric parcel geometry | Not exposed by current provider contract. | M6 canonical geometry rules |
 | 6 | Stable source-edge identifiers | Not implemented. | M6 edge identity and lineage contract |
-| 7 | Authoritative revision and confirmation verification | Provider verifies latest revision and matching confirmation in one query. Dedicated real-provider test coverage and M4 schema integration remain outstanding. | M2/M4 |
+| 7 | Authoritative revision and confirmation verification | Provider verifies latest revision and matching confirmation in one query. Dedicated provider regression tests cover latest, stale, unconfirmed, cross-project, empty-ID, and invalid/non-object JSON cases (8/8 cases). Canonical M4 schema integration and live database verification remain pending. | M2/M4 |
 
 ## 5. Persistence and migration dependency — M4
 
@@ -118,7 +118,7 @@ Geometry validation must not be represented as legal ownership verification. Leg
 
 The confirmed-land provider implementation is present and its Infrastructure project build passed.
 
-D06 is **not fully complete**. Completion depends on dedicated provider verification, M4 schema/migration integration, and M6's authoritative geometry/coordinate contract. The remaining items must be implemented and tested against those approved contracts before the D06 handoff is marked complete.
+D06 is **not fully complete**. Provider regression coverage is implemented, and M6 router integration was merged through PR #126 (`bee34c716980e37d636aff74d3021af96cb62b51`). Completion still depends on M4 canonical schema/migration integration, M6 authoritative geometry/coordinate decisions, M3 DTO/hash agreement, and integrated acceptance.
 
 
 ## 9. Verification update — 2026-11-26
@@ -132,4 +132,15 @@ The following local evidence was reported from the M2 development workstation af
 
 The snapshot ZIP does not contain `.git`, so this report preserves the supplied terminal evidence; it does not independently verify the remote branch state.
 
-D06 remains **PARTIAL**. The provider test does not replace M4 schema/migration integration, M6 coordinate-frame and edge-identity acceptance, M3 hash/DTO agreement, or joint real-provider runtime verification.
+D06 remains **PARTIAL**. The 8/8 provider regression cases and merged M6 router integration do not replace M4 canonical schema/migration integration, live database verification, M6 coordinate-frame and edge-identity acceptance, M3 hash/DTO agreement, or joint integrated acceptance.
+
+## 13. M6 land-router integration update — 2026-11-27
+
+- M6 PR #126, **JC-01 reconciliation and M2 land-router integration**, is merged.
+- Merge commit: `bee34c716980e37d636aff74d3021af96cb62b51`.
+- M2 D06 land geometry validation router is registered in the M6 Python application.
+- M2 contracts from PR #113 are reused; this does not create a second FastAPI application.
+- Reported M6 verification included 1,104 Python regression tests and M2 HTTP integration responses for valid and invalid geometry.
+- One JC-01 C# parity test was deselected because `JC01_PARITY_DLL` was not configured.
+- This merge does not establish M4 canonical Land schema/migration integration or approve the unresolved shared coordinate-frame, edge-identity, and geometry DTO contract.
+- Production activation remains **NO-GO** pending the outstanding owner decisions and integrated acceptance.

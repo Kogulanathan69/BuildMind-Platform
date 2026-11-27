@@ -181,7 +181,7 @@ Code Integrity evidence:
 - Blocked dependency DLL: `pyproj.libs\tiff-69dcdf91c822b00d23e8dbf49655fe78.dll`.
 - DLL SHA256: `AD27D079A0CA8D75FB72093EC4E01B21F9105CC71A16B2277C6511F87DC94AAA`.
 
-PyProj runtime transformation tests remain blocked pending an IT-approved environment. No security policy bypass or modification is authorized.
+Real PyProj runtime transformation is locally verified as of 2026-11-23 (see Section 12). M6 compatibility acceptance and shared geometry-contract approval remain pending. No security policy bypass or modification is authorized.
 
 ## 8. Ownership Boundaries
 

@@ -74,6 +74,14 @@ internal sealed partial class DisposableMySqlDatabase : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        // Each test database has a distinct connection string and therefore its own Connector/NET pool.
+        // Clear that pool before dropping the database so idle physical sessions do not accumulate across
+        // the test assembly. In-use connections are marked for disposal when returned to the pool.
+        await using (var poolKey = new MySqlConnection(ConnectionString))
+        {
+            MySqlConnection.ClearPool(poolKey);
+        }
+
         await ExecuteAsync(_serverConnectionString, $"DROP DATABASE IF EXISTS `{RequireDisposableName(Name)}`;");
     }
 

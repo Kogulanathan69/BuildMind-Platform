@@ -6,7 +6,8 @@ This project is **not in `BuildMind.sln`** on purpose: the standard `dotnet-buil
 
 ## Safety rules
 
-- Every test creates its own `buildmind_test_<32 hex>` database and drops it afterwards. The helper refuses any other database name and refuses `root`. The CI job checks that no `buildmind_test_*` database is left behind.
+- Every test creates its own `buildmind_test_<32 hex>` database and drops it afterwards. The helper refuses any other database name and refuses `root`. Before dropping the database, it clears that database's Connector/NET connection pool so idle physical sessions cannot accumulate across unique connection strings. The CI job checks that no `buildmind_test_*` database is left behind.
+- This test assembly disables xUnit test-collection parallelism because all disposable schemas share one MySQL server. This bounds simultaneous database activity instead of masking resource leaks by increasing `max_connections`.
 - Accounts: `bm_test` (disposable databases only, `REQUIRE SSL`) and `bm_runtime` (DML on `buildmind_dev` only, `REQUIRE SSL`). The least-privilege probe connects **without** selecting `buildmind_dev`.
 - Credentials come only from environment variables (random per CI run, masked). Test output records only versions, column types and generated SQL; the CI job blocks the artifact upload if a password appears in the results.
 - The model is synthetic (`spike_owners`, `spike_items`). It is **not** a BuildMind feature schema.

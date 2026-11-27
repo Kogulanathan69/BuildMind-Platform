@@ -15,7 +15,7 @@ public sealed class DashboardEndpointModule : IApiEndpointModule
         apiV1.MapGet("/dashboard/summary", GetSummaryAsync)
             .WithName("GetCustomerDashboardSummary")
             .WithTags("Dashboard")
-            .RequireAuthorization();
+            .RequireAuthorization().Produces<DashboardSummaryDto>(200).ProducesProblem(401).ProducesProblem(503).ProducesProblem(504);
     }
 
     private static async Task<IResult> GetSummaryAsync(

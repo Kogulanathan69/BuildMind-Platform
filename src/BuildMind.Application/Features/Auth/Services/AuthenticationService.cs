@@ -63,12 +63,6 @@ public sealed class AuthenticationService
 
     public async Task<AuthResponse?> LoginAsync(
         LoginRequest request,
-        CancellationToken cancellationToken) =>
-        (await LoginWithEvidenceAsync(request, cancellationToken))?.Response;
-
-    // Internal evidence is never serialized into the public AuthResponse.
-    internal async Task<(AuthResponse Response, long TokenVersion)?> LoginWithEvidenceAsync(
-        LoginRequest request,
         CancellationToken cancellationToken)
     {
         var validation =
@@ -99,13 +93,13 @@ public sealed class AuthenticationService
 
         var token = _tokens.Issue(user);
 
-        return (new AuthResponse
+        return new AuthResponse
         {
             AccessToken = token.AccessToken,
             TokenType = "Bearer",
             ExpiresAtUtc = token.ExpiresAtUtc,
             User = MapUser(user)
-        }, user.TokenVersion);
+        };
     }
 
     private static UserResponse MapUser(User user)

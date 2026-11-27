@@ -460,7 +460,7 @@ internal static class F02SecurityContractScenarios
                 "Dependency unavailability was represented as confirmed absence.");
         });
 
-        run("F02 provisional contracts remain immutable and isolated from production", () =>
+        run("F02 contracts remain isolated except for exact promoted Candidate terminal consumers", () =>
         {
             var accessMethod = typeof(IAuthorizedRequirementRevisionPort).GetMethod(nameof(IAuthorizedRequirementRevisionPort.GetAsync))!;
             var parameters = accessMethod.GetParameters();
@@ -587,11 +587,30 @@ internal static class F02SecurityContractScenarios
             Check(File.Exists(authorizedAtomicApplicationConsumerPath),
                 "The approved atomic mutation application consumer is missing.");
 
-            var authorizedConsumers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            var contractOnlyConsumers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 authorizedAtomicContractPath,
                 authorizedAtomicApplicationConsumerPath,
             };
+            var promotedCandidateTerminalConsumers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                Path.GetFullPath(Path.Combine(repositoryRoot,
+                    "src", "BuildMind.API", "Endpoints", "PlanEditor", "CandidateRejectEndpointModule.cs")),
+                Path.GetFullPath(Path.Combine(repositoryRoot,
+                    "src", "BuildMind.Application", "Features", "PlanEditor", "Mutations",
+                    "AtomicCandidateRejectService.cs")),
+                Path.GetFullPath(Path.Combine(repositoryRoot,
+                    "src", "BuildMind.Application", "Features", "PlanEditor", "Mutations",
+                    "AtomicCandidateExpireService.cs")),
+                Path.GetFullPath(Path.Combine(repositoryRoot,
+                    "src", "BuildMind.Infrastructure", "Persistence", "Repositories", "PlanEditor",
+                    "M3AtomicPlanMutationPort.cs")),
+            };
+            Check(promotedCandidateTerminalConsumers.All(File.Exists),
+                "An exact promoted Candidate terminal consumer is missing.");
+            var authorizedConsumers = contractOnlyConsumers
+                .Concat(promotedCandidateTerminalConsumers)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var consumerPaths = Directory
                 .EnumerateFiles(Path.Combine(repositoryRoot, "src"), "*.cs", SearchOption.AllDirectories)
                 .Select(Path.GetFullPath)
@@ -602,6 +621,9 @@ internal static class F02SecurityContractScenarios
                 "The approved atomic mutation contract no longer consumes the protected F02 foundation.");
             Check(consumerPaths.Contains(authorizedAtomicApplicationConsumerPath, StringComparer.OrdinalIgnoreCase),
                 "The approved atomic mutation application consumer no longer consumes the protected F02 foundation.");
+            Check(promotedCandidateTerminalConsumers.All(path =>
+                    consumerPaths.Contains(path, StringComparer.OrdinalIgnoreCase)),
+                "The exact Candidate terminal promotion inventory no longer consumes the protected F02 foundation.");
 
             var unexpectedConsumers = consumerPaths
                 .Where(path => !authorizedConsumers.Contains(path))
@@ -635,10 +657,11 @@ internal static class F02SecurityContractScenarios
                 "MapDelete",
                 "BackgroundService",
             };
-            var authorizedConsumerTexts = authorizedConsumers.Select(File.ReadAllText).ToArray();
-            Check(authorizedConsumerTexts.All(text => forbiddenActivationMarkers.All(marker =>
+            var contractOnlyConsumerTexts = contractOnlyConsumers.Select(File.ReadAllText).ToArray();
+            Check(contractOnlyConsumerTexts.All(text => forbiddenActivationMarkers.All(marker =>
                     !text.Contains(marker, StringComparison.Ordinal))),
                 "The approved contract-only consumer contains production activation, endpoint or persistence markers.");
+
             // This textual guard cannot prove isolation from reflection activation, generated code, aliases or
             // indirect consumption, convention-based registration, compiled architectural dependencies, runtime
             // dependency injection or endpoint activation. Compiled architecture, DI enumeration and endpoint

@@ -1,12 +1,15 @@
 import json
 import asyncio
+from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
+from shapely.geometry import Polygon, box
 
 from app.validation.evidence_provider import (
     ResolvedCandidateSnapshot,
+    ResolvedConfirmedLand,
     TrustedValidationDependencies,
 )
 from app.validation.geometry_hash import compute_geometry_hash
@@ -16,6 +19,7 @@ from app.validation.isolated_http import (
     SnapshotUnavailable,
     create_validation_app,
 )
+from app.geometry.containment import MetricGeometryInput
 
 
 TOKEN = "synthetic-internal-token-0123456789abcdef"
@@ -25,11 +29,28 @@ FIXTURE = Path(__file__).parents[1] / "m3_plan_contract" / "fixtures" / "advance
 def _snapshot() -> ResolvedCandidateSnapshot:
     plan = json.loads(FIXTURE.read_text(encoding="utf-8"))["baseSharedWallPlan"]
     geometry_json = json.dumps(plan, separators=(",", ":"))
+    land_document = {
+        "projectId": plan["projectId"],
+        "landRevisionId": plan["landRevisionId"],
+        "coordinateFrameId": "synthetic-frame-v1",
+        "geometry": {
+            "type": "Polygon",
+            "coordinates": [[[-1, -1], [9, -1], [9, 4], [-1, 4], [-1, -1]]],
+        },
+    }
+    land_bytes = json.dumps(land_document, separators=(",", ":")).encode()
     return ResolvedCandidateSnapshot(
         UUID(plan["projectId"]), UUID(plan["planId"]), uuid4(),
         UUID(plan["landRevisionId"]), UUID(plan["requirementsRevisionId"]),
         geometry_json, compute_geometry_hash(geometry_json),
+        "synthetic-frame-v1",
+        ResolvedConfirmedLand(
+            UUID(plan["projectId"]), UUID(plan["landRevisionId"]), "synthetic-frame-v1",
+            "sha256:" + sha256(land_bytes).hexdigest(), land_bytes, True,
+        ),
         TrustedValidationDependencies(True, "REVIEWED", "synthetic-rules-v1"),
+        (MetricGeometryInput("synthetic-frame-v1", box(0, 0, 8, 3)),),
+        (MetricGeometryInput("synthetic-frame-v1", box(-0.1, -0.1, 8.1, 3.1)),),
     )
 
 
@@ -105,6 +126,36 @@ def test_dependency_failure_is_sanitized() -> None:
     assert "private" not in response.text
 
 
+def test_missing_confirmed_land_is_a_dependency_failure() -> None:
+    snapshot = _snapshot()
+    missing = ResolvedCandidateSnapshot(**{**snapshot.__dict__, "confirmed_land": None})
+
+    async def resolver(*_):
+        return missing
+
+    response = _client(resolver).post("/plans/validate", json=_request(snapshot))
+    assert response.status_code == 503
+    assert response.json() == {"code": "CONFIRMED_LAND_UNAVAILABLE"}
+
+
+def test_mismatched_confirmed_land_binding_is_rejected() -> None:
+    snapshot = _snapshot()
+    mismatched_land = ResolvedConfirmedLand(
+        snapshot.project_id, uuid4(), snapshot.coordinate_frame_id,
+        snapshot.confirmed_land.geometry_hash, snapshot.confirmed_land.geometry_bytes, True,
+    )
+    mismatched = ResolvedCandidateSnapshot(
+        **{**snapshot.__dict__, "confirmed_land": mismatched_land}
+    )
+
+    async def resolver(*_):
+        return mismatched
+
+    response = _client(resolver).post("/plans/validate", json=_request(snapshot))
+    assert response.status_code == 503
+    assert response.json() == {"code": "INVALID_DEPENDENCY_RESPONSE"}
+
+
 def test_stale_hash_is_rejected_before_evidence() -> None:
     snapshot = _snapshot()
 
@@ -171,3 +222,39 @@ def test_resolver_timeout_is_sanitized() -> None:
     response = client.post("/plans/validate", json=_request(snapshot))
     assert response.status_code == 504
     assert response.json() == {"code": "VALIDATION_DEPENDENCY_TIMEOUT"}
+
+
+def test_truthy_non_boolean_confirmation_is_unavailable() -> None:
+    snapshot = _snapshot()
+    land = ResolvedConfirmedLand(**{**snapshot.confirmed_land.__dict__, "confirmed": 1})
+    malformed = ResolvedCandidateSnapshot(**{**snapshot.__dict__, "confirmed_land": land})
+
+    async def resolver(*_):
+        return malformed
+
+    response = _client(resolver).post("/plans/validate", json=_request(snapshot))
+    assert response.status_code == 503
+    assert response.json() == {"code": "CONFIRMED_LAND_UNAVAILABLE"}
+
+
+def test_malformed_resolver_response_is_sanitized() -> None:
+    snapshot = _snapshot()
+
+    async def resolver(*_):
+        return object()
+
+    response = _client(resolver).post("/plans/validate", json=_request(snapshot))
+    assert response.status_code == 503
+    assert response.json() == {"code": "INVALID_DEPENDENCY_RESPONSE"}
+
+
+def test_malformed_nested_land_response_is_sanitized() -> None:
+    snapshot = _snapshot()
+    malformed = ResolvedCandidateSnapshot(**{**snapshot.__dict__, "confirmed_land": object()})
+
+    async def resolver(*_):
+        return malformed
+
+    response = _client(resolver).post("/plans/validate", json=_request(snapshot))
+    assert response.status_code == 503
+    assert response.json() == {"code": "INVALID_DEPENDENCY_RESPONSE"}

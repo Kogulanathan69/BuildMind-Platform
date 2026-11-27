@@ -140,14 +140,18 @@ class TestCandidateGeometry:
 class TestJobRef:
     def test_empty_job_id_rejected(self):
         with pytest.raises(ValueError, match="job_id"):
-            JobRef(job_id="", project_id="p1", state="COMPLETED")
+            JobRef(job_id="", project_id="p1", state="SUCCEEDED")
 
     def test_empty_project_id_rejected(self):
         with pytest.raises(ValueError, match="project_id"):
-            JobRef(job_id="j1", project_id="", state="COMPLETED")
+            JobRef(job_id="j1", project_id="", state="SUCCEEDED")
 
     def test_completed_eligible(self):
-        assert JobRef("j1", "p1", "COMPLETED").is_eligible_for_selection()
+        assert JobRef("j1", "p1", "SUCCEEDED").is_eligible_for_selection()
+
+    def test_legacy_completed_state_not_eligible(self):
+        # D05 exposes SUCCEEDED, never COMPLETED; reject the old prototype value.
+        assert not JobRef("j1", "p1", "COMPLETED").is_eligible_for_selection()
 
     def test_running_not_eligible(self):
         assert not JobRef("j1", "p1", "RUNNING").is_eligible_for_selection()

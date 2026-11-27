@@ -128,6 +128,18 @@ class TestAlternativeNotInJob:
             _do_select(req, geom, job_cands=frozenset(["cand-other"]))
 
 
+class TestCandidateGeometryIdentity:
+    def test_matching_hash_does_not_override_wrong_candidate_identity(self):
+        # Canonical D06 hash intentionally does not encode candidate_id.
+        # Two candidates can share shape/hash, but cannot share selection identity.
+        geom = make_valid_geometry("cand-1")
+        unrelated = make_valid_geometry("cand-other")
+        assert geom.geometry_hash == unrelated.geometry_hash
+        req = make_selection_request(geom)
+        with pytest.raises(GeometryMismatchError, match="candidate_id"):
+            _do_select(req, unrelated)
+
+
 class TestStaleRevisions:
     def test_stale_land_revision_rejected(self):
         geom = make_valid_geometry("cand-1")
@@ -220,7 +232,7 @@ class TestUntrustedEvidence:
 
 class TestPendingJobRejected:
     def test_pending_job_rejected(self):
-        """PENDING state is not COMPLETED — must be rejected."""
+        """PENDING state is not SUCCEEDED — must be rejected."""
         geom = make_valid_geometry("cand-1")
         pending_job = make_job_ref(state="PENDING")
         req = make_selection_request(geom, job_ref=pending_job)

@@ -257,6 +257,22 @@ class TestRoomOverlaps:
         assert result.passed is False
         assert any(d.code == "ROOM_OVERLAP" for d in result.diagnostics)
 
+    def test_self_intersecting_positive_area_polygon_rejected(self):
+        # Shoelace area is positive but the ring crosses itself.
+        invalid_room = Room(
+            room_id="r1",
+            room_type="bedroom",
+            polygon=Polygon2D(vertices=(
+                Point2D(0, 0), Point2D(4, 0), Point2D(0, 4),
+                Point2D(4, 4), Point2D(0, 2),
+            )),
+        )
+        valid_room = make_square_room("r2", "kitchen", offset_x=8.0)
+        geom = build_geometry((invalid_room, valid_room), (make_wall("w1"),), ())
+        result = validate_edited_candidate(_req(geom))
+        assert result.passed is False
+        assert any(d.code == "ROOM_INVALID_POLYGON" for d in result.diagnostics)
+
     def test_non_overlapping_rooms_pass(self):
         """Well-separated rooms: Shapely intersection area ≈ 0 → no ROOM_OVERLAP."""
         geom = make_valid_geometry("cand-1")  # r1 at [0,4], r2 at [5,9]
@@ -329,6 +345,19 @@ class TestStructuralInvalidity:
             constraints=None,
         )
         with pytest.raises(ValidationSetupError, match="constraints"):
+            validate_edited_candidate(req)
+
+    def test_candidate_id_mismatch_raises_setup_error(self):
+        geom = make_valid_geometry("cand-1")
+        req = EditedValidationRequest(
+            candidate_id="cand-other",
+            geometry=geom,
+            geometry_hash=geom.geometry_hash,
+            land_revision=make_land_rev(),
+            requirements_revision=make_req_rev(),
+            constraints=DEFAULT_CONSTRAINTS,
+        )
+        with pytest.raises(ValidationSetupError, match="candidate_id"):
             validate_edited_candidate(req)
 
     def test_list_constraints_raises_setup_error(self):

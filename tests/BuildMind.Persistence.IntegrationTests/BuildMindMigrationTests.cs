@@ -32,7 +32,8 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
 
     private const string AddPlanRevisionHistory = "20261122080431_AddPlanRevisionHistory";
     private const string AddAtomicPlanMutationPersistence = "20261125053527_AddAtomicPlanMutationPersistence";
-    private static readonly string[] ExpectedMigrations = [InitialFeatureSchema, AddProjectAuthorizationVersion, AddSessionSecurity, AddPlanRevisionHistory, AddAtomicPlanMutationPersistence];
+    private const string AddLandRevisionPersistence = "20261127114628_AddLandRevisionPersistence";
+    private static readonly string[] ExpectedMigrations = [InitialFeatureSchema, AddProjectAuthorizationVersion, AddSessionSecurity, AddPlanRevisionHistory, AddAtomicPlanMutationPersistence, AddLandRevisionPersistence];
 
     private static readonly string[] InitialTables = ["project_requirement_heads", "projects", "requirement_revisions", "users"];
 
@@ -42,8 +43,11 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
     private static readonly string[] PlanHistoryTables =
         ["password_reset_tokens", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
 
-    private static readonly string[] Tables =
+    private static readonly string[] PreLandTables =
         ["atomic_plan_mutation_receipts", "final_plan_confirmations", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
+
+    private static readonly string[] Tables =
+        ["atomic_plan_mutation_receipts", "final_plan_confirmations", "land_revisions", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
 
     [Fact]
     public async Task M01_migrations_exist_in_order_and_match_the_model()
@@ -81,6 +85,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
                 "fk_atomic_receipts_plans=RESTRICT",
                 "fk_final_confirmations_plans=RESTRICT",
                 "fk_final_confirmations_revision=RESTRICT",
+                "fk_land_revisions_projects_project_id=RESTRICT",
                 "fk_password_reset_tokens_users_user_id=RESTRICT",
                 "fk_plan_candidates_base_revision=RESTRICT",
                 "fk_plan_candidates_plans=RESTRICT",
@@ -109,6 +114,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         Assert.Contains("plans.ix_plans_head_revision=1", indexes);
         Assert.Contains("plan_revisions.ix_plan_revisions_parent=1", indexes);
         Assert.Contains("plan_revisions.ux_plan_revisions_version=0", indexes);
+        Assert.Contains("land_revisions.ux_land_revisions_project_id_revision_number=0", indexes);
         Assert.Equal("mediumtext", await ColumnTypeAsync(database, "plan_revisions", "geometry_json"));
         Assert.Equal("varbinary(32)", await ColumnTypeAsync(database, "plan_revisions", "geometry_hash"));
         Assert.Equal("varbinary(32)", await ColumnTypeAsync(database, "plan_revisions", "validation_geometry_hash"));
@@ -159,11 +165,15 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
 
         await migrator.MigrateAsync(AddPlanRevisionHistory);
         Assert.Equal(PlanHistoryTables, await FeatureTablesAsync(database));
-        Assert.Equal(ExpectedMigrations[..^1], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(ExpectedMigrations[..^2], await context.Database.GetAppliedMigrationsAsync());
         Assert.Null(await ColumnTypeAsync(database, "plan_revisions", "validation_issue_codes_json"));
         Assert.Equal(new[] { userId }, await ListAsync(database, "SELECT id FROM users;"));
 
         await migrator.MigrateAsync(AddAtomicPlanMutationPersistence);
+        Assert.Equal(PreLandTables, await FeatureTablesAsync(database));
+        Assert.Equal(ExpectedMigrations[..^1], await context.Database.GetAppliedMigrationsAsync());
+
+        await migrator.MigrateAsync(AddLandRevisionPersistence);
         Assert.Equal(Tables, await FeatureTablesAsync(database));
         Assert.Equal(ExpectedMigrations, await context.Database.GetAppliedMigrationsAsync());
 
@@ -228,7 +238,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         await ExecuteAsync(database,
             $"INSERT INTO users (id, email, normalized_email, password_hash, is_active, created_at_utc) VALUES ('{userId}', 'upgrade@example.invalid', 'UPGRADE@EXAMPLE.INVALID', 'synthetic-hash', 1, UTC_TIMESTAMP(6));");
 
-        var script = migrator.GenerateScript(InitialFeatureSchema, AddAtomicPlanMutationPersistence);
+        var script = migrator.GenerateScript(InitialFeatureSchema, AddLandRevisionPersistence);
         Assert.DoesNotContain("CREATE TABLE `users`", script, StringComparison.Ordinal);
         Assert.DoesNotContain("IF NOT EXISTS(SELECT", script, StringComparison.Ordinal);
 

@@ -179,7 +179,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
 
         await migrator.MigrateAsync(AddSessionSecurity);
         Assert.Equal(SessionSecurityTables, await FeatureTablesAsync(database));
-        Assert.Equal(ExpectedMigrations[..^2], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(ExpectedMigrations[..^3], await context.Database.GetAppliedMigrationsAsync());
         Assert.Equal(new[] { userId }, await ListAsync(database, "SELECT id FROM users;"));
 
         await migrator.MigrateAsync(AddPlanRevisionHistory);

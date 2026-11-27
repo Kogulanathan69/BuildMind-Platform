@@ -385,14 +385,14 @@ public sealed class M5M3ProtectedTransactionCompatibilityTests
         }
         if (scenario is 0 or 5)
         {
-            var observed = await boundary.ExecuteCandidateRejectAsync(scope, expectedSession, Observe, default);
+            var observed = await boundary.ExecuteCandidateTerminalAsync(scope, expectedSession, Observe, default);
             Assert.Equal(scenario == 0, observed);
             Assert.Equal(1, calls);
         }
         else
         {
             await Assert.ThrowsAsync<M3MutationAuthorizationDeniedException>(() =>
-                boundary.ExecuteCandidateRejectAsync(scope, expectedSession, Observe, default));
+                boundary.ExecuteCandidateTerminalAsync(scope, expectedSession, Observe, default));
             Assert.Equal(0, calls);
         }
         Assert.Null(context.Database.CurrentTransaction);

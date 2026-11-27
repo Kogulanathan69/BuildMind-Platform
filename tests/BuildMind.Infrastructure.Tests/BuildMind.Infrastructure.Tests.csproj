@@ -26,4 +26,10 @@
     <ProjectReference Include="../../src/BuildMind.API/BuildMind.API.csproj" />
   </ItemGroup>
 
+  <!-- Synthetic D05 engine SUCCESS fixtures, never production-grade evidence. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Integration/Fixtures/M6D05ReviewedInput.json" LogicalName="BuildMind.M6.D05.ReviewedInput" />
+    <EmbeddedResource Include="Integration/Fixtures/M6D05SuccessResult.json" LogicalName="BuildMind.M6.D05.SuccessResult" />
+  </ItemGroup>
+
 </Project>

@@ -66,6 +66,23 @@ public interface IGenerationInputContextPort
         CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// M3/M7 authoritative evidence gate for each generated D05 draft alternative.
+/// Implementations MUST resolve independently trusted, immutable candidate geometry,
+/// reviewed regulatory provenance, validation binding, and current revision context;
+/// never treat the Python-generated ValidationResultDto flags as proof.
+/// This check is a preflight gate, NOT a substitute for M4's atomic terminal transaction
+/// revalidation of the same evidence. No production implementation is registered yet.
+/// </summary>
+public interface IGenerationAlternativeEvidenceVerifier
+{
+    Task<bool> VerifyAsync(
+        GenerationAuthorizationSnapshot authorization,
+        GenerationInputDto input,
+        GenerationAlternativeDto alternative,
+        CancellationToken cancellationToken);
+}
+
 public enum GenerationJobCreateStatus
 {
     Created,

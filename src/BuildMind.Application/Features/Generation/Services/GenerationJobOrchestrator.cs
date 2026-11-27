@@ -55,6 +55,7 @@ public sealed partial class GenerationJobOrchestrator(
     IGenerationInputContextPort inputContext,
     IGenerationEngineClient engine,
     IGenerationJobRepository repository,
+    IGenerationAlternativeEvidenceVerifier evidenceVerifier,
     TimeProvider clock,
     Func<Guid>? idFactory = null) : IGenerationJobOrchestrator
 {
@@ -63,6 +64,7 @@ public sealed partial class GenerationJobOrchestrator(
     private readonly IGenerationInputContextPort _inputContext = inputContext ?? throw new ArgumentNullException(nameof(inputContext));
     private readonly IGenerationEngineClient _engine = engine ?? throw new ArgumentNullException(nameof(engine));
     private readonly IGenerationJobRepository _repository = repository ?? throw new ArgumentNullException(nameof(repository));
+    private readonly IGenerationAlternativeEvidenceVerifier _evidenceVerifier = evidenceVerifier ?? throw new ArgumentNullException(nameof(evidenceVerifier));
     private readonly TimeProvider _clock = clock ?? throw new ArgumentNullException(nameof(clock));
     private readonly Func<Guid> _idFactory = idFactory ?? Guid.NewGuid;
 
@@ -355,6 +357,17 @@ public sealed partial class GenerationJobOrchestrator(
                 .ConfigureAwait(false);
             if (!stillCurrent)
                 return BuildFailureJob(running, RegisteredJobDiagnosticCodes.InputRevisionMismatch, isInfeasible: false);
+
+            // The engine's self-reported geometryValid/REVIEWED fields are draft metadata,
+            // NOT independently trusted M3/M7 evidence. Each exact alternative must pass
+            // a canonical verifier before any SUCCEEDED transition is proposed to M4.
+            // M4 still MUST repeat head/owner/evidence checks atomically when committing.
+            foreach (var alternative in result.Alternatives)
+            {
+                if (!await _evidenceVerifier.VerifyAsync(auth, input, alternative, cancellationToken)
+                        .ConfigureAwait(false))
+                    return BuildFailureJob(running, RegisteredJobDiagnosticCodes.ValidationUnavailable, isInfeasible: false);
+            }
 
             var completedAt = MaxTimestamp(running.StartedAtUtc!.Value, AlignToMicroseconds(_clock.GetUtcNow()));
             return new GenerationJobDto

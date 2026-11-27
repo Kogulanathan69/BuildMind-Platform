@@ -70,6 +70,111 @@ public sealed class M6GenerationJobOrchestratorTests
     private static StartGenerationJobRequest Request(string key = "test-key") =>
         new(ProjectId, key, 42, LandId, RequirementsId);
 
+    private static T SyntheticFixture<T>(string resourceName) where T : class
+    {
+        using var stream = typeof(M6GenerationJobOrchestratorTests).Assembly
+            .GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException("Missing synthetic D05 fixture: " + resourceName);
+        using var reader = new StreamReader(stream);
+        return GenerationContractBoundary.Parse<T>(reader.ReadToEnd());
+    }
+
+    private static GenerationInputDto ReviewedInput() =>
+        SyntheticFixture<GenerationInputDto>("BuildMind.M6.D05.ReviewedInput");
+
+    private static GenerationResultDto SuccessfulResult() =>
+        SyntheticFixture<GenerationResultDto>("BuildMind.M6.D05.SuccessResult");
+
+    private static Scenario SuccessfulScenario()
+    {
+        var scenario = new Scenario();
+        scenario.Context.ResolvedInput = ReviewedInput();
+        scenario.Engine.Execute = (_, _) => Task.FromResult(SuccessfulResult());
+        return scenario;
+    }
+
+    [Fact]
+    public async Task Success_requires_all_three_independently_verified_alternatives()
+    {
+        var scenario = SuccessfulScenario();
+        var result = await scenario.Orchestrator.StartOrReplayAsync(Request(), CancellationToken.None);
+
+        Assert.Equal(GenerationOperationStatus.Accepted, result.Status);
+        Assert.Equal(GenerationJobStates.Succeeded, result.Job!.State);
+        Assert.Equal(3, result.Job.Result!.Alternatives.Count);
+        Assert.Equal(3, scenario.Evidence.Calls);
+        Assert.All(scenario.Evidence.Scopes, scope =>
+        {
+            Assert.Equal(ProjectId, scope.ProjectId);
+            Assert.Equal(ActorId, scope.ActorId);
+            Assert.Equal(1, scope.AuthorizationVersion);
+        });
+        Assert.Equal(new[] { "QUEUED", "RUNNING", "SUCCEEDED" }, scenario.Repository.States);
+    }
+
+    [Fact]
+    public async Task Rejected_first_evidence_never_persists_succeeded_result()
+    {
+        var scenario = SuccessfulScenario();
+        scenario.Evidence.RejectAtCall = 1;
+        var result = await scenario.Orchestrator.StartOrReplayAsync(Request(), CancellationToken.None);
+
+        Assert.Equal(GenerationOperationStatus.Accepted, result.Status);
+        Assert.Equal(GenerationJobStates.Failed, result.Job!.State);
+        Assert.Equal(RegisteredJobDiagnosticCodes.ValidationUnavailable, result.Job.Failure!.ReasonCode);
+        Assert.Null(result.Job.Result);
+        Assert.Equal(1, scenario.Evidence.Calls);
+        Assert.Equal(new[] { "QUEUED", "RUNNING", "FAILED" }, scenario.Repository.States);
+    }
+
+    [Fact]
+    public async Task Rejected_later_evidence_does_not_persist_partial_alternatives()
+    {
+        var scenario = SuccessfulScenario();
+        scenario.Evidence.RejectAtCall = 3;
+        var result = await scenario.Orchestrator.StartOrReplayAsync(Request(), CancellationToken.None);
+
+        Assert.Equal(GenerationJobStates.Failed, result.Job!.State);
+        Assert.Null(result.Job.Result);
+        Assert.Equal(3, scenario.Evidence.Calls);
+        Assert.Equal(new[] { "QUEUED", "RUNNING", "FAILED" }, scenario.Repository.States);
+    }
+
+    [Fact]
+    public async Task Evidence_dependency_exception_fails_safely_without_exposing_secrets()
+    {
+        var scenario = SuccessfulScenario();
+        scenario.Evidence.Error = new InvalidOperationException("private-m7-review-secret");
+        var result = await scenario.Orchestrator.StartOrReplayAsync(Request(), CancellationToken.None);
+
+        Assert.Equal(GenerationJobStates.Failed, result.Job!.State);
+        Assert.Equal(RegisteredJobDiagnosticCodes.GenerationFailed, result.Job.Failure!.ReasonCode);
+        Assert.DoesNotContain("private-m7-review-secret", result.Job.Failure.Diagnostics[0].Message);
+        Assert.Null(result.Job.Result);
+    }
+
+    [Fact]
+    public async Task Non_success_engine_outcomes_never_call_authoritative_evidence_verifier()
+    {
+        var scenario = new Scenario();
+        var result = await scenario.Orchestrator.StartOrReplayAsync(Request(), CancellationToken.None);
+
+        Assert.Equal(GenerationJobStates.Failed, result.Job!.State);
+        Assert.Equal(0, scenario.Evidence.Calls);
+    }
+
+    [Fact]
+    public async Task Stale_revisions_prevent_evidence_checks_and_success()
+    {
+        var scenario = SuccessfulScenario();
+        scenario.Context.RevisionsCurrent = false;
+        var result = await scenario.Orchestrator.StartOrReplayAsync(Request(), CancellationToken.None);
+
+        Assert.Equal(GenerationJobStates.Failed, result.Job!.State);
+        Assert.Equal(RegisteredJobDiagnosticCodes.InputRevisionMismatch, result.Job.Failure!.ReasonCode);
+        Assert.Equal(0, scenario.Evidence.Calls);
+    }
+
     [Fact]
     public async Task M4_repository_writes_carry_the_exact_authenticated_actor_and_authorization_version()
     {
@@ -123,9 +228,10 @@ public sealed class M6GenerationJobOrchestratorTests
         public FakeInputContext Context { get; } = new();
         public FakeRepository Repository { get; } = new();
         public FakeEngine Engine { get; } = new();
+        public FakeEvidenceVerifier Evidence { get; } = new();
 
         public GenerationJobOrchestrator Orchestrator =>
-            new(User, Authorization, Context, Engine, Repository, TimeProvider.System);
+            new(User, Authorization, Context, Engine, Repository, Evidence, TimeProvider.System);
     }
 
     [Fact]
@@ -369,6 +475,7 @@ public sealed class M6GenerationJobOrchestratorTests
     {
         public int ResolveCalls { get; private set; }
         public bool RevisionsCurrent { get; set; } = true;
+        public GenerationInputDto? ResolvedInput { get; set; }
 
         public Task<GenerationInputResolution> ResolveAsync(
             GenerationAuthorizationSnapshot authorization,
@@ -378,7 +485,7 @@ public sealed class M6GenerationJobOrchestratorTests
             CancellationToken cancellationToken)
         {
             ResolveCalls++;
-            return Task.FromResult(new GenerationInputResolution(GenerationInputResolutionStatus.Ready, ValidInput()));
+            return Task.FromResult(new GenerationInputResolution(GenerationInputResolutionStatus.Ready, ResolvedInput ?? ValidInput()));
         }
 
         public Task<bool> AreRevisionsCurrentAsync(
@@ -397,6 +504,33 @@ public sealed class M6GenerationJobOrchestratorTests
         {
             Calls++;
             return Execute(input, cancellationToken);
+        }
+    }
+
+    private sealed class FakeEvidenceVerifier : IGenerationAlternativeEvidenceVerifier
+    {
+        public int Calls { get; private set; }
+        public int RejectAtCall { get; set; }
+        public Exception? Error { get; set; }
+        public List<GenerationAuthorizationSnapshot> Scopes { get; } = [];
+
+        public Task<bool> VerifyAsync(
+            GenerationAuthorizationSnapshot authorization,
+            GenerationInputDto input,
+            GenerationAlternativeDto alternative,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Calls++;
+            Scopes.Add(authorization);
+            if (Error is not null) throw Error;
+            // Synthetic verifier exercises orchestration behavior only. It does NOT
+            // provide or emulate authoritative M3/M7 persisted validation evidence.
+            return Task.FromResult(Calls != RejectAtCall &&
+                alternative.ProjectId == input.ProjectId &&
+                alternative.LandRevisionId == input.LandRevisionId &&
+                alternative.RequirementsRevisionId == input.RequirementsRevisionId &&
+                alternative.Validation.CandidateId == alternative.Geometry.PlanId);
         }
     }
 

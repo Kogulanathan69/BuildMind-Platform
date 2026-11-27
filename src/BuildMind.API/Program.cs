@@ -1,5 +1,6 @@
 using BuildMind.API;
 using BuildMind.API.Documentation;
+using BuildMind.API.Endpoints.Land;
 using BuildMind.API.Endpoints.Regulations;
 using BuildMind.API.Health;
 using BuildMind.API.Routing;
@@ -28,6 +29,9 @@ var m1AuthEnabled = builder.AddM1AuthenticationApi();
 if (m1AuthEnabled)
 {
     builder.Services.AddDashboardFeature();
+    // M2 D07 Land: IProjectRepository is available only with active M1 authentication.
+    // Survey endpoints remain unregistered until their storage dependencies are ready.
+    builder.Services.AddLandFeature();
 }
 
 // M7 public regulation evidence retrieval: OFF unless Regulations:Retrieval:Enabled (lead contract approval pending).

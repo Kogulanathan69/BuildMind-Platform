@@ -55,6 +55,10 @@ internal sealed partial class DisposableMySqlDatabase : IAsyncDisposable
         }
 
         var name = "buildmind_test_" + Guid.NewGuid().ToString("N");
+        // Every disposable schema has a unique connection string. Retaining a pool per
+        // schema exhausts server connections during the full integration suite.
+        // Disable pooling for these short-lived test connections only.
+        builder.Pooling = false;
         builder.Database = string.Empty;
         var server = builder.ConnectionString;
 

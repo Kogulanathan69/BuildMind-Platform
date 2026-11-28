@@ -1,5 +1,6 @@
-﻿using BuildMind.Application.Features.PlanEditor.Integration;
+using BuildMind.Application.Features.PlanEditor.Integration;
 using BuildMind.Infrastructure.Persistence;
+using BuildMind.Infrastructure.Persistence.Repositories.Identity;
 using BuildMind.Infrastructure.Persistence.Repositories.Projects;
 using BuildMind.Infrastructure.Persistence.Transactions;
 using Microsoft.EntityFrameworkCore;
@@ -63,15 +64,10 @@ internal sealed class M3MutationTransactionBoundary(
             if (!authorized)
                 throw new M3MutationAuthorizationDeniedException();
 
-            var sessions = await context.Database.SqlQuery<LockedSessionRow>($"""
-                SELECT is_active AS IsActive, token_version AS TokenVersion
-                FROM users
-                WHERE id = {scope.TrustedActorId}
-                FOR UPDATE
-                """).ToListAsync(token).ConfigureAwait(false);
-            var session = sessions.SingleOrDefault();
-            if (session is null || !session.IsActive ||
-                session.TokenVersion != expectedSessionVersion)
+            var sessionAuthorized = await new M1MutationSessionGuard(context)
+                .LockAndCheckAsync(scope.TrustedActorId, expectedSessionVersion, token)
+                .ConfigureAwait(false);
+            if (!sessionAuthorized)
             {
                 throw new M3MutationAuthorizationDeniedException();
             }
@@ -80,11 +76,6 @@ internal sealed class M3MutationTransactionBoundary(
         }, cancellationToken);
     }
 
-    private sealed class LockedSessionRow
-    {
-        public bool IsActive { get; set; }
-        public long TokenVersion { get; set; }
-    }
 }
 
 internal sealed class M3MutationAuthorizationDeniedException

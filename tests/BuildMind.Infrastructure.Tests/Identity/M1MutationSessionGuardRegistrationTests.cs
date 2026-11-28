@@ -20,7 +20,7 @@ public sealed class M1MutationSessionGuardRegistrationTests
         services.AddM1Authentication(options);
         services.AddM1Authentication(options);
 
-        var registration = Assert.Single(services.Where(x => x.ServiceType == typeof(M1MutationSessionGuard)));
+        var registration = Assert.Single(services, x => x.ServiceType == typeof(M1MutationSessionGuard));
         Assert.Equal(ServiceLifetime.Scoped, registration.Lifetime);
         Assert.Equal(typeof(M1MutationSessionGuard), registration.ImplementationType);
     }

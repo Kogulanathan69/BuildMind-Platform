@@ -33,8 +33,15 @@ public sealed class SchemaModelTests
     [Fact]
     public void Model_maps_only_infrastructure_records_never_domain_types()
     {
+        // Records live under Persistence.Records (feature sub-namespaces allowed); domain types never appear.
+        var root = typeof(ProjectRecord).Namespace!;
+        Assert.Contains(typeof(PlanRecord).Namespace, new[] { root + ".PlanEditor" });
         Assert.All(Model().GetEntityTypes(), e =>
-            Assert.Contains(e.ClrType.Namespace, new[] { typeof(ProjectRecord).Namespace, typeof(PlanRecord).Namespace }));
+        {
+            Assert.True(e.ClrType.Namespace == root || e.ClrType.Namespace!.StartsWith(root + ".", StringComparison.Ordinal),
+                e.ClrType.FullName);
+            Assert.False(e.ClrType.Namespace!.StartsWith("BuildMind.Domain", StringComparison.Ordinal));
+        });
     }
 
     [Fact]
@@ -81,7 +88,6 @@ public sealed class SchemaModelTests
                 "fk_atomic_receipts_plans",
                 "fk_final_confirmations_plans",
                 "fk_final_confirmations_revision",
-                "fk_land_revisions_projects_project_id",
                 "fk_password_reset_tokens_users_user_id",
                 "fk_plan_candidates_applied_revision",
                 "fk_plan_candidates_base_revision",
@@ -95,13 +101,25 @@ public sealed class SchemaModelTests
                 "fk_projects_users_owner_id",
                 "fk_refresh_tokens_users_user_id",
                 "fk_requirement_revisions_projects_project_id",
-            },
+            }.Concat(PersistenceRegistrationTests.CaptainMigrations.SelectMany(m => m.ForeignKeys)).Order(StringComparer.Ordinal),
             foreignKeys.Select(fk => fk.GetConstraintName()).OrderBy(n => n, StringComparer.Ordinal));
         Assert.All(foreignKeys, fk => Assert.Equal(
             fk.GetConstraintName() is "fk_plan_revisions_parent" or "fk_plan_candidates_applied_revision"
                 ? DeleteBehavior.ClientNoAction
                 : DeleteBehavior.Restrict,
             fk.DeleteBehavior));
+    }
+
+    [Fact]
+    public void Receipt_restricts_deletion_of_the_same_project_revision()
+    {
+        var fk = Entity<BuildMind.Infrastructure.Persistence.Records.Requirements.RequirementMutationReceiptRecord>()
+            .GetForeignKeys().Single();
+        Assert.Equal(typeof(RequirementRevisionRecord), fk.PrincipalEntityType.ClrType);
+        Assert.Equal(new[] { "project_id", "saved_revision_id" }, fk.Properties.Select(p => p.GetColumnName()));
+        Assert.Equal("ak_requirement_revisions_project_id_id", fk.PrincipalKey.GetName());
+        Assert.Equal(new[] { "project_id", "id" }, fk.PrincipalKey.Properties.Select(p => p.GetColumnName()));
+        Assert.Equal(DeleteBehavior.Restrict, fk.DeleteBehavior);
     }
 
     [Fact]

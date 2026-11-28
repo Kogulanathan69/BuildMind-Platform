@@ -81,3 +81,35 @@ def test_internal_verified_location_requires_complete_data():
             locality="Jaffna",
             source="GEOCODER_VERIFIED",
         )
+
+def test_location_input_without_data_is_missing():
+    assert LandLocationInput().status == "MISSING"
+
+
+def test_location_input_rejects_coordinates_without_pair():
+    with pytest.raises(ValidationError):
+        LandLocationInput(longitude=80.0)
+
+
+@pytest.mark.parametrize(
+    "coordinates",
+    [
+        {"longitude": 181.0, "latitude": 9.7},
+        {"longitude": 80.0, "latitude": 91.0},
+    ],
+)
+def test_location_input_rejects_out_of_range_coordinates(coordinates):
+    with pytest.raises(ValidationError):
+        LandLocationInput(**coordinates)
+
+
+def test_location_input_accepts_user_selected_coordinate_pair():
+    location = LandLocationInput(
+        locality="Jaffna",
+        source="USER_SELECTED",
+        longitude=80.0,
+        latitude=9.7,
+    )
+
+    assert location.status == "USER_PROVIDED"
+    assert location.to_land_location().status == "USER_PROVIDED"

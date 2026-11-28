@@ -49,7 +49,7 @@ public sealed class LandRevisionModelTests
         Assert.False(area.IsNullable);
 
         Assert.Equal("double", perimeter.GetColumnType());
-        Assert.False(perimeter.IsNullable);
+        Assert.True(perimeter.IsNullable);
     }
 
     [Fact]

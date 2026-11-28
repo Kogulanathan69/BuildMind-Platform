@@ -19,7 +19,11 @@ internal sealed class LandRevisionRecordConfiguration
 
             table.HasCheckConstraint(
                 "ck_land_revisions_area",
-                "area_m2 > 0 AND perimeter_m > 0");
+                "area_m2 > 0 AND (perimeter_m IS NULL OR perimeter_m > 0)");
+
+            table.HasCheckConstraint(
+                "ck_land_revisions_edge_count",
+                "edge_count >= 3");
 
             table.HasCheckConstraint(
                 "ck_land_revisions_geometry_json_valid",
@@ -161,8 +165,32 @@ internal sealed class LandRevisionRecordConfiguration
             .IsRequired();
 
         builder.Property(r => r.PerimeterM)
-            .HasColumnName("perimeter_m")
+            .HasColumnName("perimeter_m");
+
+        builder.Property(r => r.LandJson)
+            .HasColumnName("land_json")
+            .HasColumnType("mediumtext")
+            .ForMySQLHasCharset("utf8mb4")
             .IsRequired();
+
+        builder.Property(r => r.EdgeCount)
+            .HasColumnName("edge_count")
+            .IsRequired();
+
+        builder.Property(r => r.SurveyId)
+            .HasColumnName("survey_id");
+
+        builder.Property(r => r.CreatedBy)
+            .HasColumnName("created_by");
+
+        builder.Property(r => r.FrameJson)
+            .HasColumnName("frame_json")
+            .HasColumnType("mediumtext");
+
+        builder.Property(r => r.GeometryDigest)
+            .HasColumnName("geometry_digest")
+            .HasMaxLength(64)
+            .IsFixedLength();
 
         builder.Property(r => r.CreatedAtUtc)
             .HasColumnName("created_at_utc")
@@ -226,6 +254,15 @@ internal sealed class LandRevisionRecordConfiguration
             .HasForeignKey(r => r.ProjectId)
             .HasConstraintName("fk_land_revisions_projects_project_id")
             .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne<UserRecord>()
+            .WithMany()
+            .HasForeignKey(r => r.CreatedBy)
+            .HasConstraintName("fk_land_revisions_users_created_by")
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasIndex(r => r.CreatedBy)
+            .HasDatabaseName("ix_land_revisions_created_by");
 
         builder.HasIndex(r => new { r.ProjectId, r.RevisionNumber })
             .IsUnique()

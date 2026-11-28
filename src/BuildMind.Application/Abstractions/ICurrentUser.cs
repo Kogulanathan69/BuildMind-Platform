@@ -27,11 +27,14 @@ public interface ICurrentUser
     /// </summary>
     long? SessionVersion => null;
 
+    /// <summary>Server-issued token version claim (<c>tv</c>) when authenticated by JWT, or <c>null</c>.</summary>
+    long? TokenVersion => SessionVersion;
+
     /// <summary>Returns the authenticated user identifier or throws <see cref="UnauthenticatedAccessException"/>.</summary>
     Guid GetRequiredUserId();
 
     /// <summary>Returns the positive validated session generation or fails closed.</summary>
-    long GetRequiredSessionVersion() => SessionVersion is > 0 and var version
+    long GetRequiredSessionVersion() => (SessionVersion ?? TokenVersion) is > 0 and var version
         ? version
         : throw new UnauthenticatedAccessException();
 }

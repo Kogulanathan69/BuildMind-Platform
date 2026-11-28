@@ -48,6 +48,8 @@ public sealed class RequirementsSectionsEndpointModule : IApiEndpointModule
         context.Response.Headers.CacheControl = "no-store";
         if (!Guid.TryParse(id, out var project) || project == Guid.Empty) return RequirementsEndpointModule.InvalidProject();
         if (!context.Request.HasJsonContentType()) return RequirementsEndpointModule.Problem(415);
+        if (context.Request.Headers.ContainsKey("Idempotency-Key"))
+            return await RequirementMutationHttp.PutAsync<T>(project, context, token);
         T? request;
         try { request = await context.Request.ReadFromJsonAsync<T>(token); }
         catch (JsonException) { return InvalidBody(); }

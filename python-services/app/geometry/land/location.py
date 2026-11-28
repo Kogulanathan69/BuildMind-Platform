@@ -1,9 +1,9 @@
-﻿
+
 """M2 land location DTOs and validation."""
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class LandLocationInput(BaseModel):
@@ -19,6 +19,16 @@ class LandLocationInput(BaseModel):
     latitude: float | None = Field(
         default=None, ge=-90, le=90, allow_inf_nan=False
     )
+
+    @field_validator("locality")
+    @classmethod
+    def normalize_locality(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("Locality must not be blank")
+        return value
 
     @model_validator(mode="after")
     def validate_location(self):
@@ -72,6 +82,16 @@ class LandLocation(BaseModel):
     latitude: float | None = Field(
         default=None, ge=-90, le=90, allow_inf_nan=False
     )
+
+    @field_validator("locality")
+    @classmethod
+    def normalize_locality(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("Locality must not be blank")
+        return value
 
     @model_validator(mode="after")
     def validate_location(self):

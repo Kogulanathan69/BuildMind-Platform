@@ -31,7 +31,19 @@ internal sealed class LandRevisionRecord
 
     public double AreaM2 { get; set; }
 
-    public double PerimeterM { get; set; }
+    public double? PerimeterM { get; set; }
+
+    public string LandJson { get; set; } = string.Empty;
+
+    public int EdgeCount { get; set; }
+
+    public Guid? SurveyId { get; set; }
+
+    public Guid? CreatedBy { get; set; }
+
+    public string? FrameJson { get; set; }
+
+    public string? GeometryDigest { get; set; }
 
     public DateTimeOffset CreatedAtUtc { get; set; }
 

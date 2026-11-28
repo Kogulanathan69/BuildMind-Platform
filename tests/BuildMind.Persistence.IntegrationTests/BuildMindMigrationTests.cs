@@ -33,7 +33,8 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
     private const string AddPlanRevisionHistory = "20261122080431_AddPlanRevisionHistory";
     private const string AddAtomicPlanMutationPersistence = "20261125053527_AddAtomicPlanMutationPersistence";
     private const string AddLandRevisionPersistence = "20261127114628_AddLandRevisionPersistence";
-    private static readonly string[] ExpectedMigrations = [InitialFeatureSchema, AddProjectAuthorizationVersion, AddSessionSecurity, AddPlanRevisionHistory, AddAtomicPlanMutationPersistence, AddLandRevisionPersistence];
+    private const string AddEmailOtpVerification = "20261128055859_AddEmailOtpVerification";
+    private static readonly string[] ExpectedMigrations = [InitialFeatureSchema, AddProjectAuthorizationVersion, AddSessionSecurity, AddPlanRevisionHistory, AddAtomicPlanMutationPersistence, AddLandRevisionPersistence, AddEmailOtpVerification];
 
     private static readonly string[] InitialTables = ["project_requirement_heads", "projects", "requirement_revisions", "users"];
 
@@ -46,8 +47,10 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
     private static readonly string[] PreLandTables =
         ["atomic_plan_mutation_receipts", "final_plan_confirmations", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
 
-    private static readonly string[] Tables =
+    private static readonly string[] PreOtpTables =
         ["atomic_plan_mutation_receipts", "final_plan_confirmations", "land_revisions", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
+
+    private static readonly string[] Tables = [.. PreOtpTables.Take(1), "email_otp_challenges", .. PreOtpTables.Skip(1)];
 
     [Fact]
     public async Task M01_migrations_exist_in_order_and_match_the_model()
@@ -83,6 +86,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
             new[]
             {
                 "fk_atomic_receipts_plans=RESTRICT",
+                "fk_email_otp_users_user_id=RESTRICT",
                 "fk_final_confirmations_plans=RESTRICT",
                 "fk_final_confirmations_revision=RESTRICT",
                 "fk_land_revisions_projects_project_id=RESTRICT",
@@ -106,6 +110,9 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
             "SELECT DISTINCT CONCAT(table_name, '.', index_name, '=', non_unique) FROM information_schema.statistics WHERE table_schema = DATABASE() AND index_name <> 'PRIMARY' ORDER BY 1;");
         output.WriteLine("Indexes: " + string.Join(", ", indexes));
         Assert.Contains("users.ux_users_normalized_email=0", indexes);
+        Assert.Contains("email_otp_challenges.ux_email_otp_challenge_id=0", indexes);
+        Assert.Equal("char(64)", await ColumnTypeAsync(database, "email_otp_challenges", "protected_code"));
+        Assert.Equal("datetime(6)|YES|NULL", await ColumnShapeAsync(database, "users", "email_verified_at_utc"));
         Assert.Contains("requirement_revisions.ux_requirement_revisions_project_id_revision_number=0", indexes);
         Assert.Contains("projects.ix_projects_owner_id_created_at_utc=1", indexes);
         Assert.Contains("refresh_tokens.ux_refresh_tokens_token_hash=0", indexes);
@@ -165,21 +172,32 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
 
         await migrator.MigrateAsync(AddPlanRevisionHistory);
         Assert.Equal(PlanHistoryTables, await FeatureTablesAsync(database));
-        Assert.Equal(ExpectedMigrations[..^2], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(ExpectedMigrations.Take(4), await context.Database.GetAppliedMigrationsAsync());
         Assert.Null(await ColumnTypeAsync(database, "plan_revisions", "validation_issue_codes_json"));
         Assert.Equal(new[] { userId }, await ListAsync(database, "SELECT id FROM users;"));
 
         await migrator.MigrateAsync(AddAtomicPlanMutationPersistence);
         Assert.Equal(PreLandTables, await FeatureTablesAsync(database));
-        Assert.Equal(ExpectedMigrations[..^1], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(ExpectedMigrations[..^2], await context.Database.GetAppliedMigrationsAsync());
 
         await migrator.MigrateAsync(AddLandRevisionPersistence);
+        Assert.Equal(PreOtpTables, await FeatureTablesAsync(database));
+        Assert.Equal(ExpectedMigrations[..^1], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Null(await ColumnTypeAsync(database, "users", "email_verified_at_utc"));
+        await migrator.MigrateAsync(AddEmailOtpVerification);
         Assert.Equal(Tables, await FeatureTablesAsync(database));
         Assert.Equal(ExpectedMigrations, await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal("datetime(6)|YES|NULL", await ColumnShapeAsync(database, "users", "email_verified_at_utc"));
+        Assert.Equal(new[] { userId }, await ListAsync(database, "SELECT id FROM users;"));
+        await migrator.MigrateAsync(AddLandRevisionPersistence);
+        Assert.Equal(PreOtpTables, await FeatureTablesAsync(database));
+        Assert.Null(await ColumnTypeAsync(database, "users", "email_verified_at_utc"));
+        await migrator.MigrateAsync(AddEmailOtpVerification);
+        Assert.Equal(Tables, await FeatureTablesAsync(database));
 
         await migrator.MigrateAsync(AddSessionSecurity);
         Assert.Equal(SessionSecurityTables, await FeatureTablesAsync(database));
-        Assert.Equal(ExpectedMigrations[..^3], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(ExpectedMigrations.Take(3), await context.Database.GetAppliedMigrationsAsync());
         Assert.Equal(new[] { userId }, await ListAsync(database, "SELECT id FROM users;"));
 
         await migrator.MigrateAsync(AddPlanRevisionHistory);
@@ -238,7 +256,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         await ExecuteAsync(database,
             $"INSERT INTO users (id, email, normalized_email, password_hash, is_active, created_at_utc) VALUES ('{userId}', 'upgrade@example.invalid', 'UPGRADE@EXAMPLE.INVALID', 'synthetic-hash', 1, UTC_TIMESTAMP(6));");
 
-        var script = migrator.GenerateScript(InitialFeatureSchema, AddLandRevisionPersistence);
+        var script = migrator.GenerateScript(InitialFeatureSchema, AddEmailOtpVerification);
         Assert.DoesNotContain("CREATE TABLE `users`", script, StringComparison.Ordinal);
         Assert.DoesNotContain("IF NOT EXISTS(SELECT", script, StringComparison.Ordinal);
 

@@ -14,6 +14,8 @@ public sealed class User
 
     public string? PhoneNumber { get; set; }
 
+    public DateTimeOffset? EmailVerifiedAtUtc { get; private set; }
+
     public bool IsActive { get; private set; } = true;
 
     /// <summary>
@@ -34,7 +36,7 @@ public sealed class User
         string? phoneNumber,
         bool isActive,
         DateTimeOffset createdAtUtc,
-        long tokenVersion = 1)
+        long tokenVersion = 1, DateTimeOffset? emailVerifiedAtUtc = null)
     {
         if (id == Guid.Empty)
             throw new ArgumentException(
@@ -54,7 +56,8 @@ public sealed class User
             PhoneNumber = phoneNumber,
             IsActive = isActive,
             CreatedAtUtc = createdAtUtc,
-            TokenVersion = tokenVersion
+            TokenVersion = tokenVersion,
+            EmailVerifiedAtUtc = emailVerifiedAtUtc
         };
     }
 }

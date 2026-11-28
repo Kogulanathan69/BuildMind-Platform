@@ -202,6 +202,23 @@ public sealed class AuthenticationServiceTests
         Assert.Equal(0, _tokens.IssuedCount);
     }
 
+    [Theory]
+    [InlineData(true, false, true, true, false)]
+    [InlineData(true, true, true, true, true)]
+    [InlineData(false, false, true, true, true)]
+    [InlineData(true, true, true, false, false)]
+    [InlineData(true, true, false, true, false)]
+    public async Task OtpVerificationPolicyControlsLogin(bool enabled, bool verified, bool active, bool correctPassword, bool expected)
+    {
+        var service = new AuthenticationService(_users, _passwords, _tokens, new EmailOtpOptions { Enabled = enabled });
+        await service.RegisterAsync(Registration(), CancellationToken.None);
+        var user = Assert.Single(_users.Users);
+        _users.Users[0] = User.Restore(user.Id, user.Email, user.NormalizedEmail, user.PasswordHash, user.FullName, user.PhoneNumber, active, user.CreatedAtUtc, user.TokenVersion, verified ? DateTimeOffset.UtcNow : null);
+        var result = await service.LoginAsync(Login(password: correctPassword ? TestPassword : "WrongPassword123!"), CancellationToken.None);
+        Assert.Equal(expected, result is not null);
+        Assert.Equal(expected ? 1 : 0, _tokens.IssuedCount);
+    }
+
     private sealed class FakeUserRepository : IUserRepository
     {
         public List<User> Users { get; } = new();

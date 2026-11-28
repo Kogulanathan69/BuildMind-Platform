@@ -63,6 +63,7 @@ public sealed class SessionServiceTests
         var stored = Assert.Single(fx.Refresh.Created);
         Assert.Equal(RefreshTokenCodec.Hash(response!.RefreshToken!), stored.TokenHash);
         Assert.Equal(fx.User.Id, stored.UserId);
+        Assert.Equal(fx.User.TokenVersion, stored.ExpectedTokenVersion);
         Assert.Equal(Now.AddDays(7), stored.ExpiresAtUtc);
         Assert.Equal(Now.AddDays(30), stored.AbsoluteExpiresAtUtc);
         Assert.Equal(stored.ExpiresAtUtc, response.RefreshTokenExpiresAtUtc);
@@ -94,7 +95,7 @@ public sealed class SessionServiceTests
     public async Task Rotation_for_an_inactive_account_revokes_every_session_and_fails()
     {
         var fx = new Fixture(enabled: true, active: false);
-        fx.Refresh.NextResult = new RefreshRotationResult(RefreshRotationStatus.Rotated, fx.User.Id, Now.AddDays(7));
+        fx.Refresh.NextResult = new RefreshRotationResult(RefreshRotationStatus.Rotated, fx.User.Id, Now.AddDays(7), fx.User.TokenVersion);
 
         Assert.Null(await fx.Service.RefreshAsync(RefreshTokenCodec.Generate(), default));
         Assert.Equal([(fx.User.Id, SessionService.ReasonInactive)], fx.Sessions.Revocations);
@@ -105,7 +106,7 @@ public sealed class SessionServiceTests
     public async Task Successful_rotation_returns_a_new_refresh_token_and_access_token()
     {
         var fx = new Fixture(enabled: true);
-        fx.Refresh.NextResult = new RefreshRotationResult(RefreshRotationStatus.Rotated, fx.User.Id, Now.AddDays(7));
+        fx.Refresh.NextResult = new RefreshRotationResult(RefreshRotationStatus.Rotated, fx.User.Id, Now.AddDays(7), fx.User.TokenVersion);
         var presented = RefreshTokenCodec.Generate();
 
         var response = await fx.Service.RefreshAsync(presented, default);
@@ -136,16 +137,42 @@ public sealed class SessionServiceTests
         new RefreshTokenOptions().Validate();
     }
 
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, true)]
+    public async Task OtpVerificationPolicyControlsRefresh(bool enabled, bool verified, bool expected)
+    {
+        var fx = new Fixture(enabled: true, otpEnabled: enabled, verified: verified);
+        fx.Refresh.NextResult = new RefreshRotationResult(RefreshRotationStatus.Rotated, fx.User.Id, Now.AddDays(7), fx.User.TokenVersion);
+        var result = await fx.Service.RefreshAsync(RefreshTokenCodec.Generate(), default);
+        Assert.Equal(expected, result is not null);
+        Assert.Equal(expected ? 1 : 0, fx.Tokens.Issued);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0L)]
+    [InlineData(2L)]
+    public async Task Rotation_with_invalid_or_changed_generation_is_rejected(long? version)
+    {
+        var fx = new Fixture(enabled: true);
+        fx.Refresh.NextResult = new RefreshRotationResult(RefreshRotationStatus.Rotated, fx.User.Id, Now.AddDays(7), version);
+        Assert.Null(await fx.Service.RefreshAsync(RefreshTokenCodec.Generate(), default));
+        Assert.Equal(0, fx.Tokens.Issued);
+        Assert.Empty(fx.Sessions.Revocations);
+    }
+
     private sealed class Fixture
     {
-        public Fixture(bool enabled, bool active = true)
+        public Fixture(bool enabled, bool active = true, bool otpEnabled = false, bool verified = false)
         {
             User = global::BuildMind.Domain.Entities.User.Restore(Guid.NewGuid(), "dana@example.invalid", "DANA@EXAMPLE.INVALID",
-                "hash:" + Password, null, null, active, Now);
+                "hash:" + Password, null, null, active, Now, 1, verified ? Now : null);
             Users = new Users(User);
             Service = new SessionService(
-                new AuthenticationService(Users, new Passwords(), Tokens),
-                Users, Tokens, Refresh, Sessions, new RefreshTokenOptions { Enabled = enabled }, new FixedTime());
+                new AuthenticationService(Users, new Passwords(), Tokens, new EmailOtpOptions { Enabled = otpEnabled }),
+                Users, Tokens, Refresh, Sessions, new RefreshTokenOptions { Enabled = enabled }, new FixedTime(), new EmailOtpOptions { Enabled = otpEnabled });
         }
 
         public User User { get; }

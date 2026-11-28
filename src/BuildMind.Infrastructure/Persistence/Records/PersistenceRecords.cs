@@ -12,6 +12,8 @@ namespace BuildMind.Infrastructure.Persistence.Records;
 /// </remarks>
 internal sealed class UserRecord
 {
+    public DateTimeOffset? EmailVerifiedAtUtc { get; set; }
+
     public const int EmailMaxLength = 254;          // M1 auth validators
     public const int PasswordHashMaxLength = 512;   // hash format undecided (A1/A2); sized generously
     public const int FullNameMaxLength = 100;       // M1 UpdateProfileRequestValidator

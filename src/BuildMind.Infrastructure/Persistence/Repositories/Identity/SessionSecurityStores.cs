@@ -15,7 +15,7 @@ internal sealed class UserSessionStore(BuildMindDbContext context, TransactionRu
         context.Set<UserRecord>()
             .AsNoTracking()
             .Where(u => u.Id == userId)
-            .Select(u => new UserSecurityState(u.IsActive, u.TokenVersion))
+            .Select(u => new UserSecurityState(u.IsActive, u.TokenVersion, u.EmailVerifiedAtUtc))
             .SingleOrDefaultAsync(cancellationToken);
 
     public Task<bool> RevokeAllSessionsAsync(
@@ -59,6 +59,8 @@ internal sealed class RefreshTokenStore(BuildMindDbContext context, TransactionR
             var account = await SessionSql.LockAccountAsync(context, token.UserId, ct);
             if (account is null || !account.Value)
                 throw new InvalidOperationException("Refresh token creation requires an active account.");
+            if (token.ExpectedTokenVersion < 1 || !await context.Set<UserRecord>().AsNoTracking().AnyAsync(u => u.Id == token.UserId && u.IsActive && u.TokenVersion == token.ExpectedTokenVersion, ct))
+                throw new SessionGenerationChangedException();
             context.Set<RefreshTokenRecord>().Add(new RefreshTokenRecord
             {
                 Id = token.Id,
@@ -130,7 +132,8 @@ internal sealed class RefreshTokenStore(BuildMindDbContext context, TransactionR
             });
             await context.SaveChangesAsync(token);
 
-            return new RefreshRotationResult(RefreshRotationStatus.Rotated, current.UserId, expiresAt);
+            var version = await context.Set<UserRecord>().AsNoTracking().Where(u => u.Id == userId).Select(u => u.TokenVersion).SingleAsync(token);
+            return new RefreshRotationResult(RefreshRotationStatus.Rotated, current.UserId, expiresAt, version);
         }, cancellationToken);
 
     public Task<bool> RevokeFamilyAsync(

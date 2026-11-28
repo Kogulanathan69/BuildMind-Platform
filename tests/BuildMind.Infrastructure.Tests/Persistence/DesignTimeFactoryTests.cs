@@ -42,7 +42,8 @@ public sealed class DesignTimeFactoryTests
         PersistenceRegistrationTests.SessionSecurityMigrationId,
         PersistenceRegistrationTests.PlanRevisionHistoryMigrationId,
         PersistenceRegistrationTests.AtomicPlanMutationMigrationId,
-        PersistenceRegistrationTests.LandRevisionMigrationId
+        PersistenceRegistrationTests.LandRevisionMigrationId,
+        "20261128055859_AddEmailOtpVerification"
      },
      context.Database.GetMigrations());
     }

@@ -40,7 +40,7 @@ public sealed class RequirementRevisionRepositoryTests(ITestOutputHelper output)
         output.WriteLine("Tables: " + string.Join(", ", tables));
         output.WriteLine("FK/unique: " + string.Join(", ", constraints));
 
-        Assert.Equal(new[] { "atomic_plan_mutation_receipts", "final_plan_confirmations", "land_revisions", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users" }, tables);
+        Assert.Equal(new[] { "atomic_plan_mutation_receipts", "email_otp_challenges", "final_plan_confirmations", "land_revisions", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users" }, tables);
         Assert.Contains("fk_atomic_receipts_plans", constraints);
         Assert.Contains("fk_final_confirmations_plans", constraints);
         Assert.Contains("fk_final_confirmations_revision", constraints);

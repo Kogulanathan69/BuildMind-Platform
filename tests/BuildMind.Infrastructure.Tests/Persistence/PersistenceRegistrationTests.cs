@@ -25,8 +25,9 @@ public sealed class PersistenceRegistrationTests
     internal const string PlanRevisionHistoryMigrationId = "20261122080431_AddPlanRevisionHistory";
     internal const string AtomicPlanMutationMigrationId = "20261125053527_AddAtomicPlanMutationPersistence";
     internal const string LandRevisionMigrationId = "20261127114628_AddLandRevisionPersistence";
+    internal const string EmailOtpMigrationId = "20261128055859_AddEmailOtpVerification";
     internal static readonly string[] ApprovedTables =
-        ["atomic_plan_mutation_receipts", "final_plan_confirmations", "land_revisions", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
+        ["atomic_plan_mutation_receipts", "email_otp_challenges", "final_plan_confirmations", "land_revisions", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
 
     [Fact]
     public async Task Shipped_configuration_starts_with_the_database_disabled()
@@ -158,7 +159,7 @@ public sealed class PersistenceRegistrationTests
         // The committed, reviewed migration is discoverable but never applied at start-up: the connection above
         // is still closed after the host started, so nothing connected to (let alone migrated) the database.
         Assert.Equal(
-            new[] { InitialMigrationId, AuthorizationMigrationId, SessionSecurityMigrationId, PlanRevisionHistoryMigrationId, AtomicPlanMutationMigrationId, LandRevisionMigrationId },
+            new[] { InitialMigrationId, AuthorizationMigrationId, SessionSecurityMigrationId, PlanRevisionHistoryMigrationId, AtomicPlanMutationMigrationId, LandRevisionMigrationId, EmailOtpMigrationId },
             context.Database.GetMigrations());
         Assert.All(factory.Logs.Entries, e => Assert.DoesNotContain(Secret, e.AllText, StringComparison.Ordinal));
     }

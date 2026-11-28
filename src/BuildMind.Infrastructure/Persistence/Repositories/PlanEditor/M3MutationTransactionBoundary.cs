@@ -4,6 +4,7 @@ using BuildMind.Infrastructure.Persistence.Repositories.Identity;
 using BuildMind.Infrastructure.Persistence.Repositories.Projects;
 using BuildMind.Infrastructure.Persistence.Transactions;
 using Microsoft.EntityFrameworkCore;
+using BuildMind.Application.Features.Auth.Services;
 
 namespace BuildMind.Infrastructure.Persistence.Repositories.PlanEditor;
 
@@ -14,7 +15,7 @@ namespace BuildMind.Infrastructure.Persistence.Repositories.PlanEditor;
 /// </summary>
 internal sealed class M3MutationTransactionBoundary(
     BuildMindDbContext context,
-    TransactionRunner transactions)
+    TransactionRunner transactions, EmailOtpOptions? otpOptions = null)
 {
     public Task<T> ExecuteAsync<T>(
         AtomicMutationScope scope,
@@ -64,7 +65,7 @@ internal sealed class M3MutationTransactionBoundary(
             if (!authorized)
                 throw new M3MutationAuthorizationDeniedException();
 
-            var sessionAuthorized = await new M1MutationSessionGuard(context)
+            var sessionAuthorized = await new M1MutationSessionGuard(context, otpOptions)
                 .LockAndCheckAsync(scope.TrustedActorId, expectedSessionVersion, token)
                 .ConfigureAwait(false);
             if (!sessionAuthorized)

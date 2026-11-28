@@ -256,7 +256,7 @@ public sealed class SessionSecurityLiveTests
         var a = await SeedUserAsync(db); var b = await SeedUserAsync(db);
         var first = await SeedRefreshAsync(db, a, "first");
         await using (var seed = Context(db))
-            await Refresh(seed).CreateAsync(new NewRefreshToken(Guid.NewGuid(), b, first.FamilyId, Hash("other"), Now, Now.AddDays(7), Now.AddDays(30)), default);
+            await Refresh(seed).CreateAsync(new NewRefreshToken(Guid.NewGuid(), b, first.FamilyId, Hash("other"), Now, Now.AddDays(7), Now.AddDays(30), 1L), default);
         await using (var c = Context(db))
             Assert.True(await Refresh(c).RevokeFamilyAsync(first.TokenHash, a, Now, "logout", default));
         await using var check = Context(db);
@@ -270,10 +270,16 @@ public sealed class SessionSecurityLiveTests
         await using var db = await SchemaAsync();
         var userId = await SeedUserAsync(db, isActive: false);
         await using (var c = Context(db))
-            await Assert.ThrowsAsync<InvalidOperationException>(() => Refresh(c).CreateAsync(new NewRefreshToken(Guid.NewGuid(), userId, Guid.NewGuid(), Hash("disabled"), Now, Now.AddDays(7), Now.AddDays(30)), default));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Refresh(c).CreateAsync(new NewRefreshToken(Guid.NewGuid(), userId, Guid.NewGuid(), Hash("disabled"), Now, Now.AddDays(7), Now.AddDays(30), 1L), default));
         await using var check = Context(db);
         Assert.False(await check.Set<RefreshTokenRecord>().AsNoTracking().AnyAsync(t => t.UserId == userId));
     }
+
+    [Theory] [InlineData(0L)] [InlineData(1L)] [InlineData(3L)] public async Task S12_Stale_generation_cannot_create_refresh_token(long generation) { await using var db = await SchemaAsync(); var userId = await SeedUserAsync(db); await using var c = Context(db); Assert.True(await Sessions(c).RevokeAllSessionsAsync(userId, Now, "logout_all", default)); var token = new NewRefreshToken(Guid.NewGuid(), userId, Guid.NewGuid(), Hash("stale"), Now, Now.AddDays(7), Now.AddDays(30), generation); await Assert.ThrowsAsync<SessionGenerationChangedException>(() => Refresh(c).CreateAsync(token, default)); Assert.False(await c.Set<RefreshTokenRecord>().AsNoTracking().AnyAsync(t => t.UserId == userId)); await Refresh(c).CreateAsync(token with { ExpectedTokenVersion = 2L }, default); Assert.Equal(1, await c.Set<RefreshTokenRecord>().CountAsync(t => t.UserId == userId)); }
+
+    [Fact] public async Task S13_creation_racing_logout_all_leaves_no_live_token() { await using var db = await SchemaAsync(); var userId = await SeedUserAsync(db); await using var creating = Context(db); await using var revoking = Context(db); var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously); async Task<bool> Create() { await gate.Task; try { await Refresh(creating).CreateAsync(new NewRefreshToken(Guid.NewGuid(), userId, Guid.NewGuid(), Hash("race-create"), Now, Now.AddDays(7), Now.AddDays(30), 1L), default); return true; } catch (SessionGenerationChangedException) { return false; } } async Task<bool> Revoke() { await gate.Task; return await Sessions(revoking).RevokeAllSessionsAsync(userId, Now, "logout_all", default); } var creation = Create(); var revocation = Revoke(); gate.SetResult(true); await Task.WhenAll(creation, revocation); Assert.True(await revocation); await using var check = Context(db); Assert.False(await check.Set<RefreshTokenRecord>().AsNoTracking().AnyAsync(t => t.UserId == userId && t.RevokedAtUtc == null)); Assert.Equal(2L, (await Sessions(check).GetAsync(userId, default))!.TokenVersion); }
+
+    [Fact] public async Task S14_rotation_carries_authoritative_generation() { await using var db = await SchemaAsync(); var userId = await SeedUserAsync(db); await using var c = Context(db); Assert.True(await Sessions(c).RevokeAllSessionsAsync(userId, Now, "logout_all", default)); var first = new NewRefreshToken(Guid.NewGuid(), userId, Guid.NewGuid(), Hash("fresh"), Now, Now.AddDays(7), Now.AddDays(30), 2L); await Refresh(c).CreateAsync(first, default); var rotated = await Refresh(c).RotateAsync(first.TokenHash, Guid.NewGuid(), Hash("next"), Now, TimeSpan.FromDays(7), default); Assert.Equal(RefreshRotationStatus.Rotated, rotated.Status); Assert.Equal(2L, rotated.TokenVersion); Assert.True(await Sessions(c).RevokeAllSessionsAsync(userId, Now, "logout_all", default)); Assert.Equal(3L, (await Sessions(c).GetAsync(userId, default))!.TokenVersion); Assert.Equal(2L, rotated.TokenVersion); }
 
     private static string Hash(string seed) =>
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(seed)));
@@ -325,7 +331,7 @@ public sealed class SessionSecurityLiveTests
         DateTimeOffset? expiresAt = null, DateTimeOffset? absoluteExpiresAt = null)
     {
         var token = new NewRefreshToken(Guid.NewGuid(), userId, Guid.NewGuid(), Hash(seed), Now.AddMinutes(-5),
-            expiresAt ?? Now.AddDays(7), absoluteExpiresAt ?? Now.AddDays(30));
+            expiresAt ?? Now.AddDays(7), absoluteExpiresAt ?? Now.AddDays(30), 1L);
         await using var context = Context(db);
         await Refresh(context).CreateAsync(token, default);
         return token;

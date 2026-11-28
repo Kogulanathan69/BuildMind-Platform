@@ -40,7 +40,9 @@ public sealed class RequirementRevisionRepositoryTests(ITestOutputHelper output)
         output.WriteLine("Tables: " + string.Join(", ", tables));
         output.WriteLine("FK/unique: " + string.Join(", ", constraints));
 
-        Assert.Equal(new[] { "atomic_plan_mutation_receipts", "final_plan_confirmations", "land_revisions", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users" }, tables);
+        // M4 + atomic plan mutation tables plus Captain feature tables (see BuildMindMigrationTests.CaptainMigrations).
+        Assert.Equal(new[] { "atomic_plan_mutation_receipts", "final_plan_confirmations", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users" }
+            .Concat(BuildMindMigrationTests.CaptainMigrations.SelectMany(m => m.Tables)).Order(StringComparer.Ordinal), tables);
         Assert.Contains("fk_atomic_receipts_plans", constraints);
         Assert.Contains("fk_final_confirmations_plans", constraints);
         Assert.Contains("fk_final_confirmations_revision", constraints);

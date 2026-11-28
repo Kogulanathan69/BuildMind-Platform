@@ -33,6 +33,8 @@ internal static class LandRevisionMapper
             GeometryHash = revision.GeometryHash,
             AreaM2 = revision.AreaM2,
             PerimeterM = revision.PerimeterM,
+            LandJson = revision.BoundaryGeometryJson,
+            EdgeCount = 3,
             CreatedAtUtc = revision.CreatedAtUtc
         };
 
@@ -81,7 +83,7 @@ internal static class LandRevisionMapper
                 record.BoundaryGeometryJson,
                 record.GeometryHash,
                 record.AreaM2,
-                record.PerimeterM,
+                record.PerimeterM ?? throw new InvalidDataException("Stored land revision perimeter is missing."),
                 record.CreatedAtUtc,
                 reportedArea,
                 location);

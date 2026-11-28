@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from app.internal.auth import AUTH_HEADER, REQUIRED_WITHOUT_TOKENS, InternalAuth
 from app.internal.generation import GenerationRunRequest, run_generation
+from app.plans.generation.routes import router as plans_generation_router
 from app.internal.land import DependencyUnavailable as LandDependencyUnavailable
 from app.internal.land import LandValidationRequest, validate_land
 from app.internal.plan_validation import DependencyUnavailable as PlanDependencyUnavailable
@@ -179,6 +180,8 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
         except (ContractJsonError, ValidationError, ValueError):
             raise _Rejected(422, "VALIDATION_FAILED") from None
         return edit_preview(parsed)
+
+    application.include_router(plans_generation_router)
 
     return application
 

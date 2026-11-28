@@ -1,0 +1,1 @@
+DROP TABLE m5_requirements_confirmation_candidate;

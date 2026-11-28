@@ -55,6 +55,10 @@ internal sealed partial class DisposableMySqlDatabase : IAsyncDisposable
         }
 
         var name = "buildmind_test_" + Guid.NewGuid().ToString("N");
+        // Every disposable schema has a unique connection string. Retaining a pool per
+        // schema exhausts server connections during the full integration suite.
+        // Disable pooling for these short-lived test connections only.
+        builder.Pooling = false;
         builder.Database = string.Empty;
         var server = builder.ConnectionString;
 
@@ -74,15 +78,18 @@ internal sealed partial class DisposableMySqlDatabase : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        // Each test database has a distinct connection string and therefore its own Connector/NET pool.
-        // Clear that pool before dropping the database so idle physical sessions do not accumulate across
-        // the test assembly. In-use connections are marked for disposal when returned to the pool.
-        await using (var poolKey = new MySqlConnection(ConnectionString))
+        try
         {
-            MySqlConnection.ClearPool(poolKey);
-        }
+            using var pooledConnection = new MySqlConnection(ConnectionString);
+            MySqlConnection.ClearPool(pooledConnection);
 
-        await ExecuteAsync(_serverConnectionString, $"DROP DATABASE IF EXISTS `{RequireDisposableName(Name)}`;");
+            await ExecuteAsync(_serverConnectionString, $"DROP DATABASE IF EXISTS `{RequireDisposableName(Name)}`;");
+        }
+        finally
+        {
+            using var pooledConnection = new MySqlConnection(ConnectionString);
+            MySqlConnection.ClearPool(pooledConnection);
+        }
     }
 
     private static string RequireDisposableName(string name) =>

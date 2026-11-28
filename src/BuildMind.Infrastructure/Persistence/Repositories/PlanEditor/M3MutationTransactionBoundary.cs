@@ -40,7 +40,7 @@ internal sealed class M3MutationTransactionBoundary(
         }, cancellationToken);
     }
 
-    public Task<T> ExecuteCandidateRejectAsync<T>(
+    public Task<T> ExecuteCandidateTerminalAsync<T>(
         AtomicMutationScope scope,
         long expectedSessionVersion,
         Func<CancellationToken, Task<T>> operation,

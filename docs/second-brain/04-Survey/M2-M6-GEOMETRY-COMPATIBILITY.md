@@ -314,3 +314,43 @@ This V2 proposal authorizes no shared code changes, DTO publication, dependency 
 - Real PyProj runtime verification is no longer blocked in the current local environment.
 - M6 compatibility acceptance, shared DTO decisions, coordinate-frame mapping, precision/tolerances and owner approvals remain pending.
 - Production integration remains NO-GO. This update does not authorize shared integration or D05 implementation.
+
+
+## 13. Latest D4 Verification Update - 2026-11-27
+
+### 13.1 Local Verification
+
+- Combined D4 + M3 + M6 geometry test suite: 992 passed, 1 warning.
+- The warning is a Starlette deprecation warning related to httpx usage; it did not cause test failure.
+- `git diff --check` completed without whitespace errors.
+- Latest local test results do not replace cross-team contract acceptance.
+
+### 13.2 PR and CI Status
+
+- D4 PR #90: merged.
+- Reported CI checks: python-tests, dotnet-build and database-compatibility all passed.
+- The 992-test local combined suite is separate evidence and must not be represented as the PR #90 CI test count.
+
+### 13.3 Current Integration Gate
+
+| Area | Status |
+|---|---|
+| D4 implementation | Complete |
+| Local combined geometry tests | 992 passed |
+| PR #90 merge | Complete |
+| Reported PR CI checks | Passed |
+| M6 coordinate-frame acceptance | Pending |
+| M6 parcel-edge identity acceptance | Pending |
+| M4 ProjectId/LandRevisionId binding | Pending |
+| Joint DTO and fixture acceptance | Pending |
+| Production integration | NO-GO |
+
+### 13.4 Next Actions
+
+1. Obtain M6 confirmation of localCartesian origin semantics, projected-to-local mapping and parcel-edge identity.
+2. Obtain M4 confirmation of ProjectId and immutable LandRevisionId persistence binding.
+3. Finalize the versioned DTO only after the responsible owners agree.
+4. Run the jointly accepted synthetic integration fixtures.
+5. Keep production integration and D05 on hold until the required acceptance is recorded.
+
+This update records local verification and PR status only. It does not constitute M6/M4 approval or authorize shared integration.

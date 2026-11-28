@@ -32,18 +32,68 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
 
     private const string AddPlanRevisionHistory = "20261122080431_AddPlanRevisionHistory";
     private const string AddAtomicPlanMutationPersistence = "20261125053527_AddAtomicPlanMutationPersistence";
-    private static readonly string[] ExpectedMigrations = [InitialFeatureSchema, AddProjectAuthorizationVersion, AddSessionSecurity, AddPlanRevisionHistory, AddAtomicPlanMutationPersistence];
+    private const string AddLandRevisionPersistence = "20261127114628_AddLandRevisionPersistence";
+    private static readonly string[] M4Migrations = [InitialFeatureSchema, AddProjectAuthorizationVersion, AddSessionSecurity, AddPlanRevisionHistory];
+
+    // Captain full-backend completion (feature/captain-full-backend-completion): additive feature migrations applied
+    // after the M4 baseline. Each entry lists the tables it creates and the foreign keys (with delete rule) it adds.
+    internal static readonly (string Migration, string[] Tables, string[] ForeignKeys)[] CaptainMigrations =
+    [
+        ("20261124095515_AddSurveys", ["surveys"],
+            ["fk_surveys_projects_project_id=RESTRICT", "fk_surveys_users_uploaded_by=RESTRICT"]),
+        ("20261124104612_AddCaptainPlanningWorkflow",
+            ["generation_candidates", "generation_jobs", "land_revisions", "plan_validation_evidence"],
+            ["fk_generation_candidates_generation_jobs=RESTRICT", "fk_generation_candidates_projects_project_id=RESTRICT",
+             "fk_generation_jobs_land_revisions=RESTRICT", "fk_generation_jobs_projects_project_id=RESTRICT",
+             "fk_generation_jobs_users_requested_by=RESTRICT", "fk_land_revisions_projects_project_id=RESTRICT",
+             "fk_land_revisions_users_created_by=RESTRICT", "fk_plan_validation_evidence_projects_project_id=RESTRICT"]),
+        ("20261124112814_AddCaptainPlanLifecycle", ["captain_plan_edit_candidates", "plan_confirmations"],
+            ["fk_plan_confirmations_plan_revisions=RESTRICT", "fk_plan_confirmations_users_confirmed_by=RESTRICT",
+             "fk_captain_plan_edit_candidates_plan_validation_evidence=RESTRICT", "fk_captain_plan_edit_candidates_plans=RESTRICT",
+             "fk_captain_plan_edit_candidates_users_owner_id=RESTRICT"]),
+        ("20261124114516_AddGenerationEvidencePackId", [], []),
+        ("20261124120204_AddCaptainDeliverables", ["architect_requests", "reports"],
+            ["fk_architect_requests_projects_project_id=RESTRICT", "fk_architect_requests_reports=RESTRICT",
+             "fk_architect_requests_users_granted_by=RESTRICT", "fk_reports_plan_confirmations=RESTRICT",
+             "fk_reports_projects_project_id=RESTRICT", "fk_reports_users_requested_by=RESTRICT"]),
+        ("20261124170241_AddSurveyExtraction", ["survey_extractions"],
+            ["fk_survey_extractions_projects_project_id=RESTRICT", "fk_survey_extractions_surveys=RESTRICT"]),
+        ("20261124182132_AddAdministration", ["admin_audit_chain_head", "admin_audit_events", "principal_roles", "staff_change_proposals", "staff_profiles", "staff_task_notes", "staff_tasks", "system_policies"],
+            ["fk_admin_audit_events_users_actor_id=RESTRICT", "fk_principal_roles_users_granted_by=RESTRICT", "fk_principal_roles_users_revoked_by=RESTRICT", "fk_principal_roles_users_user_id=RESTRICT", "fk_staff_change_proposals_users_proposed_by=RESTRICT", "fk_staff_change_proposals_users_reviewed_by=RESTRICT", "fk_staff_profiles_users_created_by=RESTRICT", "fk_staff_profiles_users_user_id=RESTRICT", "fk_staff_task_notes_staff_tasks_task_id=RESTRICT", "fk_staff_task_notes_users_author_id=RESTRICT", "fk_staff_tasks_projects_project_id=RESTRICT", "fk_staff_tasks_users_assigned_to=RESTRICT", "fk_staff_tasks_users_created_by=RESTRICT", "fk_system_policies_users_updated_by=RESTRICT"]),
+        ("20261124184000_AddAccountSecurity", ["account_security", "security_events"],
+            ["fk_account_security_users_user_id=RESTRICT", "fk_security_events_users_user_id=RESTRICT"]),
+        ("20261124185244_AddSurveyExtractionReviews", ["survey_extraction_reviews"],
+            ["fk_survey_extraction_reviews_extractions=RESTRICT", "fk_survey_extraction_reviews_projects=RESTRICT", "fk_survey_extraction_reviews_users=RESTRICT"]),
+        ("20261124190404_AddCatalogueAndArchitectPortal", ["architect_feedback", "architect_profiles", "architect_request_responses", "notification_preferences", "notifications", "outbox_messages", "requirement_catalogue_versions"],
+            ["fk_architect_feedback_requests=RESTRICT", "fk_architect_feedback_users=RESTRICT", "fk_architect_profiles_users_user_id=RESTRICT", "fk_architect_profiles_users_verified_by=RESTRICT", "fk_architect_request_responses_requests=RESTRICT", "fk_architect_request_responses_users=RESTRICT", "fk_notification_preferences_users=RESTRICT", "fk_notifications_users_user_id=RESTRICT", "fk_outbox_messages_users_recipient=RESTRICT", "fk_requirement_catalogue_versions_created_by=RESTRICT", "fk_requirement_catalogue_versions_published_by=RESTRICT"]),
+        ("20261125030045_AddLandCoordinateFrame", [], []),
+        ("20261125103924_AddLandEdgeRoles", ["land_edge_roles"],
+            ["fk_land_edge_roles_land_revisions=RESTRICT", "fk_land_edge_roles_projects_project_id=RESTRICT", "fk_land_edge_roles_users_reviewed_by=RESTRICT"]),
+        ("20261126173737_AddRequirementMutationReceipts", ["requirement_mutation_receipts"],
+            ["fk_requirement_mutation_receipts_revision=RESTRICT"]),
+        ("20261127153155_AddLandMetadataAndConstraints", [], []),
+    ];
+
+    private static readonly string[] ExpectedMigrations =
+        M4Migrations
+            .Concat(CaptainMigrations.Select(m => m.Migration))
+            .Concat([AddAtomicPlanMutationPersistence, AddLandRevisionPersistence])
+            .Order(StringComparer.Ordinal)
+            .ToArray();
 
     private static readonly string[] InitialTables = ["project_requirement_heads", "projects", "requirement_revisions", "users"];
 
     private static readonly string[] SessionSecurityTables =
         ["password_reset_tokens", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
 
-    private static readonly string[] PlanHistoryTables =
+    private static readonly string[] M4Tables =
         ["password_reset_tokens", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
 
+    private static readonly string[] AtomicTables =
+        ["atomic_plan_mutation_receipts", "final_plan_confirmations", "plan_edit_candidates"];
+
     private static readonly string[] Tables =
-        ["atomic_plan_mutation_receipts", "final_plan_confirmations", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
+        [.. M4Tables.Concat(AtomicTables).Concat(CaptainMigrations.SelectMany(m => m.Tables)).Order(StringComparer.Ordinal)];
 
     [Fact]
     public async Task M01_migrations_exist_in_order_and_match_the_model()
@@ -92,7 +142,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
                 "fk_projects_users_owner_id=RESTRICT",
                 "fk_refresh_tokens_users_user_id=RESTRICT",
                 "fk_requirement_revisions_projects_project_id=RESTRICT",
-            },
+            }.Concat(CaptainMigrations.SelectMany(m => m.ForeignKeys)).Order(StringComparer.Ordinal),
             deleteRules.Where(rule =>
                 !rule.StartsWith("fk_plan_revisions_parent=", StringComparison.Ordinal) &&
                 !rule.StartsWith("fk_plan_candidates_applied_revision=", StringComparison.Ordinal)));
@@ -109,6 +159,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         Assert.Contains("plans.ix_plans_head_revision=1", indexes);
         Assert.Contains("plan_revisions.ix_plan_revisions_parent=1", indexes);
         Assert.Contains("plan_revisions.ux_plan_revisions_version=0", indexes);
+        Assert.Contains("land_revisions.ux_land_revisions_project_id_revision_number=0", indexes);
         Assert.Equal("mediumtext", await ColumnTypeAsync(database, "plan_revisions", "geometry_json"));
         Assert.Equal("varbinary(32)", await ColumnTypeAsync(database, "plan_revisions", "geometry_hash"));
         Assert.Equal("varbinary(32)", await ColumnTypeAsync(database, "plan_revisions", "validation_geometry_hash"));
@@ -157,23 +208,19 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         await ExecuteAsync(database,
             $"INSERT INTO users (id, email, normalized_email, password_hash, is_active, created_at_utc, token_version) VALUES ('{userId}', 'rollback@example.invalid', 'ROLLBACK@EXAMPLE.INVALID', 'synthetic-hash', 1, UTC_TIMESTAMP(6), 1);");
 
+        // Reconciled migrations roll back step-by-step to M4 baseline schema.
         await migrator.MigrateAsync(AddPlanRevisionHistory);
-        Assert.Equal(PlanHistoryTables, await FeatureTablesAsync(database));
-        Assert.Equal(ExpectedMigrations[..^1], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(M4Tables, await FeatureTablesAsync(database));
+        Assert.Equal(M4Migrations, await context.Database.GetAppliedMigrationsAsync());
         Assert.Null(await ColumnTypeAsync(database, "plan_revisions", "validation_issue_codes_json"));
-        Assert.Equal(new[] { userId }, await ListAsync(database, "SELECT id FROM users;"));
-
-        await migrator.MigrateAsync(AddAtomicPlanMutationPersistence);
-        Assert.Equal(Tables, await FeatureTablesAsync(database));
-        Assert.Equal(ExpectedMigrations, await context.Database.GetAppliedMigrationsAsync());
 
         await migrator.MigrateAsync(AddSessionSecurity);
         Assert.Equal(SessionSecurityTables, await FeatureTablesAsync(database));
-        Assert.Equal(ExpectedMigrations[..^2], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(M4Migrations[..^1], await context.Database.GetAppliedMigrationsAsync());
         Assert.Equal(new[] { userId }, await ListAsync(database, "SELECT id FROM users;"));
 
         await migrator.MigrateAsync(AddPlanRevisionHistory);
-        Assert.Equal(PlanHistoryTables, await FeatureTablesAsync(database));
+        Assert.Equal(M4Tables, await FeatureTablesAsync(database));
 
         await migrator.MigrateAsync(AddProjectAuthorizationVersion);
         Assert.Equal(InitialTables, await FeatureTablesAsync(database));
@@ -228,16 +275,239 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         await ExecuteAsync(database,
             $"INSERT INTO users (id, email, normalized_email, password_hash, is_active, created_at_utc) VALUES ('{userId}', 'upgrade@example.invalid', 'UPGRADE@EXAMPLE.INVALID', 'synthetic-hash', 1, UTC_TIMESTAMP(6));");
 
-        var script = migrator.GenerateScript(InitialFeatureSchema, AddAtomicPlanMutationPersistence);
+        var script = migrator.GenerateScript(InitialFeatureSchema, AddPlanRevisionHistory);
         Assert.DoesNotContain("CREATE TABLE `users`", script, StringComparison.Ordinal);
         Assert.DoesNotContain("IF NOT EXISTS(SELECT", script, StringComparison.Ordinal);
 
         await ExecuteScriptAsync(database, script);
 
-        Assert.Equal(Tables, await FeatureTablesAsync(database));
-        Assert.Equal(ExpectedMigrations, await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(M4Tables, await FeatureTablesAsync(database));
+        Assert.Equal(M4Migrations, await context.Database.GetAppliedMigrationsAsync());
         // Existing users receive the column default (token_version = 1): no data fix is needed after the upgrade.
         Assert.Equal(new[] { "1" }, await ListAsync(database, $"SELECT token_version FROM users WHERE id = '{userId}';"));
+    }
+
+    [Fact]
+    public async Task M06_g12_migration_rolls_back_and_reapplies_independently()
+    {
+        const string previous = "20261125103924_AddLandEdgeRoles";
+        const string latest = "20261126173737_AddRequirementMutationReceipts";
+        const string receiptTable = "requirement_mutation_receipts";
+
+        await using var database = await DisposableMySqlDatabase.CreateAsync();
+        await using var context = CreateContext(database.ConnectionString);
+        var migrator = context.GetService<IMigrator>();
+
+        Assert.Equal(previous, ExpectedMigrations[16]);
+        Assert.Equal(latest, ExpectedMigrations[17]);
+        Assert.Equal(20, ExpectedMigrations.Length);
+
+        await migrator.MigrateAsync(latest);
+
+        Assert.Equal(ExpectedMigrations[..18],
+            await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(Tables, await FeatureTablesAsync(database));
+
+        var userId = Guid.NewGuid().ToString("D");
+
+        await ExecuteAsync(database,
+            $"INSERT INTO users (id, email, normalized_email, password_hash, is_active, created_at_utc, token_version) VALUES ('{userId}', 'g12-rollback@example.invalid', 'G12-ROLLBACK@EXAMPLE.INVALID', 'synthetic-hash', 1, UTC_TIMESTAMP(6), 1);");
+
+        var baselineTables = Tables
+            .Where(table => table != receiptTable)
+            .ToArray();
+
+        const string fkSql =
+            "SELECT CONCAT(constraint_name, '=', delete_rule) FROM information_schema.referential_constraints WHERE constraint_schema = DATABASE() ORDER BY constraint_name;";
+
+        const string columnSql =
+            "SELECT CONCAT(column_name, '=', column_type, '=', is_nullable) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'requirement_mutation_receipts' ORDER BY ordinal_position;";
+
+        const string pkSql =
+            "SELECT column_name FROM information_schema.key_column_usage WHERE table_schema = DATABASE() AND table_name = 'requirement_mutation_receipts' AND constraint_name = 'PRIMARY' ORDER BY ordinal_position;";
+
+        const string indexSql =
+            "SELECT CONCAT(column_name, '=', non_unique) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'requirement_mutation_receipts' AND index_name = 'ix_requirement_mutation_receipts_revision' ORDER BY seq_in_index;";
+
+        const string fkColumnsSql =
+            "SELECT CONCAT(column_name, '=', referenced_table_name, '.', referenced_column_name) FROM information_schema.key_column_usage WHERE table_schema = DATABASE() AND table_name = 'requirement_mutation_receipts' AND constraint_name = 'fk_requirement_mutation_receipts_revision' ORDER BY ordinal_position;";
+
+        var originalForeignKeys = await ListAsync(database, fkSql);
+        var originalColumns = await ListAsync(database, columnSql);
+
+        Assert.Equal(8, originalColumns.Count);
+        Assert.Contains("digest=binary(32)=NO", originalColumns);
+
+        Assert.Equal(
+            new[] { "project_id", "actor_id", "operation_id" },
+            await ListAsync(database, pkSql));
+
+        Assert.Equal(
+            new[] { "project_id=1", "saved_revision_id=1" },
+            await ListAsync(database, indexSql));
+
+        Assert.Equal(
+            new[]
+            {
+                "project_id=requirement_revisions.project_id",
+                "saved_revision_id=requirement_revisions.id"
+            },
+            await ListAsync(database, fkColumnsSql));
+
+        Assert.Contains(
+            "fk_requirement_mutation_receipts_revision=RESTRICT",
+            originalForeignKeys);
+
+        await migrator.MigrateAsync(previous);
+
+        Assert.Equal(ExpectedMigrations[..17],
+            await context.Database.GetAppliedMigrationsAsync());
+
+        Assert.Equal(baselineTables,
+            await FeatureTablesAsync(database));
+
+        Assert.Empty(await ListAsync(database, columnSql));
+
+        Assert.Equal(
+            originalForeignKeys.Where(key =>
+                key != "fk_requirement_mutation_receipts_revision=RESTRICT"),
+            await ListAsync(database, fkSql));
+
+        Assert.Equal(new[] { userId },
+            await ListAsync(database, "SELECT id FROM users;"));
+
+        await migrator.MigrateAsync(latest);
+
+        Assert.Equal(ExpectedMigrations[..18],
+            await context.Database.GetAppliedMigrationsAsync());
+
+        Assert.Equal(Tables,
+            await FeatureTablesAsync(database));
+
+        Assert.Equal(originalColumns,
+            await ListAsync(database, columnSql));
+
+        Assert.Equal(originalForeignKeys,
+            await ListAsync(database, fkSql));
+
+        Assert.Equal(
+            new[] { "project_id", "actor_id", "operation_id" },
+            await ListAsync(database, pkSql));
+
+        Assert.Equal(
+            new[] { "project_id=1", "saved_revision_id=1" },
+            await ListAsync(database, indexSql));
+
+        Assert.Equal(
+            new[]
+            {
+                "project_id=requirement_revisions.project_id",
+                "saved_revision_id=requirement_revisions.id"
+            },
+            await ListAsync(database, fkColumnsSql));
+
+        Assert.Equal(new[] { userId },
+            await ListAsync(database, "SELECT id FROM users;"));
+
+        Assert.Equal(new[] { "0" },
+            await ListAsync(database,
+                "SELECT COUNT(*) FROM requirement_mutation_receipts;"));
+
+        Assert.Equal(
+            [ExpectedMigrations[18], ExpectedMigrations[19]],
+            await context.Database.GetPendingMigrationsAsync());
+        Assert.False(context.Database.HasPendingModelChanges());
+    }
+
+    [Fact]
+    public async Task M07_land_metadata_migration_upgrades_rolls_back_and_reapplies()
+    {
+        const string previous = "20261126173737_AddRequirementMutationReceipts";
+        const string latest = "20261127153155_AddLandMetadataAndConstraints";
+
+        await using var database = await DisposableMySqlDatabase.CreateAsync();
+        await using var context = CreateContext(database.ConnectionString);
+        var migrator = context.GetService<IMigrator>();
+
+        Assert.Equal(latest, ExpectedMigrations[^1]);
+        await migrator.MigrateAsync(previous);
+
+        var userId = Guid.NewGuid().ToString("D");
+        var projectId = Guid.NewGuid().ToString("D");
+        var legacyLandId = Guid.NewGuid().ToString("D");
+        await ExecuteAsync(database,
+            $"INSERT INTO users (id, email, normalized_email, password_hash, is_active, created_at_utc, token_version) VALUES ('{userId}', 'm2-upgrade@example.invalid', 'M2-UPGRADE@EXAMPLE.INVALID', 'synthetic-hash', 1, UTC_TIMESTAMP(6), 1);");
+        await ExecuteAsync(database,
+            $"INSERT INTO projects (id, owner_id, name, status, revision, authorization_version, created_at_utc, updated_at_utc) VALUES ('{projectId}', '{userId}', 'Legacy Land Project', 'Created', 1, 1, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6));");
+        const string legacyLandJson = """{"schemaVersion":"metric-land/0.1-draft","coordinateSystem":{"type":"localCartesian","unit":"m","origin":{"x":0,"y":0},"xDirection":"right","yDirection":"up"},"boundary":{"exterior":[{"x":0,"y":0},{"x":12,"y":0},{"x":12,"y":10},{"x":0,"y":10},{"x":0,"y":0}],"holes":[]}}""";
+        await ExecuteAsync(database,
+            $"INSERT INTO land_revisions (id, project_id, revision_number, land_json, area_m2, edge_count, created_by, created_at_utc) VALUES ('{legacyLandId}', '{projectId}', 1, '{legacyLandJson}', 120, 4, '{userId}', UTC_TIMESTAMP(6));");
+
+        // Upgrade from 17 -> 18 must preserve the existing legacy land revision with null metadata.
+        await migrator.MigrateAsync(latest);
+        Assert.Equal(ExpectedMigrations, await context.Database.GetAppliedMigrationsAsync());
+        Assert.Empty(await context.Database.GetPendingMigrationsAsync());
+        Assert.False(context.Database.HasPendingModelChanges());
+
+        var store = new BuildMind.Infrastructure.Persistence.Repositories.Planning.MySqlLandRevisionStore(
+            context, new BuildMind.Infrastructure.Persistence.Transactions.TransactionRunner(
+                new BuildMind.Infrastructure.Persistence.Transactions.DbContextTransactionSource(context)));
+        var legacyLoaded = await store.GetAsync(Guid.Parse(projectId), Guid.Parse(legacyLandId), default);
+        Assert.NotNull(legacyLoaded);
+        Assert.Null(legacyLoaded!.PerimeterM);
+        Assert.Null(legacyLoaded.Location);
+        Assert.Null(legacyLoaded.ReportedArea);
+
+        // New metadata round-trips cleanly alongside constraints.
+        var surveyId = Guid.NewGuid();
+        var newLandId = Guid.NewGuid();
+        var nextRevision = new BuildMind.Application.Features.Planning.LandRevision(
+            newLandId,
+            Guid.Parse(projectId),
+            2,
+            new BuildMind.Application.Features.Generation.Contracts.MetricLandDto
+            {
+                SchemaVersion = "metric-land/0.1-draft",
+                CoordinateSystem = new BuildMind.Application.Features.PlanEditor.Contracts.CoordinateSystemDto { Type = "localCartesian", Unit = "m", Origin = new() { X = 0, Y = 0 }, XDirection = "right", YDirection = "up" },
+                Boundary = new BuildMind.Application.Features.Generation.Contracts.PolygonBoundaryDto { Exterior = [new() { X = 0, Y = 0 }, new() { X = 12, Y = 0 }, new() { X = 12, Y = 10 }, new() { X = 0, Y = 10 }, new() { X = 0, Y = 0 }] },
+            },
+            120,
+            4,
+            surveyId,
+            Guid.Parse(userId),
+            DateTimeOffset.UtcNow,
+            PerimeterM: 44,
+            Location: BuildMind.Domain.ValueObjects.Land.LandLocation.Create("Colombo", BuildMind.Domain.ValueObjects.Land.LandLocationSource.UserSelected, "LK-1100", 6.9271, 79.8612),
+            ReportedArea: new BuildMind.Domain.ValueObjects.ReportedLandArea(1500, BuildMind.Domain.ValueObjects.ReportedAreaUnit.FT2,
+                new BuildMind.Domain.ValueObjects.LandAreaSourceReference(surveyId, 1, "Lot A"), BuildMind.Domain.ValueObjects.ReportedAreaReviewStatus.Unreviewed));
+        Assert.Equal(BuildMind.Application.Features.Planning.ProtectedWriteStatus.Written,
+            await store.TryAppendAsync(nextRevision, Guid.Parse(legacyLandId), 1, default));
+
+        var loadedNew = await store.GetCurrentAsync(Guid.Parse(projectId), default);
+        Assert.NotNull(loadedNew);
+        Assert.Equal(44d, loadedNew!.PerimeterM);
+        Assert.Equal("Colombo", loadedNew.Location!.LocalityName);
+        Assert.Equal(BuildMind.Domain.ValueObjects.Land.LandLocationVerificationStatus.NotVerified, loadedNew.Location.VerificationStatus);
+        Assert.Equal(1500d, loadedNew.ReportedArea!.OriginalValue);
+        Assert.Equal(1500d * 0.09290304, loadedNew.ReportedArea.AreaM2!.Value, 6);
+
+        // Database check constraint must reject spoofed Verified location without provider/timestamp.
+        await Assert.ThrowsAsync<MySqlException>(() => ExecuteAsync(database,
+            $"INSERT INTO land_revisions (id, project_id, revision_number, land_json, boundary_geometry_json, geometry_hash, geometry_schema_version, area_m2, edge_count, created_by, created_at_utc, location_locality_name, location_source, location_verification_status) VALUES ('{Guid.NewGuid():D}', '{projectId}', 3, '{{}}', '{{}}', UNHEX(SHA2('{{}}', 256)), 'metric-land/0.1-draft', 100, 4, '{userId}', UTC_TIMESTAMP(6), 'Colombo', 'UserSelected', 'Verified');"));
+
+        // Rollback 20 -> 18 drops metadata + PR#119 columns & check constraints, preserving rows.
+        await migrator.MigrateAsync(previous);
+        Assert.Equal(ExpectedMigrations[..18], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Null(await ColumnTypeAsync(database, "land_revisions", "perimeter_m"));
+        Assert.Null(await ColumnTypeAsync(database, "land_revisions", "location_locality_name"));
+        Assert.Null(await ColumnTypeAsync(database, "land_revisions", "reported_area_m2"));
+        Assert.Equal(new[] { legacyLandId, newLandId.ToString("D") }, await ListAsync(database, "SELECT id FROM land_revisions ORDER BY revision_number;"));
+
+        // Reapply 17 -> 18 cleanly.
+        await migrator.MigrateAsync(latest);
+        Assert.Equal(ExpectedMigrations, await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal("double", await ColumnTypeAsync(database, "land_revisions", "perimeter_m"));
+        Assert.Empty(await context.Database.GetPendingMigrationsAsync());
     }
 
     internal static BuildMindDbContext CreateContext(string connectionString)

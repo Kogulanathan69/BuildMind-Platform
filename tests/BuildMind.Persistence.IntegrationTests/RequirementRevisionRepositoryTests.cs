@@ -40,7 +40,9 @@ public sealed class RequirementRevisionRepositoryTests(ITestOutputHelper output)
         output.WriteLine("Tables: " + string.Join(", ", tables));
         output.WriteLine("FK/unique: " + string.Join(", ", constraints));
 
-        Assert.Equal(new[] { "atomic_plan_mutation_receipts", "final_plan_confirmations", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users" }, tables);
+        // M4 + atomic plan mutation tables plus Captain feature tables (see BuildMindMigrationTests.CaptainMigrations).
+        Assert.Equal(new[] { "atomic_plan_mutation_receipts", "final_plan_confirmations", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users" }
+            .Concat(BuildMindMigrationTests.CaptainMigrations.SelectMany(m => m.Tables)).Order(StringComparer.Ordinal), tables);
         Assert.Contains("fk_atomic_receipts_plans", constraints);
         Assert.Contains("fk_final_confirmations_plans", constraints);
         Assert.Contains("fk_final_confirmations_revision", constraints);
@@ -54,6 +56,8 @@ public sealed class RequirementRevisionRepositoryTests(ITestOutputHelper output)
         Assert.Equal("bigint", await ColumnTypeAsync(database, "projects", "authorization_version"));
         Assert.Contains("fk_projects_users_owner_id", constraints);
         Assert.Contains("fk_requirement_revisions_projects_project_id", constraints);
+        Assert.Contains("fk_land_revisions_projects_project_id", constraints);
+        Assert.Contains("ux_land_revisions_project_id_revision_number", constraints);
         Assert.Contains("fk_project_requirement_heads_requirement_revisions_current", constraints);
         Assert.Contains("ux_users_normalized_email", constraints);
         Assert.Contains("ux_requirement_revisions_project_id_revision_number", constraints);

@@ -24,8 +24,56 @@ public sealed class PersistenceRegistrationTests
     internal const string SessionSecurityMigrationId = "20261120202215_AddSessionSecurity";
     internal const string PlanRevisionHistoryMigrationId = "20261122080431_AddPlanRevisionHistory";
     internal const string AtomicPlanMutationMigrationId = "20261125053527_AddAtomicPlanMutationPersistence";
-    internal static readonly string[] ApprovedTables =
+    internal const string LandRevisionMigrationId = "20261127114628_AddLandRevisionPersistence";
+    internal static readonly string[] M4Tables =
         ["atomic_plan_mutation_receipts", "final_plan_confirmations", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
+
+    /// <summary>
+    /// Captain full-backend completion: additive feature migrations after the M4 baseline, with their tables and
+    /// foreign keys. Mirrors <c>BuildMindMigrationTests.CaptainMigrations</c> in the live MySQL suite.
+    /// </summary>
+    internal static readonly (string Migration, string[] Tables, string[] ForeignKeys)[] CaptainMigrations =
+    [
+        ("20261124095515_AddSurveys", ["surveys"], ["fk_surveys_projects_project_id", "fk_surveys_users_uploaded_by"]),
+        ("20261124104612_AddCaptainPlanningWorkflow",
+            ["generation_candidates", "generation_jobs", "land_revisions", "plan_validation_evidence"],
+            ["fk_generation_candidates_generation_jobs", "fk_generation_candidates_projects_project_id",
+             "fk_generation_jobs_land_revisions", "fk_generation_jobs_projects_project_id", "fk_generation_jobs_users_requested_by",
+             "fk_land_revisions_projects_project_id", "fk_land_revisions_users_created_by",
+             "fk_plan_validation_evidence_projects_project_id"]),
+        ("20261124112814_AddCaptainPlanLifecycle", ["captain_plan_edit_candidates", "plan_confirmations"],
+            ["fk_plan_confirmations_plan_revisions", "fk_plan_confirmations_users_confirmed_by",
+             "fk_captain_plan_edit_candidates_plan_validation_evidence", "fk_captain_plan_edit_candidates_plans", "fk_captain_plan_edit_candidates_users_owner_id"]),
+        ("20261124114516_AddGenerationEvidencePackId", [], []),
+        ("20261124120204_AddCaptainDeliverables", ["architect_requests", "reports"],
+            ["fk_architect_requests_projects_project_id", "fk_architect_requests_reports", "fk_architect_requests_users_granted_by",
+             "fk_reports_plan_confirmations", "fk_reports_projects_project_id", "fk_reports_users_requested_by"]),
+        ("20261124170241_AddSurveyExtraction", ["survey_extractions"],
+            ["fk_survey_extractions_projects_project_id", "fk_survey_extractions_surveys"]),
+        ("20261124182132_AddAdministration", ["admin_audit_chain_head", "admin_audit_events", "principal_roles", "staff_change_proposals", "staff_profiles", "staff_task_notes", "staff_tasks", "system_policies"],
+            ["fk_admin_audit_events_users_actor_id", "fk_principal_roles_users_granted_by", "fk_principal_roles_users_revoked_by", "fk_principal_roles_users_user_id", "fk_staff_change_proposals_users_proposed_by", "fk_staff_change_proposals_users_reviewed_by", "fk_staff_profiles_users_created_by", "fk_staff_profiles_users_user_id", "fk_staff_task_notes_staff_tasks_task_id", "fk_staff_task_notes_users_author_id", "fk_staff_tasks_projects_project_id", "fk_staff_tasks_users_assigned_to", "fk_staff_tasks_users_created_by", "fk_system_policies_users_updated_by"]),
+        ("20261124184000_AddAccountSecurity", ["account_security", "security_events"],
+            ["fk_account_security_users_user_id", "fk_security_events_users_user_id"]),
+        ("20261124185244_AddSurveyExtractionReviews", ["survey_extraction_reviews"],
+            ["fk_survey_extraction_reviews_extractions", "fk_survey_extraction_reviews_projects", "fk_survey_extraction_reviews_users"]),
+        ("20261124190404_AddCatalogueAndArchitectPortal", ["architect_feedback", "architect_profiles", "architect_request_responses", "notification_preferences", "notifications", "outbox_messages", "requirement_catalogue_versions"],
+            ["fk_architect_feedback_requests", "fk_architect_feedback_users", "fk_architect_profiles_users_user_id", "fk_architect_profiles_users_verified_by", "fk_architect_request_responses_requests", "fk_architect_request_responses_users", "fk_notification_preferences_users", "fk_notifications_users_user_id", "fk_outbox_messages_users_recipient", "fk_requirement_catalogue_versions_created_by", "fk_requirement_catalogue_versions_published_by"]),
+        ("20261125030045_AddLandCoordinateFrame", [], []),
+        ("20261125103924_AddLandEdgeRoles", ["land_edge_roles"],
+            ["fk_land_edge_roles_land_revisions", "fk_land_edge_roles_projects_project_id", "fk_land_edge_roles_users_reviewed_by"]),
+        ("20261126173737_AddRequirementMutationReceipts", ["requirement_mutation_receipts"],
+            ["fk_requirement_mutation_receipts_revision"]),
+        ("20261127153155_AddLandMetadataAndConstraints", [], []),
+    ];
+
+    internal static readonly string[] ApprovedTables =
+        [.. M4Tables.Concat(CaptainMigrations.SelectMany(m => m.Tables)).Order(StringComparer.Ordinal)];
+
+    internal static readonly string[] AllMigrationIds =
+        new[] { InitialMigrationId, AuthorizationMigrationId, SessionSecurityMigrationId, PlanRevisionHistoryMigrationId, AtomicPlanMutationMigrationId, LandRevisionMigrationId }
+            .Concat(CaptainMigrations.Select(m => m.Migration))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
 
     [Fact]
     public async Task Shipped_configuration_starts_with_the_database_disabled()
@@ -156,9 +204,7 @@ public sealed class PersistenceRegistrationTests
             context.Model.GetEntityTypes().Select(e => e.GetTableName()).OrderBy(t => t, StringComparer.Ordinal));
         // The committed, reviewed migration is discoverable but never applied at start-up: the connection above
         // is still closed after the host started, so nothing connected to (let alone migrated) the database.
-        Assert.Equal(
-            new[] { InitialMigrationId, AuthorizationMigrationId, SessionSecurityMigrationId, PlanRevisionHistoryMigrationId, AtomicPlanMutationMigrationId },
-            context.Database.GetMigrations());
+        Assert.Equal(AllMigrationIds, context.Database.GetMigrations());
         Assert.All(factory.Logs.Entries, e => Assert.DoesNotContain(Secret, e.AllText, StringComparison.Ordinal));
     }
 

@@ -146,6 +146,89 @@ internal static class CandidatePreviewContractScenarios
                 "Existing Preview persistence behaviour changed.");
         });
 
+        run("M3-PREP-07 preparation freezes exact immutable candidate bindings", () =>
+        {
+            var diagnostics = new List<PlanEditDiagnosticDto>
+            {
+                new() { Code = "W-SECOND", Message = "second", Severity = "warning" },
+                new() { Code = "W-FIRST", Message = "first", Severity = "warning" },
+                new() { Code = "W-SECOND", Message = "duplicate", Severity = "warning" }
+            };
+            var scenario = new Scenario
+            {
+                ComputeResponseTransform = response => new PlanEditResultDto
+                {
+                    SchemaVersion = response.SchemaVersion,
+                    CommandId = response.CommandId,
+                    BaseRevisionId = response.BaseRevisionId,
+                    Status = response.Status,
+                    CandidateGeometry = response.CandidateGeometry,
+                    Validation = response.Validation,
+                    Diagnostics = diagnostics,
+                    ChangedEntityIds = response.ChangedEntityIds
+                }
+            };
+            var command = ValidCommand();
+
+            var result = scenario.Service.PrepareWithoutPersistenceAsync(
+                new(scenario.ProjectId, scenario.PlanId,
+                    scenario.Persistence.CurrentRevision.RevisionId,
+                    command, "M3-PREP-07"),
+                scenario.OwnerId).GetAwaiter().GetResult();
+
+            var candidate = result.Candidate
+                ?? throw new Exception("Prepared preview candidate missing.");
+            var frozen = result.PreparedCandidate
+                ?? throw new Exception("Immutable prepared candidate missing.");
+            diagnostics.Add(new()
+            {
+                Code = "W-LATE",
+                Message = "added after preparation",
+                Severity = "warning"
+            });
+
+            Check(result.IsPrepared &&
+                frozen.CandidateId == candidate.CandidateId &&
+                frozen.OwnerId == scenario.OwnerId &&
+                frozen.BaseRevisionId == candidate.BaseRevisionId &&
+                frozen.LandRevisionId == candidate.LandRevisionId &&
+                frozen.RequirementsRevisionId == candidate.RequirementsRevisionId &&
+                frozen.Geometry.ExactJson == candidate.GeometryJson &&
+                frozen.Geometry.GeometryHash == candidate.GeometryHash &&
+                frozen.Validation.ValidationId == candidate.Validation.ValidationId &&
+                frozen.Validation.IssueCodes.Count == 0 &&
+                result.Diagnostics.Count == 3,
+                "Preparation did not freeze exact candidate and diagnostic bindings.");
+        });
+
+        run("M3-PREP-08 noncanonical evidence time fails preparation closed", () =>
+        {
+            var scenario = new Scenario { EvidenceTimestampTickOffset = 1 };
+
+            var result = scenario.Service.PrepareWithoutPersistenceAsync(
+                new(scenario.ProjectId, scenario.PlanId,
+                    scenario.Persistence.CurrentRevision.RevisionId,
+                    ValidCommand(), "M3-PREP-08"),
+                scenario.OwnerId).GetAwaiter().GetResult();
+
+            Check(!result.IsPrepared &&
+                result.Candidate is null &&
+                result.PreparedCandidate is null &&
+                result.FailureStatus == CandidatePreviewResultStatus.InvalidDependencyResponse &&
+                scenario.Persistence.CreateCalls == 0,
+                "Noncanonical evidence time escaped the preparation boundary.");
+        });
+
+        run("M3-PREP-09 preparation result rejects nonfailure classifications", () =>
+        {
+            CheckThrows<ArgumentOutOfRangeException>(() =>
+                CandidatePreparationResult.Failed(
+                    CandidatePreviewResultStatus.Created, []));
+            CheckThrows<ArgumentOutOfRangeException>(() =>
+                CandidatePreparationResult.Failed(
+                    CandidatePreviewResultStatus.PersistenceOutcomeUnknown, []));
+        });
+
         run("candidate preview creates bound immutable pending candidate", () =>
         {
             var scenario = new Scenario();
@@ -2540,6 +2623,7 @@ internal static class CandidatePreviewContractScenarios
         public Action? DuringCompute { get; set; }
         public Func<PlanEditResultDto, PlanEditResultDto?>? ComputeResponseTransform { get; set; }
         public bool ReturnEmptyEvidenceId { get; set; }
+        public long EvidenceTimestampTickOffset { get; set; }
         public Action? DuringEvidenceRetrieval { get; set; }
         public Action? DuringEvidenceVerification { get; set; }
         private Guid InitialLandRevisionId { get; }
@@ -2694,7 +2778,8 @@ internal static class CandidatePreviewContractScenarios
             GeometryHash = hash, GeometryValid = !HasBlockingIssues,
             RequirementsMatch = HasWarnings ? false : true,
             RegulatoryEvidenceStatus = HasWarnings ? "NOT_VERIFIED" : "VERIFIED",
-            HasBlockingIssues = HasBlockingIssues, ValidatedAtUtc = Clock.GetUtcNow()
+            HasBlockingIssues = HasBlockingIssues,
+            ValidatedAtUtc = Clock.GetUtcNow().AddTicks(EvidenceTimestampTickOffset)
         };
 
         public PlanValidationReferenceDto EvidenceFor(string hash) => Evidence(hash);

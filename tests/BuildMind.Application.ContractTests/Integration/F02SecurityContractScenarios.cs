@@ -460,7 +460,7 @@ internal static class F02SecurityContractScenarios
                 "Dependency unavailability was represented as confirmed absence.");
         });
 
-        run("F02 contracts remain isolated except for the exact promoted Candidate Reject consumers", () =>
+        run("F02 contracts remain isolated except for exact promoted Candidate terminal consumers", () =>
         {
             var accessMethod = typeof(IAuthorizedRequirementRevisionPort).GetMethod(nameof(IAuthorizedRequirementRevisionPort.GetAsync))!;
             var parameters = accessMethod.GetParameters();
@@ -592,7 +592,7 @@ internal static class F02SecurityContractScenarios
                 authorizedAtomicContractPath,
                 authorizedAtomicApplicationConsumerPath,
             };
-            var promotedCandidateRejectConsumers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            var promotedCandidateTerminalConsumers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
                 Path.GetFullPath(Path.Combine(repositoryRoot,
                     "src", "BuildMind.API", "Endpoints", "PlanEditor", "CandidateRejectEndpointModule.cs")),
@@ -600,13 +600,16 @@ internal static class F02SecurityContractScenarios
                     "src", "BuildMind.Application", "Features", "PlanEditor", "Mutations",
                     "AtomicCandidateRejectService.cs")),
                 Path.GetFullPath(Path.Combine(repositoryRoot,
+                    "src", "BuildMind.Application", "Features", "PlanEditor", "Mutations",
+                    "AtomicCandidateExpireService.cs")),
+                Path.GetFullPath(Path.Combine(repositoryRoot,
                     "src", "BuildMind.Infrastructure", "Persistence", "Repositories", "PlanEditor",
                     "M3AtomicPlanMutationPort.cs")),
             };
-            Check(promotedCandidateRejectConsumers.All(File.Exists),
-                "An exact promoted Candidate Reject consumer is missing.");
+            Check(promotedCandidateTerminalConsumers.All(File.Exists),
+                "An exact promoted Candidate terminal consumer is missing.");
             var authorizedConsumers = contractOnlyConsumers
-                .Concat(promotedCandidateRejectConsumers)
+                .Concat(promotedCandidateTerminalConsumers)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var consumerPaths = Directory
                 .EnumerateFiles(Path.Combine(repositoryRoot, "src"), "*.cs", SearchOption.AllDirectories)
@@ -618,9 +621,9 @@ internal static class F02SecurityContractScenarios
                 "The approved atomic mutation contract no longer consumes the protected F02 foundation.");
             Check(consumerPaths.Contains(authorizedAtomicApplicationConsumerPath, StringComparer.OrdinalIgnoreCase),
                 "The approved atomic mutation application consumer no longer consumes the protected F02 foundation.");
-            Check(promotedCandidateRejectConsumers.All(path =>
+            Check(promotedCandidateTerminalConsumers.All(path =>
                     consumerPaths.Contains(path, StringComparer.OrdinalIgnoreCase)),
-                "The exact Candidate Reject promotion inventory no longer consumes the protected F02 foundation.");
+                "The exact Candidate terminal promotion inventory no longer consumes the protected F02 foundation.");
 
             var unexpectedConsumers = consumerPaths
                 .Where(path => !authorizedConsumers.Contains(path))

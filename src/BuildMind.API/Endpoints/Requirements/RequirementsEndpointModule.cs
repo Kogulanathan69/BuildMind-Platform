@@ -14,8 +14,10 @@ public sealed class RequirementsEndpointModule : IApiEndpointModule
     {
         ArgumentNullException.ThrowIfNull(apiV1);
         var group = apiV1.MapGroup("/projects/{id}/requirements").WithTags("Requirements").RequireAuthorization();
-        group.MapGet("", GetAsync).WithName("GetProjectRequirements");
-        group.MapPut("", PutAsync).WithName("ReplaceProjectRequirements");
+        group.MapGet("", GetAsync).WithName("GetProjectRequirements").Produces<RequirementRevisionDto>(200).Produces(204).ProducesProblem(401).ProducesProblem(404);
+        group.MapGet("/operations/{operationId}", RequirementMutationHttp.ObserveAsync)
+            .WithName("ObserveRequirementMutation").Produces(200).ProducesProblem(404).ProducesProblem(503);
+        group.MapPut("", PutAsync).WithName("ReplaceProjectRequirements").Accepts<PutRequirementsHttpRequest>("application/json").Produces<RequirementRevisionDto>(200).ProducesProblem(400).ProducesProblem(401).ProducesProblem(404).ProducesProblem(409).ProducesProblem(415);
     }
 
     private static async Task<IResult> GetAsync(string id, HttpContext context, IRequirementsApplicationService service, CancellationToken cancellationToken)
@@ -30,6 +32,8 @@ public sealed class RequirementsEndpointModule : IApiEndpointModule
         context.Response.Headers.CacheControl = "no-store";
         if (!Guid.TryParse(id, out var project) || project == Guid.Empty) return InvalidProject();
         if (!context.Request.HasJsonContentType()) return Problem(415);
+        if (context.Request.Headers.ContainsKey("Idempotency-Key"))
+            return await RequirementMutationHttp.PutAsync<PutRequirementsHttpRequest>(project, context, cancellationToken);
         PutRequirementsHttpRequest? request;
         try { request = await context.Request.ReadFromJsonAsync<PutRequirementsHttpRequest>(cancellationToken); }
         catch (JsonException) { return ApiProblems.ValidationFailed(new Dictionary<string, string[]> { ["request"] = ["A complete valid JSON snapshot is required."] }); }
@@ -76,6 +80,28 @@ public sealed class RequirementsEndpointModule : IApiEndpointModule
 
 public static class RequirementsFeatureRegistration
 {
+    /// <summary>Explicit atomic candidate composition for isolated Testing hosts only.
+    /// T must be supplied by the trusted test composition root; this registration does not certify T's authority.
+    /// Never register the sequential and atomic candidates together.</summary>
+    internal static IServiceCollection AddIsolatedAtomicRequirementsFeature<T>(this IServiceCollection services, IHostEnvironment environment)
+        where T : class, IRequirementsApplicationService, IRequirementsSectionApplicationService
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(environment);
+        if (!environment.IsEnvironment("Testing"))
+            throw new InvalidOperationException("Atomic requirements candidate is restricted to isolated Testing hosts.");
+        if (services.Any(s => s.ServiceType == typeof(IRequirementsApplicationService) ||
+                              s.ServiceType == typeof(IRequirementsSectionApplicationService) ||
+                              s.ImplementationType == typeof(RequirementsEndpointModule) ||
+                              s.ImplementationType == typeof(RequirementsSectionsEndpointModule)))
+            throw new InvalidOperationException("Requirements candidate is already registered.");
+        services.AddScoped<T>();
+        services.AddScoped<IRequirementsApplicationService>(s => s.GetRequiredService<T>());
+        services.AddScoped<IRequirementsSectionApplicationService>(s => s.GetRequiredService<T>());
+        services.AddSingleton<IApiEndpointModule, RequirementsEndpointModule>();
+        services.AddSingleton<IApiEndpointModule, RequirementsSectionsEndpointModule>();
+        return services;
+    }
     /// <summary>Fail-closed opt-in for Testing hosts only. No production dependency implementation is supplied.</summary>
     public static IServiceCollection AddIsolatedRequirementsFeature(this IServiceCollection services, IHostEnvironment environment)
     {

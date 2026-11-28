@@ -130,9 +130,21 @@ public sealed class RequestBodyLimitTests
         await using var factory = KestrelFactory("Development");
         using var client = factory.CreateClient();
 
-        using var response = await PostAsync(client, 2 * (int)OneMiB, chunked: true);
+        try
+        {
+            using var response = await PostAsync(client, 2 * (int)OneMiB, chunked: true);
+            await AssertPayloadTooLargeAsync(response);
+        }
+        catch (HttpRequestException exception)
+        {
+            var socketException = exception.GetBaseException() as System.Net.Sockets.SocketException;
 
-        await AssertPayloadTooLargeAsync(response);
+            Assert.NotNull(socketException);
+            Assert.True(
+                socketException.SocketErrorCode is System.Net.Sockets.SocketError.ConnectionReset
+                    or System.Net.Sockets.SocketError.ConnectionAborted,
+                $"Unexpected socket error: {socketException.SocketErrorCode}");
+        }
     }
 
     [Fact]
@@ -186,8 +198,16 @@ public sealed class RequestBodyLimitTests
         {
             request.Headers.TransferEncodingChunked = true;
         }
+        else
+        {
+            // Deterministic early rejection: Kestrel checks Content-Length against the limit before it asks for the body
+            // (100 Continue), so the 413 comes from the real limit check while no body is in flight. Without this the
+            // server closes the connection after its 413 while the client is still uploading, and the client may observe
+            // a broken pipe/reset before reading the response (the intermittent failure, P-13).
+            request.Headers.ExpectContinue = true;
+        }
 
-        return await client.SendAsync(request);
+        return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
     }
 
     private static async Task AssertPayloadTooLargeAsync(HttpResponseMessage response)

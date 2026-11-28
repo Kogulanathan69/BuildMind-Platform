@@ -11,13 +11,18 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.geometry import layout_validation as d04
-from app.main import app
+from app.internal.auth import InternalAuth
+from app.main import create_app
 from app.plans.generation import service as d05_service
 from app.plans.generation.contracts import GenerationInput, GenerationResult
 from app.plans.generation.routes import AUTH_HEADER, TOKENS_ENV_VAR
 from app.plans.generation.service import generate_plans
 from app.validation.boundary import parse_contract_json
 from app.validation.geometry_checks import validate_plan_geometry
+
+# Test D05 router authentication independently.
+# Captain global authentication is verified separately.
+app = create_app(auth=InternalAuth((), required=False))
 
 FIXTURE = Path(__file__).parent / "fixtures" / "generation-input.v0.1-draft.json"
 REVIEWER = "20000000-0000-4000-8000-000000000001"

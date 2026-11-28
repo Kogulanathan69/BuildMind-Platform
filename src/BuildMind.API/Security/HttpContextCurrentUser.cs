@@ -1,7 +1,8 @@
-using System.Security.Claims;
 using System.Globalization;
+using System.Security.Claims;
 using BuildMind.Application.Abstractions;
 using BuildMind.Application.Abstractions.Errors;
+using BuildMind.Infrastructure.Identity;
 
 namespace BuildMind.API.Security;
 
@@ -31,11 +32,13 @@ public sealed class HttpContextCurrentUser(IHttpContextAccessor httpContextAcces
 
     public IReadOnlySet<string> Roles => Resolve().Roles;
 
-    public long? SessionVersion => Resolve().SessionVersion;
+    public long? SessionVersion => Resolve().TokenVersion;
+
+    public long? TokenVersion => Resolve().TokenVersion;
 
     public Guid GetRequiredUserId() => Resolve().UserId ?? throw new UnauthenticatedAccessException();
 
-    public long GetRequiredSessionVersion() => Resolve().SessionVersion is > 0 and var version
+    public long GetRequiredSessionVersion() => Resolve().TokenVersion is > 0 and var version
         ? version
         : throw new UnauthenticatedAccessException();
 
@@ -77,27 +80,20 @@ public sealed class HttpContextCurrentUser(IHttpContextAccessor httpContextAcces
             .Where(value => value.Length > 0)
             .ToHashSet(StringComparer.Ordinal);
 
-        var versions = identity.Claims
-            .Where(claim => string.Equals(claim.Type, "tv", StringComparison.Ordinal))
-            .Select(claim => claim.Value.Trim())
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        long? sessionVersion = versions.Length == 1 &&
-            long.TryParse(versions[0], NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) &&
-            parsed > 0
-                ? parsed
-                : null;
+        var tokenVersions = identity.FindAll(JwtAccessTokenIssuer.TokenVersionClaim).ToArray();
+        long? tokenVersion = tokenVersions.Length == 1
+            && long.TryParse(tokenVersions[0].Value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedVersion)
+            && parsedVersion >= 1
+            ? parsedVersion
+            : null;
 
-        return new ResolvedIdentity(userId, roles, sessionVersion);
+        return new ResolvedIdentity(userId, roles, tokenVersion);
     }
 
     private static bool IsSubjectClaim(Claim claim) =>
         SubjectClaimTypes.Contains(claim.Type, StringComparer.Ordinal);
 
-    internal sealed record ResolvedIdentity(
-        Guid? UserId,
-        IReadOnlySet<string> Roles,
-        long? SessionVersion)
+    internal sealed record ResolvedIdentity(Guid? UserId, IReadOnlySet<string> Roles, long? TokenVersion)
     {
         public static ResolvedIdentity Anonymous { get; } = new(null, NoRoles, null);
     }

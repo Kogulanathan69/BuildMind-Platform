@@ -23,18 +23,34 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                 name: "boundary_geometry_json",
                 table: "land_revisions",
                 type: "mediumtext",
-                nullable: false,
-                defaultValue: "{}");
+                nullable: true);
 
             migrationBuilder.AddColumn<byte[]>(
                 name: "geometry_hash",
                 table: "land_revisions",
                 type: "varbinary(32)",
-                nullable: false,
-                defaultValue: new byte[32]);
+                nullable: true);
 
             migrationBuilder.Sql(
-                "UPDATE land_revisions SET boundary_geometry_json = land_json, geometry_hash = UNHEX(SHA2(land_json, 256)) WHERE CHAR_LENGTH(TRIM(land_json)) > 0;");
+                "UPDATE land_revisions SET boundary_geometry_json = land_json, geometry_hash = UNHEX(SHA2(land_json, 256));");
+
+            migrationBuilder.AlterColumn<string>(
+                name: "boundary_geometry_json",
+                table: "land_revisions",
+                type: "mediumtext",
+                nullable: false,
+                oldClrType: typeof(string),
+                oldType: "mediumtext",
+                oldNullable: true);
+
+            migrationBuilder.AlterColumn<byte[]>(
+                name: "geometry_hash",
+                table: "land_revisions",
+                type: "varbinary(32)",
+                nullable: false,
+                oldClrType: typeof(byte[]),
+                oldType: "varbinary(32)",
+                oldNullable: true);
 
             migrationBuilder.AddCheckConstraint(
                 name: "ck_land_revisions_geometry_hash_size",

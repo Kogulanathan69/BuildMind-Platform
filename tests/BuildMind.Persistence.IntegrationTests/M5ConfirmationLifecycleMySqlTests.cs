@@ -235,7 +235,8 @@ public sealed class M5ConfirmationLifecycleMySqlTests
         internal TaskCompletionSource<bool> Observed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private void Observe(DbCommand command)
         {
-            if (command.CommandText.Contains("projects", StringComparison.OrdinalIgnoreCase) &&
+            if ((command.CommandText.Contains("users", StringComparison.OrdinalIgnoreCase) ||
+                 command.CommandText.Contains("projects", StringComparison.OrdinalIgnoreCase)) &&
                 command.CommandText.Contains("FOR UPDATE", StringComparison.OrdinalIgnoreCase)) Observed.TrySetResult(true);
         }
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,

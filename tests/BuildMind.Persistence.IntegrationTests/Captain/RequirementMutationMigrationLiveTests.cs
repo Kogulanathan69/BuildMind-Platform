@@ -93,9 +93,9 @@ public sealed class RequirementMutationMigrationLiveTests
             migrationHistory = (await observer.Database
                 .GetAppliedMigrationsAsync()).ToArray();
 
-            Assert.Equal(18, migrationHistory.Length);
-            Assert.Equal(previous, migrationHistory[^3]);
-            Assert.Equal(latest, migrationHistory[^2]);
+            Assert.Equal(20, migrationHistory.Length);
+            Assert.Equal(previous, migrationHistory[^4]);
+            Assert.Equal(latest, migrationHistory[^3]);
             Assert.Equal(currentHead, migrationHistory[^1]);
 
             var receipts = await observer
@@ -118,7 +118,7 @@ public sealed class RequirementMutationMigrationLiveTests
             await rollback.GetService<IMigrator>()
                 .MigrateAsync(previous);
 
-            Assert.Equal(migrationHistory[..^2],
+            Assert.Equal(migrationHistory[..^3],
                 await rollback.Database.GetAppliedMigrationsAsync());
 
             var receiptTableCount = await rollback.Database

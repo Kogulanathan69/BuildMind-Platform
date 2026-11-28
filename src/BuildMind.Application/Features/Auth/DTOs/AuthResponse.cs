@@ -5,6 +5,7 @@ namespace BuildMind.Application.Features.Auth.DTOs;
 public sealed class AuthResponse
 {
     public required string AccessToken { get; init; }
+    [JsonIgnore] internal long AuthenticatedTokenVersion { get; init; }
 
     public string TokenType { get; init; } = "Bearer";
 

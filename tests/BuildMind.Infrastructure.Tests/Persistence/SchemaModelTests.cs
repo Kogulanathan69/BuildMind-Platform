@@ -79,6 +79,7 @@ public sealed class SchemaModelTests
             new[]
             {
                 "fk_atomic_receipts_plans",
+                "fk_email_otp_users_user_id",
                 "fk_final_confirmations_plans",
                 "fk_final_confirmations_revision",
                 "fk_land_revisions_projects_project_id",

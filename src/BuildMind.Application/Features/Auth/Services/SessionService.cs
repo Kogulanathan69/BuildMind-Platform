@@ -36,7 +36,7 @@ public sealed class SessionService(
     IRefreshTokenStore refreshTokens,
     IUserSessionStore sessions,
     RefreshTokenOptions options,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider, EmailOtpOptions? otpOptions = null)
 {
     public const string ReasonLogout = "logout";
     public const string ReasonLogoutAll = "logout_all";
@@ -51,10 +51,10 @@ public sealed class SessionService(
         var now = timeProvider.GetUtcNow();
         var token = RefreshTokenCodec.Generate();
         var expiresAt = now.Add(options.SlidingLifetime);
-        await refreshTokens.CreateAsync(
+        try { await refreshTokens.CreateAsync(
             new NewRefreshToken(Guid.NewGuid(), response.User.Id, Guid.NewGuid(), RefreshTokenCodec.Hash(token),
-                now, expiresAt, now.Add(options.AbsoluteLifetime)),
-            cancellationToken);
+                now, expiresAt, now.Add(options.AbsoluteLifetime), response.AuthenticatedTokenVersion),
+            cancellationToken); } catch (SessionGenerationChangedException) { return null; }
 
         return WithRefresh(response, token, expiresAt);
     }
@@ -74,16 +74,18 @@ public sealed class SessionService(
             return null;
 
         var user = await users.GetByIdAsync(userId, cancellationToken);
-        if (user is null || !user.IsActive)
+        if (user is null || !user.IsActive || (otpOptions?.Enabled == true && user.EmailVerifiedAtUtc is null))
         {
             await sessions.RevokeAllSessionsAsync(userId, now, ReasonInactive, cancellationToken);
             return null;
         }
 
+        if (rotation.TokenVersion is not long version || version < 1 || user.TokenVersion != version) return null;
         var access = accessTokens.Issue(user);
         return WithRefresh(new AuthResponse
         {
             AccessToken = access.AccessToken,
+            AuthenticatedTokenVersion = user.TokenVersion,
             TokenType = "Bearer",
             ExpiresAtUtc = access.ExpiresAtUtc,
             User = new UserResponse { Id = user.Id, Email = user.Email, IsActive = user.IsActive, CreatedAtUtc = user.CreatedAtUtc }
@@ -109,6 +111,7 @@ public sealed class SessionService(
     private static AuthResponse WithRefresh(AuthResponse response, string token, DateTimeOffset expiresAt) => new()
     {
         AccessToken = response.AccessToken,
+        AuthenticatedTokenVersion = response.AuthenticatedTokenVersion,
         TokenType = response.TokenType,
         ExpiresAtUtc = response.ExpiresAtUtc,
         User = response.User,

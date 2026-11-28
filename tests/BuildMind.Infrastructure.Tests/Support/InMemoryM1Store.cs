@@ -60,7 +60,7 @@ public sealed class InMemoryM1Store
         {
             var u = _users[userId];
             _users[userId] = User.Restore(u.Id, u.Email, u.NormalizedEmail, u.PasswordHash, u.FullName, u.PhoneNumber,
-                isActive ?? u.IsActive, u.CreatedAtUtc, tokenVersion ?? u.TokenVersion);
+                isActive ?? u.IsActive, u.CreatedAtUtc, tokenVersion ?? u.TokenVersion, u.EmailVerifiedAtUtc);
         }
     }
 
@@ -70,7 +70,7 @@ public sealed class InMemoryM1Store
     {
         if (StateReadFailure is not null)
             throw StateReadFailure;
-        return Task.FromResult(_users.TryGetValue(userId, out var u) ? new UserSecurityState(u.IsActive, u.TokenVersion) : null);
+        return Task.FromResult(_users.TryGetValue(userId, out var u) ? new UserSecurityState(u.IsActive, u.TokenVersion, u.EmailVerifiedAtUtc) : null);
     }
 
     public Task<bool> RevokeAllSessionsAsync(Guid userId, DateTimeOffset nowUtc, string reason, CancellationToken cancellationToken)
@@ -115,6 +115,8 @@ public sealed class InMemoryM1Store
     {
         lock (_gate)
         {
+            if (!_users.TryGetValue(token.UserId, out var account) || !account.IsActive) throw new InvalidOperationException("Refresh token creation requires an active account.");
+            if (token.ExpectedTokenVersion < 1 || account.TokenVersion != token.ExpectedTokenVersion) throw new SessionGenerationChangedException();
             RefreshTokens.Add(new StoredRefreshToken { Token = token, ExpiresAtUtc = token.ExpiresAtUtc });
         }
 
@@ -127,7 +129,7 @@ public sealed class InMemoryM1Store
         lock (_gate)
         {
             var current = RefreshTokens.SingleOrDefault(t => t.Token.TokenHash == presentedTokenHash);
-            if (current is null || current.RevokedAtUtc is not null)
+            if (current is null || current.RevokedAtUtc is not null || !_users.TryGetValue(current.UserId, out var account) || !account.IsActive)
                 return Task.FromResult(new RefreshRotationResult(RefreshRotationStatus.Invalid));
             if (current.ConsumedAtUtc is not null)
             {
@@ -148,7 +150,7 @@ public sealed class InMemoryM1Store
                 Token = current.Token with { Id = replacementId, TokenHash = replacementTokenHash, CreatedAtUtc = nowUtc, ExpiresAtUtc = expires },
                 ExpiresAtUtc = expires,
             });
-            return Task.FromResult(new RefreshRotationResult(RefreshRotationStatus.Rotated, current.UserId, expires));
+            return Task.FromResult(new RefreshRotationResult(RefreshRotationStatus.Rotated, current.UserId, expires, account.TokenVersion));
         }
     }
 

@@ -12,7 +12,7 @@ public static class AuthenticationServiceCollectionExtensions
     public static IServiceCollection AddM1Authentication(
         this IServiceCollection services,
         JwtOptions options,
-        RefreshTokenOptions? refreshTokenOptions = null)
+        RefreshTokenOptions? refreshTokenOptions = null, EmailOtpOptions? emailOtpOptions = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
@@ -23,6 +23,7 @@ public static class AuthenticationServiceCollectionExtensions
 
         services.TryAddSingleton<JwtOptions>(options);
         services.TryAddSingleton(refreshTokenOptions);
+        services.TryAddSingleton(emailOtpOptions ?? new EmailOtpOptions());
 
         services.TryAddSingleton<TimeProvider>(
             TimeProvider.System);

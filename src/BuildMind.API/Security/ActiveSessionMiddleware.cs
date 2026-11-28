@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Claims;
 using BuildMind.Application.Features.Auth.Abstractions;
 using BuildMind.Infrastructure.Identity;
+using BuildMind.Application.Features.Auth.Services;
 
 namespace BuildMind.API.Security;
 
@@ -19,6 +20,7 @@ internal sealed class ActiveSessionMiddleware(RequestDelegate next)
 {
     public async Task InvokeAsync(HttpContext context, IUserSecurityStateReader accounts)
     {
+        var otpOptions = context.RequestServices.GetService(typeof(EmailOtpOptions)) as EmailOtpOptions;
         var principal = context.User;
         if (principal.Identity?.IsAuthenticated == true)
         {
@@ -29,7 +31,7 @@ internal sealed class ActiveSessionMiddleware(RequestDelegate next)
             else
             {
                 var state = await accounts.GetAsync(userId, context.RequestAborted);
-                if (state is null || !state.IsActive || state.TokenVersion != tokenVersion)
+                if (state is null || !state.IsActive || state.TokenVersion != tokenVersion || (otpOptions?.Enabled == true && state.EmailVerifiedAtUtc is null))
                 {
                     Reject(context);
                 }

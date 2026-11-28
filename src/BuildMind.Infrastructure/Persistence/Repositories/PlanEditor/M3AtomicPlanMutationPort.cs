@@ -1,6 +1,7 @@
 using BuildMind.Application.Abstractions;
 using BuildMind.Application.Abstractions.Errors;
 using BuildMind.Application.Features.PlanEditor.Integration;
+using BuildMind.Application.Features.Auth.Services;
 using BuildMind.Infrastructure.Persistence.Errors;
 using BuildMind.Infrastructure.Persistence.Records.PlanEditor;
 using BuildMind.Infrastructure.Persistence.Transactions;
@@ -16,9 +17,10 @@ namespace BuildMind.Infrastructure.Persistence.Repositories.PlanEditor;
 internal sealed class M3AtomicPlanMutationPort(
     BuildMindDbContext context,
     TransactionRunner transactions,
-    ICurrentUser currentUser) : IAtomicPlanMutationPort
+    ICurrentUser currentUser,
+    EmailOtpOptions? otpOptions = null) : IAtomicPlanMutationPort
 {
-    private readonly M3MutationTransactionBoundary boundary = new(context, transactions);
+    private readonly M3MutationTransactionBoundary boundary = new(context, transactions, otpOptions);
 
     public Task<CandidateCreateMutationResponse> CreateCandidateAsync(
         CandidateCreateMutationRequest request, CancellationToken cancellationToken) =>

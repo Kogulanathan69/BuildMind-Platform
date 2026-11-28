@@ -245,11 +245,21 @@ def _check_room_overlaps(rooms: tuple[Room, ...]) -> list[ValidationDiagnostic]:
         try:
             shape = ShapelyPolygon([(v.x, v.y) for v in room.polygon.vertices])
             if not shape.is_valid or shape.is_empty or shape.area <= _EPSILON:
-                # Already caught by _check_room_geometry; skip overlap for bad rooms.
+                diags.append(ValidationDiagnostic(
+                    code="ROOM_INVALID_POLYGON",
+                    severity=DiagnosticSeverity.CRITICAL,
+                    message=f"Room {room.room_id!r} has an invalid polygon",
+                    affected_ids=(room.room_id,),
+                ))
                 continue
             room_shapes.append((room, shape))
         except (ShapelyError, ValueError):
-            continue  # construction errors reported elsewhere
+            diags.append(ValidationDiagnostic(
+                code="ROOM_INVALID_POLYGON",
+                severity=DiagnosticSeverity.CRITICAL,
+                message=f"Room {room.room_id!r} could not be validated geometrically",
+                affected_ids=(room.room_id,),
+            ))
 
     try:
         for i, (room_a, shape_a) in enumerate(room_shapes):
@@ -363,6 +373,12 @@ def validate_edited_candidate(
         raise ValidationSetupError(
             f"Geometry object hash {request.geometry.geometry_hash!r} does not "
             f"match request geometry_hash {request.geometry_hash!r}"
+        )
+
+    if request.candidate_id != request.geometry.candidate_id:
+        raise ValidationSetupError(
+            f"Edited candidate_id {request.candidate_id!r} does not match "
+            f"geometry candidate_id {request.geometry.candidate_id!r}"
         )
 
     geometry = request.geometry

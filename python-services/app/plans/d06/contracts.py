@@ -256,7 +256,7 @@ class ProjectRef:
 class JobRef:
     job_id: str
     project_id: str
-    state: str              # "COMPLETED" | "FAILED" | "RUNNING" | "PENDING"
+    state: str              # D05: "QUEUED" | "RUNNING" | "SUCCEEDED" | "INFEASIBLE" | "FAILED"
 
     def __post_init__(self) -> None:
         if not self.job_id:
@@ -265,7 +265,7 @@ class JobRef:
             raise ValueError("JobRef.project_id must not be empty")
 
     def is_eligible_for_selection(self) -> bool:
-        return self.state == "COMPLETED"
+        return self.state == "SUCCEEDED"
 
 
 @dataclass(frozen=True)

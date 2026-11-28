@@ -118,7 +118,7 @@ def make_verified_actor(owner_id: str = "owner-123") -> ActorContext:
 def make_job_ref(
     job_id: str = "job-1",
     project_id: str = "proj-1",
-    state: str = "COMPLETED",
+    state: str = "SUCCEEDED",
 ) -> JobRef:
     """ISOLATED: Job reference."""
     return JobRef(job_id=job_id, project_id=project_id, state=state)

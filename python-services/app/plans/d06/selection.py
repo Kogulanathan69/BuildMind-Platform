@@ -67,7 +67,7 @@ def _verify_actor(actor: ActorContext) -> None:
 def _verify_job_eligible(job_ref: JobRef) -> None:
     if not job_ref.is_eligible_for_selection():
         raise InvalidJobStateError(
-            f"Job {job_ref.job_id!r} is not in COMPLETED state "
+            f"Job {job_ref.job_id!r} is not in SUCCEEDED state "
             f"(current: {job_ref.state!r}); selection rejected"
         )
 
@@ -195,6 +195,14 @@ def select_alternative(
 
     # 4. Candidate belongs to job
     _verify_candidate_in_job(request.candidate_id, request.job_ref, job_candidate_ids)
+
+    # Geometry identity must match the selected candidate, even if two
+    # candidates happen to have identical geometry and therefore the same hash.
+    if geometry.candidate_id != request.candidate_id:
+        raise GeometryMismatchError(
+            f"Geometry candidate_id {geometry.candidate_id!r} does not match "
+            f"selected candidate {request.candidate_id!r}"
+        )
 
     # 5. Land revision not stale
     if request.land_revision.revision_id != current_land_revision.revision_id:

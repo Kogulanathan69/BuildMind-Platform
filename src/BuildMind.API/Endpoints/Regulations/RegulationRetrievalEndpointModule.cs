@@ -5,6 +5,7 @@ using BuildMind.API.Errors;
 using BuildMind.API.Routing;
 using BuildMind.API.Security;
 using BuildMind.Application.Abstractions.Regulations;
+using BuildMind.Application.Features.Administration;
 
 namespace BuildMind.API.Endpoints.Regulations;
 
@@ -139,7 +140,25 @@ public sealed partial class RegulationRetrievalEndpointModule : IApiEndpointModu
                 request.MaxResults ?? DefaultMaxResults),
             cancellationToken);
 
-        return Results.Ok(ToAssistantResponse(evidence));
+        IReadOnlyList<RegulatoryConstraintSetView>? publishedSets = null;
+        if (context.RequestServices.GetService<IRegulatoryConstraintAdministration>() is { } constraintAdmin)
+        {
+            var allSets = await constraintAdmin.ListAsync(cancellationToken);
+            publishedSets = allSets
+                .Where(s => s.Status == "PUBLISHED"
+                    && (string.IsNullOrWhiteSpace(request.Jurisdiction)
+                        || s.Jurisdiction.Contains(request.Jurisdiction.Trim(), StringComparison.OrdinalIgnoreCase)))
+                .Take(5)
+                .ToArray();
+        }
+        int pendingCandidates = 0;
+        if (context.RequestServices.GetService<IRegulationRuleCandidateAdministration>() is { } candidateAdmin)
+        {
+            var pending = await candidateAdmin.ListCandidatesAsync("PENDING_REVIEW", request.Jurisdiction, null, 1, 25, cancellationToken);
+            pendingCandidates = pending.Count;
+        }
+
+        return Results.Ok(ToAssistantResponse(evidence, publishedSets, pendingCandidates));
     }
 
     /// <summary>Structural validation, identical to the internal client's rules so no valid request is refused there.</summary>
@@ -175,7 +194,10 @@ public sealed partial class RegulationRetrievalEndpointModule : IApiEndpointModu
         return errors;
     }
 
-    internal static AssistantResponseHttpResponse ToAssistantResponse(RegulationEvidence evidence)
+    internal static AssistantResponseHttpResponse ToAssistantResponse(
+        RegulationEvidence evidence,
+        IReadOnlyList<RegulatoryConstraintSetView>? publishedRuleSets = null,
+        int pendingCandidateCount = 0)
     {
         ArgumentNullException.ThrowIfNull(evidence);
         var citations = evidence.Passages.Select(p => new RegulationPassageHttpResponse(
@@ -199,13 +221,22 @@ public sealed partial class RegulationRetrievalEndpointModule : IApiEndpointModu
         string answer = citations.Length > 0
             ? "Relevant excerpts found: " + string.Join(" ", citations.Take(3).Select(c => $"[{c.SourceTitle}, p.{c.Page}] {c.Excerpt.Trim()}"))
             : "No matching regulatory source excerpts were found for your question and jurisdiction criteria.";
+        if (publishedRuleSets is { Count: > 0 })
+        {
+            answer += " Published constraint sets on record: " + string.Join(", ", publishedRuleSets.Select(s => $"{s.Jurisdiction} ({s.RuleSetVersion})")) + ".";
+        }
+        var warnings = evidence.Warnings.ToList();
+        if (pendingCandidateCount > 0)
+        {
+            warnings.Add($"Unapproved extracted candidate rules ({pendingCandidateCount}) exist in review queue and are excluded until approved.");
+        }
 
         return new AssistantResponseHttpResponse(
             ContractVersion,
             StatusCode(evidence.Status),
             answer,
             citations,
-            evidence.Warnings,
+            warnings,
             GroundedOnly: true,
             LegalStatusVerified: false,
             AnswerGenerated: citations.Length > 0,

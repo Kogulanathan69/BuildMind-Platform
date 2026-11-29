@@ -269,3 +269,81 @@ internal sealed class RegulatoryConstraintSetRecordConfiguration : IEntityTypeCo
             .HasConstraintName("fk_regulatory_constraint_sets_users_approved_by").OnDelete(DeleteBehavior.Restrict);
     }
 }
+
+internal sealed class RegulationExtractionJobRecordConfiguration : IEntityTypeConfiguration<RegulationExtractionJobRecord>
+{
+    public void Configure(EntityTypeBuilder<RegulationExtractionJobRecord> b)
+    {
+        b.ToTable("regulation_extraction_jobs");
+        b.HasKey(j => j.Id).HasName("pk_regulation_extraction_jobs");
+        b.Property(j => j.Id).HasColumnName("id").ValueGeneratedNever();
+        b.Property(j => j.ExternalJobId).HasColumnName("external_job_id").HasMaxLength(64).IsRequired();
+        b.Property(j => j.DocumentId).HasColumnName("document_id").HasMaxLength(64).IsRequired();
+        b.Property(j => j.DocumentName).HasColumnName("document_name").HasMaxLength(260).IsRequired();
+        b.Property(j => j.Synthetic).HasColumnName("synthetic").IsRequired();
+        b.Property(j => j.CandidateCount).HasColumnName("candidate_count").IsRequired();
+        b.Property(j => j.QuarantinedCount).HasColumnName("quarantined_count").IsRequired();
+        b.Property(j => j.ConflictCount).HasColumnName("conflict_count").IsRequired();
+        b.Property(j => j.DuplicateCount).HasColumnName("duplicate_count").IsRequired();
+        b.Property(j => j.SummaryJson).HasColumnName("summary_json").HasColumnType("mediumtext").IsRequired();
+        b.Property(j => j.RequestedBy).HasColumnName("requested_by").IsRequired();
+        b.Property(j => j.CreatedAtUtc).HasColumnName("created_at_utc").IsRequired();
+        b.HasIndex(j => j.ExternalJobId).IsUnique().HasDatabaseName("ux_regulation_extraction_jobs_external_id");
+        b.HasIndex(j => j.DocumentId).HasDatabaseName("ix_regulation_extraction_jobs_document_id");
+        b.HasIndex(j => j.RequestedBy).HasDatabaseName("ix_regulation_extraction_jobs_requested_by");
+        b.HasOne<UserRecord>().WithMany().HasForeignKey(j => j.RequestedBy)
+            .HasConstraintName("fk_regulation_extraction_jobs_users_requested_by").OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+internal sealed class RegulationRuleCandidateRecordConfiguration : IEntityTypeConfiguration<RegulationRuleCandidateRecord>
+{
+    public void Configure(EntityTypeBuilder<RegulationRuleCandidateRecord> b)
+    {
+        b.ToTable("regulation_rule_candidates");
+        b.HasKey(c => c.Id).HasName("pk_regulation_rule_candidates");
+        b.Property(c => c.Id).HasColumnName("id").ValueGeneratedNever();
+        b.Property(c => c.JobId).HasColumnName("job_id").IsRequired();
+        b.Property(c => c.RuleKey).HasColumnName("rule_key").HasMaxLength(100).IsRequired();
+        b.Property(c => c.Category).HasColumnName("category").HasMaxLength(16).IsRequired();
+        b.Property(c => c.RuleType).HasColumnName("rule_type").HasMaxLength(48).IsRequired();
+        b.Property(c => c.Description).HasColumnName("description").HasMaxLength(1000).IsRequired();
+        b.Property(c => c.Comparator).HasColumnName("comparator").HasMaxLength(16).IsRequired();
+        b.Property(c => c.NormalizedValue).HasColumnName("normalized_value").IsRequired();
+        b.Property(c => c.NormalizedUnit).HasColumnName("normalized_unit").HasMaxLength(32).IsRequired();
+        b.Property(c => c.OriginalValue).HasColumnName("original_value").IsRequired();
+        b.Property(c => c.OriginalUnit).HasColumnName("original_unit").HasMaxLength(40).IsRequired();
+        b.Property(c => c.JurisdictionId).HasColumnName("jurisdiction_id").HasMaxLength(200);
+        b.Property(c => c.JurisdictionStatus).HasColumnName("jurisdiction_status").HasMaxLength(32).IsRequired();
+        b.Property(c => c.Zone).HasColumnName("zone").HasMaxLength(120);
+        b.Property(c => c.ConditionsJson).HasColumnName("conditions_json").HasColumnType("text").IsRequired();
+        b.Property(c => c.ExceptionsJson).HasColumnName("exceptions_json").HasColumnType("text").IsRequired();
+        b.Property(c => c.ConflictIdsJson).HasColumnName("conflict_ids_json").HasColumnType("text").IsRequired();
+        b.Property(c => c.SourceDocumentId).HasColumnName("source_document_id").HasMaxLength(64).IsRequired();
+        b.Property(c => c.SourceDocumentName).HasColumnName("source_document_name").HasMaxLength(260).IsRequired();
+        b.Property(c => c.SourcePdfPage).HasColumnName("source_pdf_page");
+        b.Property(c => c.SourceClause).HasColumnName("source_clause").HasMaxLength(120);
+        b.Property(c => c.SourceStartChar).HasColumnName("source_start_char");
+        b.Property(c => c.SourceEndChar).HasColumnName("source_end_char");
+        b.Property(c => c.SourceExcerpt).HasColumnName("source_excerpt").HasColumnType("text").IsRequired();
+        b.Property(c => c.ExtractionMethod).HasColumnName("extraction_method").HasMaxLength(32).IsRequired();
+        b.Property(c => c.ReviewStatus).HasColumnName("review_status").HasMaxLength(32).IsRequired();
+        b.Property(c => c.LegalStatusVerified).HasColumnName("legal_status_verified").IsRequired();
+        b.Property(c => c.Active).HasColumnName("active").IsRequired();
+        b.Property(c => c.Version).HasColumnName("version").IsRequired();
+        b.Property(c => c.RowVersion).HasColumnName("row_version").IsRequired().IsConcurrencyToken();
+        b.Property(c => c.ReviewedBy).HasColumnName("reviewed_by");
+        b.Property(c => c.ReviewedAtUtc).HasColumnName("reviewed_at_utc");
+        b.Property(c => c.ReviewReference).HasColumnName("review_reference").HasMaxLength(64);
+        b.Property(c => c.ReviewNote).HasColumnName("review_note").HasMaxLength(500);
+        b.Property(c => c.UpdatedAtUtc).HasColumnName("updated_at_utc").IsRequired();
+        b.HasIndex(c => c.JobId).HasDatabaseName("ix_regulation_rule_candidates_job_id");
+        b.HasIndex(c => new { c.ReviewStatus, c.JurisdictionId }).HasDatabaseName("ix_regulation_rule_candidates_status_jur");
+        b.HasIndex(c => new { c.JobId, c.RuleKey }).IsUnique().HasDatabaseName("ux_regulation_rule_candidates_job_rule");
+        b.HasIndex(c => c.ReviewedBy).HasDatabaseName("ix_regulation_rule_candidates_reviewed_by");
+        b.HasOne<RegulationExtractionJobRecord>().WithMany().HasForeignKey(c => c.JobId)
+            .HasConstraintName("fk_regulation_rule_candidates_job").OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<UserRecord>().WithMany().HasForeignKey(c => c.ReviewedBy)
+            .HasConstraintName("fk_regulation_rule_candidates_users_reviewed_by").OnDelete(DeleteBehavior.Restrict);
+    }
+}

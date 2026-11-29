@@ -18,6 +18,7 @@ from app.geometry.footprint.feasibility import (
 from app.geometry.footprint.parcel import ConfirmedMetricParcel, ParcelError, validate_confirmed_parcel
 from app.geometry.footprint.setbacks import FootprintError, area_tolerance_m2, build_footprint
 from app.plans.generation.contracts import GenerationInput, RegulatoryEvidence, RoomDimensions
+from app.regulations import ApplicableRegulatoryConstraints, REGULATION_DIAGNOSTIC_MESSAGES, evaluate_feasibility_constraints
 
 SCHEMA = "captain-land-validation/1"
 FEASIBILITY_SCHEMA = "captain-land-feasibility/1"
@@ -58,6 +59,7 @@ class LandFeasibilityRequest(ContractModel):
     roomProgram: FeasibilityRoomProgram
     regulatoryEvidence: RegulatoryEvidence
     syntheticReviewedSetbacks: StrictBool
+    applicableConstraints: ApplicableRegulatoryConstraints | None = None
 
 
 class DependencyUnavailable(RuntimeError):
@@ -95,9 +97,11 @@ def assess_land_feasibility(request: LandFeasibilityRequest) -> dict:
 
     ground_slots = [r for r in request.roomProgram.rooms if r.floorLevel == 0] or request.roomProgram.rooms
     required_area = float(fsum(r.dimensions.minWidthM * r.dimensions.minDepthM for r in ground_slots))
+    total_required_area = float(fsum(r.dimensions.minWidthM * r.dimensions.minDepthM for r in request.roomProgram.rooms))
     is_core = (
         request.roomProgram.catalogueVersion == "synthetic-fixture-v1"
         and request.roomProgram.floorCount == 1
+        and request.applicableConstraints is None
         and all(r.roomType in ("bedroom", "livingRoom", "kitchen", "bathroom") and r.floorLevel == 0
                 for r in request.roomProgram.rooms)
     )
@@ -144,6 +148,12 @@ def assess_land_feasibility(request: LandFeasibilityRequest) -> dict:
         ).result.model_dump(mode="json")
 
     def finish(status: str, *codes: str, footprint=None, land_area=None, buildable_area=None, ev_status="UNVERIFIED", rule_ver=None):
+        diags = []
+        for c in codes:
+            if c in REGULATION_DIAGNOSTIC_MESSAGES:
+                diags.append({"code": c, "severity": "CRITICAL", "message": REGULATION_DIAGNOSTIC_MESSAGES[c]})
+            else:
+                diags.append(_diagnostic(c).model_dump(mode="json"))
         return {
             "schemaVersion": "m6-feasibility-result/0.1-draft",
             "projectId": str(request.projectId),
@@ -157,7 +167,7 @@ def assess_land_feasibility(request: LandFeasibilityRequest) -> dict:
             "regulatoryEvidenceStatus": ev_status,
             "ruleSetVersion": rule_ver,
             "feasibilityPolicyVersion": POLICY_VERSION,
-            "diagnostics": [_diagnostic(c).model_dump(mode="json") for c in codes],
+            "diagnostics": diags,
         }
 
     try:
@@ -193,6 +203,19 @@ def assess_land_feasibility(request: LandFeasibilityRequest) -> dict:
         return finish("NEEDS_REVIEW" if code == "FOOTPRINT_CALCULATION_FAILED" else "UNSUPPORTED", code, land_area=land_area, ev_status="REVIEWED", rule_ver=ev.ruleSetVersion)
     except (ValidationError, ArithmeticError):
         return finish("NEEDS_REVIEW", "FOOTPRINT_CALCULATION_FAILED", land_area=land_area, ev_status="REVIEWED", rule_ver=ev.ruleSetVersion)
+
+    compliance = evaluate_feasibility_constraints(
+        land_area_m2=land_area,
+        buildable_area_m2=buildable_area,
+        ground_required_m2=required_area,
+        total_required_m2=total_required_area,
+        floor_count=request.roomProgram.floorCount,
+        constraints=request.applicableConstraints,
+    )
+    if compliance.review_codes:
+        return finish("NEEDS_REVIEW", *compliance.review_codes, footprint=footprint, land_area=land_area, buildable_area=buildable_area, ev_status="UNVERIFIED", rule_ver=ev.ruleSetVersion)
+    if compliance.blocking_codes:
+        return finish("INFEASIBLE", *compliance.blocking_codes, footprint=footprint, land_area=land_area, buildable_area=compliance.effective_buildable_area_m2, ev_status="REVIEWED", rule_ver=ev.ruleSetVersion)
 
     if buildable_area > 0 and buildable_area >= required_area:
         return finish("FEASIBLE", "PRELIMINARY_AREA_ONLY", footprint=footprint, land_area=land_area, buildable_area=buildable_area, ev_status="REVIEWED", rule_ver=ev.ruleSetVersion)

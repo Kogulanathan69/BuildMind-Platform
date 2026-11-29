@@ -1,6 +1,6 @@
 # Final API endpoint inventory
 
-**142 operations / 120 paths** (exported from the running API at `9adfb97`, `openapi.captain-dev.json`). The exact method + path list, with per-operation **live runtime evidence** (positive / negative / 401), is FINAL-API-ACCEPTANCE-MATRIX.md; the typed contract is `contracts/buildmind-api.d.ts`.
+**153 operations / 131 paths** (updated from the running Development API into `openapi.captain-dev.json`; prior baseline was 142 operations / 120 paths at `9adfb97`). The exact method + path list, with per-operation **live runtime evidence** (positive / negative / 401), is FINAL-API-ACCEPTANCE-MATRIX.md; the typed contract is `contracts/buildmind-api.d.ts`.
 
 | Area | Operations |
 |---|---|

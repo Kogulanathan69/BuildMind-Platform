@@ -1,6 +1,7 @@
 using BuildMind.API.Endpoints.Administration;
 using BuildMind.API.Routing;
 using BuildMind.Application.Abstractions;
+using BuildMind.Application.Abstractions.Errors;
 using BuildMind.Application.Abstractions.Regulations;
 using BuildMind.Application.Features.Administration;
 using P = BuildMind.API.Endpoints.Planning.PlanningEndpointModule;
@@ -18,8 +19,12 @@ public sealed class RegulationExtractionEndpointModule : IApiEndpointModule
         ArgumentNullException.ThrowIfNull(apiV1);
 
         var admin = apiV1.MapGroup("/admin/regulations").WithTags("Admin").RequireAuthorization();
+        admin.MapGet("/documents", ListDocumentsAsync).Produces(200);
         admin.MapPost("/extractions", StartExtractionAsync).Accepts<StartExtractionHttpRequest>("application/json").Produces(201);
+        admin.MapGet("/extractions", ListExtractionsAsync).Produces(200);
         admin.MapGet("/extractions/{jobId}", GetExtractionAsync);
+        admin.MapPost("/extractions/{jobId}/retry", RetryExtractionAsync).Produces(201);
+        admin.MapGet("/extractions/{jobId}/review-package", ExportReviewPackageAsync).Produces(200);
         admin.MapGet("/rule-candidates", AdminListCandidatesAsync);
         admin.MapGet("/rule-candidates/{candidateId}", AdminGetCandidateAsync);
         admin.MapPatch("/rule-candidates/{candidateId}", CorrectCandidateAsync).Accepts<CorrectCandidateHttpRequest>("application/json").Produces(200);
@@ -42,6 +47,58 @@ public sealed class RegulationExtractionEndpointModule : IApiEndpointModule
             if (string.IsNullOrWhiteSpace(req.DocumentId)) return P.Invalid("documentId");
             var res = await s.StartExtractionAsync(p.UserId, req.DocumentId.Trim(), req.MaxCandidates ?? 500, t);
             return Map(res, x => new { job = x.Job, candidates = x.Candidates }, created: true);
+        });
+
+    private static Task<IResult> ListDocumentsAsync(HttpContext c, ICurrentUser u, IPrincipalDirectory d,
+        IRegulationExtractionClient client, CancellationToken t) =>
+        AdministrationEndpointModule.AsAdmin(c, u, d, t, async _ =>
+        {
+            try
+            {
+                return Results.Ok(await client.ListDocumentsAsync(t));
+            }
+            catch (DependencyFailureException)
+            {
+                return AdministrationEndpointModule.Problem(503, "REGULATION_PROVIDER_UNAVAILABLE");
+            }
+        });
+
+    private static Task<IResult> ListExtractionsAsync(HttpContext c, ICurrentUser u, IPrincipalDirectory d,
+        IRegulationRuleCandidateAdministration s, int? page, int? pageSize, CancellationToken t) =>
+        AdministrationEndpointModule.AsAdmin(c, u, d, t, async _ =>
+            Results.Ok(new { jobs = await s.ListExtractionJobsAsync(page ?? 1, pageSize ?? 50, t) }));
+
+    private static Task<IResult> RetryExtractionAsync(string jobId, HttpContext c, ICurrentUser u, IPrincipalDirectory d,
+        IRegulationRuleCandidateAdministration s, CancellationToken t) =>
+        AdministrationEndpointModule.AsAdmin(c, u, d, t, async p => !P.TryId(jobId, out var id) ? P.Invalid("jobId")
+            : Map(await s.RetryExtractionJobAsync(p.UserId, id, 500, t), x => new { job = x.Job, candidates = x.Candidates }, created: true));
+
+    private static Task<IResult> ExportReviewPackageAsync(string jobId, HttpContext c, ICurrentUser u, IPrincipalDirectory d,
+        IRegulationRuleCandidateAdministration s, CancellationToken t) =>
+        AdministrationEndpointModule.AsAdmin(c, u, d, t, async _ =>
+        {
+            if (!P.TryId(jobId, out var id)) return P.Invalid("jobId");
+            if (await s.GetExtractionJobAsync(id, t) is not { } job)
+                return AdministrationEndpointModule.Problem(404, "NOT_FOUND");
+            var candidates = await s.ListJobCandidatesAsync(id, t);
+            return Results.Ok(new
+            {
+                contractVersion = "1",
+                job,
+                legalStatusVerified = false,
+                notice = "Extracted candidate export requires qualified legal verification before publication.",
+                summary = new
+                {
+                    total = candidates.Count,
+                    pending = candidates.Count(x => x.ReviewStatus == "PENDING_REVIEW"),
+                    needsCorrection = candidates.Count(x => x.ReviewStatus == "NEEDS_CORRECTION"),
+                    expertVerified = candidates.Count(x => x.ReviewStatus == "EXPERT_VERIFIED"),
+                    rejected = candidates.Count(x => x.ReviewStatus == "REJECTED"),
+                    unresolvedJurisdiction = candidates.Count(x => x.JurisdictionStatus != "DOCUMENT_SUPPORTED"),
+                    withConflicts = candidates.Count(x => x.ConflictIdsJson != "[]" && !string.IsNullOrWhiteSpace(x.ConflictIdsJson)),
+                },
+                candidates,
+            });
         });
 
     private static Task<IResult> GetExtractionAsync(string jobId, HttpContext c, ICurrentUser u, IPrincipalDirectory d,

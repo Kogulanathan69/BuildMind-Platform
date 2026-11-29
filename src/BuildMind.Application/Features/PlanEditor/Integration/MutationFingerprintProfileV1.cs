@@ -326,7 +326,7 @@ public static class MutationFingerprintProfileV1
             [
                 "room", "walls", "openings",
                 "removeOrphanOpenings",
-                "deltaX", "deltaY",
+                "deltaX", "deltaY", "neighborPolicy",
                 "scaleX", "scaleY", "anchorX", "anchorY",
                 "startX", "startY", "endX", "endY",
                 "thickness", "opening", "offset"
@@ -467,12 +467,16 @@ public static class MutationFingerprintProfileV1
             case 3:
                 writer.Required(1, Number(Required(command.Payload, "deltaX").GetDouble()));
                 writer.Required(2, Number(Required(command.Payload, "deltaY").GetDouble()));
+                if (command.Payload.TryGetProperty("neighborPolicy", out var moveNp) && moveNp.ValueKind == JsonValueKind.String)
+                    writer.Required(3, Text(moveNp.GetString()!));
                 break;
             case 4:
                 writer.Required(1, Number(Required(command.Payload, "scaleX").GetDouble()));
                 writer.Required(2, Number(Required(command.Payload, "scaleY").GetDouble()));
                 writer.Optional(3, OptionalNumber(command.Payload, "anchorX"));
                 writer.Optional(4, OptionalNumber(command.Payload, "anchorY"));
+                if (command.Payload.TryGetProperty("neighborPolicy", out var resizeNp) && resizeNp.ValueKind == JsonValueKind.String)
+                    writer.Required(5, Text(resizeNp.GetString()!));
                 break;
             case 5:
                 writer.Optional(1, OptionalNumber(command.Payload, "startX"));

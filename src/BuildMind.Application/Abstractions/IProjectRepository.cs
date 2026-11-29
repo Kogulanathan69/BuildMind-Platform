@@ -17,6 +17,17 @@ public interface IProjectRepository
         Guid ownerId,
         CancellationToken cancellationToken);
 
+    async Task<(IReadOnlyList<Project> Items, int TotalCount)> GetPagedByOwnerIdAsync(
+        Guid ownerId,
+        int offset,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        var all = await GetByOwnerIdAsync(ownerId, cancellationToken).ConfigureAwait(false);
+        var owned = all.Where(p => p.OwnerId == ownerId).ToArray();
+        return (owned.Skip(offset).Take(limit).ToArray(), owned.Length);
+    }
+
     Task AddAsync(
         Project project,
         CancellationToken cancellationToken);

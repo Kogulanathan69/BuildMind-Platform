@@ -49,6 +49,31 @@ public sealed class ProjectRepository(
         return rows.Select(Map).ToArray();
     }
 
+    public async Task<(IReadOnlyList<Project> Items, int TotalCount)> GetPagedByOwnerIdAsync(
+        Guid ownerId,
+        int offset,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        var query = context.Set<ProjectRecord>()
+            .AsNoTracking()
+            .Where(p => p.OwnerId == ownerId);
+
+        var total = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+        if (offset >= total || limit <= 0)
+            return ([], total);
+
+        var rows = await query
+            .OrderByDescending(p => p.CreatedAtUtc)
+            .ThenBy(p => p.Id)
+            .Skip(offset)
+            .Take(limit)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return (rows.Select(Map).ToArray(), total);
+    }
+
     public async Task AddAsync(
         Project project,
         CancellationToken cancellationToken)

@@ -210,3 +210,20 @@ internal sealed class SystemPolicyRecord
     public Guid? UpdatedBy { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }
 }
+
+/// <summary>Row of <c>regulatory_constraint_sets</c>: admin-approved staff regulatory constraint proposals.</summary>
+internal sealed class RegulatoryConstraintSetRecord
+{
+    public const int DocumentMaxBytes = 64 * 1024;
+    public Guid Id { get; init; }
+    public required string ConstraintKey { get; init; }
+    public required string Jurisdiction { get; set; }
+    public required string RuleSetVersion { get; set; }
+    public required string Status { get; set; }
+    public required string DocumentJson { get; set; }
+    public required string Provenance { get; set; }
+    public long Version { get; set; }
+    public Guid ApprovedBy { get; set; }
+    public DateTimeOffset ApprovedAtUtc { get; set; }
+    public DateTimeOffset UpdatedAtUtc { get; set; }
+}

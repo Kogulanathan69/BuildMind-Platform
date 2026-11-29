@@ -32,7 +32,7 @@ public sealed class PlanningEndpointModule : IApiEndpointModule
         var project = apiV1.MapGroup("/projects/{projectId}").WithTags("Planning").RequireAuthorization();
         project.MapGet("/land", GetLandAsync).WithName("GetProjectLand").Produces(200).Produces(204);
         project.MapPut("/land", PutLandAsync).WithName("ReplaceProjectLand").Accepts<PutLandHttpRequest>("application/json").Produces(201);
-        project.MapPost("/generation-jobs", StartGenerationAsync).WithName("StartGeneration").Accepts<StartGenerationHttpRequest>("application/json").Produces(201).RequireExpensiveOperationLimit();
+        project.MapPost("/generation-jobs", StartGenerationAsync).WithName("StartGeneration").Accepts<StartGenerationHttpRequest>("application/json").Produces(201).Produces(202).RequireExpensiveOperationLimit();
         project.MapGet("/generation-jobs/{jobId}", GetGenerationAsync).WithName("GetGenerationJob");
         project.MapPost("/generation-jobs/{jobId}/candidates/{candidateId}/save", SaveCandidateAsync).WithName("SaveGeneratedCandidate").Accepts<SaveCandidateHttpRequest>(true, "application/json").Produces(201);
     }
@@ -67,8 +67,16 @@ public sealed class PlanningEndpointModule : IApiEndpointModule
         var body = await ReadAsync<StartGenerationHttpRequest>(context, token);
         if (body.Failure is not null) return body.Failure;
         var request = body.Value!;
+        var isAsync = string.Equals(context.Request.Query["async"].ToString(), "true", StringComparison.OrdinalIgnoreCase)
+            || context.Request.Headers["Prefer"].Any(v => v is not null && v.Contains("respond-async", StringComparison.OrdinalIgnoreCase));
         var result = await service.StartAsync(project, new StartGenerationCommand(request.IdempotencyKey,
-            request.ExpectedLandRevisionId ?? Guid.Empty, request.ExpectedRequirementsRevisionId ?? Guid.Empty, request.Seed), token);
+            request.ExpectedLandRevisionId ?? Guid.Empty, request.ExpectedRequirementsRevisionId ?? Guid.Empty, request.Seed, isAsync), token);
+        if (isAsync && result.Status == PlanningStatus.Success)
+        {
+            var job = result.Value!;
+            var location = $"/api/v1/projects/{project}/generation-jobs/{job.Job.Id}";
+            return Results.Accepted(location, Job(job));
+        }
         return Map(result, Job, created: true);
     }
 

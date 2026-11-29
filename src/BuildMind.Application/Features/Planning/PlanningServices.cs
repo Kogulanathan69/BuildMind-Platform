@@ -352,16 +352,48 @@ public sealed class LandService(
             Code: failure.Code);
 }
 
+public sealed record AssessFeasibilityCommand(Guid? ExpectedLandRevisionId = null, Guid? ExpectedRequirementsRevisionId = null);
+
 public sealed record StartGenerationCommand(
-    string? IdempotencyKey, Guid ExpectedLandRevisionId, Guid ExpectedRequirementsRevisionId, int? Seed);
+    string? IdempotencyKey, Guid ExpectedLandRevisionId, Guid ExpectedRequirementsRevisionId, int? Seed, bool Async = false);
 
 public sealed record GenerationJobView(GenerationJob Job, IReadOnlyList<GenerationCandidate> Candidates);
 
-public sealed partial class GenerationService(
-    PlanningAccess access, ILandRevisionStore lands, IRequirementRevisionRepository requirements,
-    IGenerationPolicyProvider policies, IRegulatoryEvidenceProvider evidence, IGenerationJobStore jobs,
-    IPlanningComputeClient compute, TimeProvider time)
+public sealed partial class GenerationService
 {
+    private readonly PlanningAccess access;
+    private readonly ILandRevisionStore lands;
+    private readonly IRequirementRevisionRepository requirements;
+    private readonly IGenerationPolicyProvider policies;
+    private readonly IRegulatoryEvidenceProvider evidence;
+    private readonly IGenerationJobStore jobs;
+    private readonly IPlanningComputeClient compute;
+    private readonly TimeProvider time;
+    private readonly IGenerationJobQueue? queue;
+
+    public GenerationService(
+        PlanningAccess access, ILandRevisionStore lands, IRequirementRevisionRepository requirements,
+        IGenerationPolicyProvider policies, IRegulatoryEvidenceProvider evidence, IGenerationJobStore jobs,
+        IPlanningComputeClient compute, TimeProvider time)
+        : this(access, lands, requirements, policies, evidence, jobs, compute, time, null)
+    {
+    }
+
+    public GenerationService(
+        PlanningAccess access, ILandRevisionStore lands, IRequirementRevisionRepository requirements,
+        IGenerationPolicyProvider policies, IRegulatoryEvidenceProvider evidence, IGenerationJobStore jobs,
+        IPlanningComputeClient compute, TimeProvider time, IGenerationJobQueue? queue)
+    {
+        this.access = access;
+        this.lands = lands;
+        this.requirements = requirements;
+        this.policies = policies;
+        this.evidence = evidence;
+        this.jobs = jobs;
+        this.compute = compute;
+        this.time = time;
+        this.queue = queue;
+    }
     public const int MaxRooms = 100;
     private static readonly Guid SyntheticReviewer = Guid.Parse("00000000-0000-4000-8000-00000000c0de");
 
@@ -375,6 +407,48 @@ public sealed partial class GenerationService(
         var job = jobId == Guid.Empty ? null : await jobs.GetAsync(projectId, jobId, token).ConfigureAwait(false);
         if (job is null) return new(PlanningStatus.NotFound);
         return PlanningResult<GenerationJobView>.Ok(new(job, await jobs.GetCandidatesAsync(projectId, jobId, token).ConfigureAwait(false)));
+    }
+
+    public async Task<PlanningResult<FeasibilityResultDto>> AssessFeasibilityAsync(Guid projectId,
+        AssessFeasibilityCommand? command, CancellationToken token)
+    {
+        var (status, _, _) = await access.AuthorizeAsync(projectId, token).ConfigureAwait(false);
+        if (status != PlanningStatus.Success) return new(status);
+
+        var land = await lands.GetCurrentAsync(projectId, token).ConfigureAwait(false);
+        var requirement = await requirements.GetCurrentAsync(projectId, token).ConfigureAwait(false);
+        if (land is null) return new(PlanningStatus.InputsMissing, Code: "LAND_REVISION_MISSING");
+        if (requirement is null) return new(PlanningStatus.InputsMissing, Code: "REQUIREMENTS_REVISION_MISSING");
+        if (command is not null
+            && ((command.ExpectedLandRevisionId is { } expectedLand && expectedLand != land.Id)
+                || (command.ExpectedRequirementsRevisionId is { } expectedReq && expectedReq != requirement.Id)))
+            return new(PlanningStatus.StaleInputs, Code: "STALE_INPUT_REVISIONS");
+        if (policies.Get() is not { } policy)
+            return new(PlanningStatus.PolicyUnavailable, Code: "GENERATION_POLICY_UNAVAILABLE");
+
+        var (program, programCode) = BuildRoomProgram(requirement, policy);
+        if (program is null) return new(PlanningStatus.ValidationFailed, Code: programCode);
+
+        RegulatoryEvidenceSelection regulatory;
+        try { regulatory = await evidence.GetAsync(projectId, land, requirement.Id, policy, token).ConfigureAwait(false); }
+        catch (DependencyFailureException failure) { return LandService.DependencyFailure<FeasibilityResultDto>(failure); }
+
+        var input = new GenerationInputDto
+        {
+            SchemaVersion = GenerationSchemas.Input, ProjectId = projectId, LandRevisionId = land.Id,
+            RequirementsRevisionId = requirement.Id, Land = land.Land, RoomProgram = program,
+            AdjacencyPreferences = BuildAdjacency(requirement, program), RegulatoryEvidence = regulatory.Evidence, Seed = 1,
+        };
+        var mode = evidence.Mode(policy);
+        try
+        {
+            var result = await compute.AssessFeasibilityAsync(input, mode == PlanningSchemas.EvidenceModeSynthetic, token)
+                .ConfigureAwait(false);
+            if (result.ProjectId != projectId || result.LandRevisionId != land.Id || result.RequirementsRevisionId != requirement.Id)
+                throw new DependencyFailureException("python", DependencyFailureKind.UnexpectedResponse);
+            return PlanningResult<FeasibilityResultDto>.Ok(result);
+        }
+        catch (DependencyFailureException failure) { return LandService.DependencyFailure<FeasibilityResultDto>(failure); }
     }
 
     public async Task<PlanningResult<GenerationJobView>> StartAsync(Guid projectId, StartGenerationCommand command, CancellationToken token)
@@ -417,9 +491,10 @@ public sealed partial class GenerationService(
         };
 
         var mode = evidence.Mode(policy);
-        var running = new GenerationJob(Guid.NewGuid(), projectId, actor, key, land.Id, requirement.Id,
-            GenerationJobStatus.Running, null, null, null, mode, seed, PlanningClock.Now(time), null, [], regulatory.EvidencePackId);
-        switch (await jobs.TryStartAsync(running, version, token).ConfigureAwait(false))
+        var initialStatus = command.Async && queue is not null ? GenerationJobStatus.Queued : GenerationJobStatus.Running;
+        var startedJob = new GenerationJob(Guid.NewGuid(), projectId, actor, key, land.Id, requirement.Id,
+            initialStatus, null, null, null, mode, seed, PlanningClock.Now(time), null, [], regulatory.EvidencePackId);
+        switch (await jobs.TryStartAsync(startedJob, version, token).ConfigureAwait(false))
         {
             case ProtectedWriteStatus.Denied: return new(PlanningStatus.NotFound);
             case ProtectedWriteStatus.Conflict:
@@ -427,13 +502,46 @@ public sealed partial class GenerationService(
                     ?? new PlanningResult<GenerationJobView>(PlanningStatus.Conflict, Code: "IDEMPOTENCY_CONFLICT");
         }
 
+        if (initialStatus == GenerationJobStatus.Queued)
+        {
+            queue!.Enqueue(new GenerationWorkItem(projectId, startedJob.Id, actor, version, input,
+                mode == PlanningSchemas.EvidenceModeSynthetic));
+            return PlanningResult<GenerationJobView>.Ok(new(startedJob, []));
+        }
+
+        return await ExecuteAndCompleteJobAsync(startedJob, version, input, mode == PlanningSchemas.EvidenceModeSynthetic, token)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<PlanningResult<GenerationJobView>> ExecuteQueuedAsync(GenerationWorkItem work, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        var existing = await jobs.GetAsync(work.ProjectId, work.JobId, token).ConfigureAwait(false);
+        if (existing is null) return new(PlanningStatus.NotFound);
+        if (existing.Status != GenerationJobStatus.Queued)
+            return new(PlanningStatus.Conflict, new(existing, await jobs.GetCandidatesAsync(work.ProjectId, work.JobId, token).ConfigureAwait(false)));
+
+        var claimed = await jobs.TryMarkRunningAsync(work.ProjectId, work.JobId, work.ActorId, work.AuthorizationVersion, token)
+            .ConfigureAwait(false);
+        if (claimed != ProtectedWriteStatus.Written)
+            return new(PlanningStatus.Conflict);
+
+        var running = existing with { Status = GenerationJobStatus.Running };
+        return await ExecuteAndCompleteJobAsync(running, work.AuthorizationVersion, work.Input, work.SyntheticReviewedSetbacks, token)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<PlanningResult<GenerationJobView>> ExecuteAndCompleteJobAsync(
+        GenerationJob running, long version, GenerationInputDto input, bool syntheticReviewedSetbacks, CancellationToken token)
+    {
         GenerationResultDto result;
         try
         {
-            result = await compute.RunGenerationAsync(input, mode == PlanningSchemas.EvidenceModeSynthetic, token).ConfigureAwait(false);
-            if (result.ProjectId != projectId || result.LandRevisionId != land.Id || result.RequirementsRevisionId != requirement.Id
-                || result.Seed != seed || result.Alternatives.Any(a => a.Geometry.ProjectId != projectId
-                    || a.Geometry.LandRevisionId != land.Id || a.Geometry.RequirementsRevisionId != requirement.Id))
+            result = await compute.RunGenerationAsync(input, syntheticReviewedSetbacks, token).ConfigureAwait(false);
+            if (result.ProjectId != running.ProjectId || result.LandRevisionId != running.LandRevisionId
+                || result.RequirementsRevisionId != running.RequirementsRevisionId || result.Seed != running.Seed
+                || result.Alternatives.Any(a => a.Geometry.ProjectId != running.ProjectId
+                    || a.Geometry.LandRevisionId != running.LandRevisionId || a.Geometry.RequirementsRevisionId != running.RequirementsRevisionId))
                 throw new DependencyFailureException("python", DependencyFailureKind.UnexpectedResponse);
         }
         catch (DependencyFailureException failure)
@@ -453,7 +561,7 @@ public sealed partial class GenerationService(
             ? result.Alternatives.Select((alternative, index) =>
             {
                 var json = JsonSerializer.Serialize(alternative.Geometry, PlanEditorJson.StrictOptions);
-                return new GenerationCandidate(alternative.Geometry.PlanId, running.Id, projectId, index, alternative.Geometry,
+                return new GenerationCandidate(alternative.Geometry.PlanId, running.Id, running.ProjectId, index, alternative.Geometry,
                     json, PlanRevisionService.ComputeGeometryHash(json), alternative.Metrics, alternative.Validation,
                     alternative.DiversitySignature.Value, now);
             }).ToArray()
@@ -482,7 +590,7 @@ public sealed partial class GenerationService(
             || existing.RequirementsRevisionId != command.ExpectedRequirementsRevisionId
             || command.Seed is { } seed && seed != existing.Seed)
             return new(PlanningStatus.Conflict, Code: "IDEMPOTENCY_KEY_REUSED");
-        if (existing.Status == GenerationJobStatus.Running)
+        if (existing.Status is GenerationJobStatus.Running or GenerationJobStatus.Queued)
             return new(PlanningStatus.GenerationInProgress, Code: "GENERATION_IN_PROGRESS");
         var view = new GenerationJobView(existing, await jobs.GetCandidatesAsync(projectId, existing.Id, token).ConfigureAwait(false));
         return existing.Status == GenerationJobStatus.Succeeded
@@ -492,24 +600,103 @@ public sealed partial class GenerationService(
 
     internal static (RoomProgramDto? Program, string Code) BuildRoomProgram(RequirementRevision requirement, GenerationPolicy policy)
     {
-        if (requirement.CatalogueVersion != GenerationSchemas.RoomCatalogue)
+        var isSyntheticV1 = requirement.CatalogueVersion == GenerationSchemas.RoomCatalogue;
+        var isResidentialV2 = requirement.CatalogueVersion == GenerationSchemas.ResidentialRoomCatalogue;
+        if (!isSyntheticV1 && !isResidentialV2)
             return (null, "CATALOGUE_UNSUPPORTED");
-        if (requirement.Content.FloorCount != 1)
+
+        var floorCount = requirement.Content.FloorCount;
+        if (isSyntheticV1 && floorCount != 1)
             return (null, "FLOOR_SCOPE_UNSUPPORTED");
+        if (isResidentialV2 && floorCount is < 1 or > 3)
+            return (null, "FLOOR_SCOPE_UNSUPPORTED");
+
         var rooms = new List<RoomSlotDto>();
+        var presentRoomTypes = new HashSet<string>(StringComparer.Ordinal);
         foreach (var room in requirement.Content.GroundFloorRooms.OrderBy(r => r.RoomType, StringComparer.Ordinal))
         {
+            if (room.Count <= 0)
+                continue;
             if (!policy.RoomDimensions.TryGetValue(room.RoomType, out var dimensions))
                 return (null, "ROOM_TYPE_UNSUPPORTED");
+            presentRoomTypes.Add(room.RoomType);
             for (var index = 0; index < room.Count; index++)
                 rooms.Add(new RoomSlotDto
                 {
                     SlotId = DeterministicIds.From($"slot|{requirement.Id:N}|{room.RoomType}|{index}"),
-                    RoomType = room.RoomType, Dimensions = dimensions,
+                    RoomType = room.RoomType,
+                    Dimensions = dimensions,
+                    AssignedFloorLevel = AssignFloorLevel(room.RoomType, index, room.Count, floorCount),
                 });
         }
-        if (rooms.Count is 0 or > MaxRooms) return (null, "ROOM_PROGRAM_SIZE_UNSUPPORTED");
-        return (new RoomProgramDto { Level = 0, CatalogueVersion = GenerationSchemas.RoomCatalogue, Rooms = rooms }, "");
+
+        // Map optional additionalSpaces when the policy defines explicit dimensions for them (extended residential planning).
+        var dimByLower = policy.RoomDimensions.ToDictionary(kvp => kvp.Key, kvp => kvp, StringComparer.OrdinalIgnoreCase);
+        foreach (var space in requirement.Content.AdditionalSpaces.OrderBy(s => s.Option, StringComparer.Ordinal))
+        {
+            if (string.IsNullOrWhiteSpace(space.Option))
+                continue;
+            if (!dimByLower.TryGetValue(space.Option.Trim(), out var matched))
+                continue;
+            if (!presentRoomTypes.Add(matched.Key))
+                continue;
+            rooms.Add(new RoomSlotDto
+            {
+                SlotId = DeterministicIds.From($"slot|{requirement.Id:N}|add|{matched.Key}"),
+                RoomType = matched.Key,
+                Dimensions = matched.Value,
+                AssignedFloorLevel = AssignFloorLevel(matched.Key, 0, 1, floorCount),
+            });
+        }
+
+        if (floorCount > 1 && rooms.Count > 0)
+        {
+            var stairDims = policy.RoomDimensions.TryGetValue(GenerationRoomTypes.Staircase, out var configuredStair)
+                ? configuredStair
+                : new RoomDimensionsDto { MinWidthM = 2.4, MinDepthM = 2.4 };
+            for (var level = 0; level < floorCount; level++)
+            {
+                if (rooms.Any(r => r.RoomType == GenerationRoomTypes.Staircase && r.AssignedFloorLevel == level))
+                    continue;
+                rooms.Add(new RoomSlotDto
+                {
+                    SlotId = DeterministicIds.From($"slot|{requirement.Id:N}|staircase|{level}"),
+                    RoomType = GenerationRoomTypes.Staircase,
+                    Dimensions = stairDims,
+                    AssignedFloorLevel = level,
+                });
+            }
+        }
+
+        if (rooms.Count is 0 or > MaxRooms)
+            return (null, "ROOM_PROGRAM_SIZE_UNSUPPORTED");
+        return (new RoomProgramDto
+        {
+            Level = 0,
+            CatalogueVersion = requirement.CatalogueVersion,
+            Rooms = rooms,
+            EffectiveFloorCount = floorCount,
+        }, "");
+    }
+
+    private static int AssignFloorLevel(string roomType, int indexInType, int totalOfType, int floorCount)
+    {
+        if (floorCount <= 1) return 0;
+        return roomType switch
+        {
+            GenerationRoomTypes.LivingRoom => 0,
+            GenerationRoomTypes.Kitchen => 0,
+            GenerationRoomTypes.DiningRoom => 0,
+            GenerationRoomTypes.Veranda => 0,
+            GenerationRoomTypes.Garage => 0,
+            GenerationRoomTypes.Utility => 0,
+            GenerationRoomTypes.Bathroom => indexInType == 0 ? 0 : 1 + ((indexInType - 1) % (floorCount - 1)),
+            GenerationRoomTypes.Bedroom => totalOfType >= 3 && indexInType == 0 ? 0 : 1 + (indexInType % (floorCount - 1)),
+            GenerationRoomTypes.Study => 1,
+            GenerationRoomTypes.Balcony => 1,
+            GenerationRoomTypes.StoreRoom => totalOfType > 1 ? 1 + (indexInType % (floorCount - 1)) : 0,
+            _ => 0,
+        };
     }
 
     internal static IReadOnlyList<AdjacencyPreferenceDto> BuildAdjacency(RequirementRevision requirement, RoomProgramDto program)
@@ -752,7 +939,7 @@ public sealed class PlanSaveService(
         var policy = policies.Get();
         var synthetic = policy is { EvidenceMode: PlanningSchemas.EvidenceModeSynthetic, SyntheticSetbackM: not null };
         var check = await ValidateAsync(compute, land, requirement, normalized, geometryJson, geometryHash,
-            synthetic ? policy!.SyntheticSetbackM : null, token).ConfigureAwait(false);
+            synthetic ? policy!.SyntheticSetbackM : null, token, policy).ConfigureAwait(false);
         if (check.Status != PlanningStatus.Success) return new(check.Status, Code: check.Code);
         if (!check.Value!.GeometryValid || check.Value.RequirementsMatch != true)
             return new(PlanningStatus.ValidationFailed, Code: "MANUAL_PLAN_VALIDATION_FAILED", Diagnostics: check.Value.Diagnostics);
@@ -777,12 +964,27 @@ public sealed class PlanSaveService(
 
     internal static async Task<PlanningResult<PlanCheckResult>> ValidateAsync(IPlanningComputeClient compute, LandRevision land,
         RequirementRevision requirement, PlanGeometryDto geometry, string geometryJson, string geometryHash,
-        double? setbackM, CancellationToken token)
+        double? setbackM, CancellationToken token, GenerationPolicy? policy = null)
     {
         try
         {
-            var counts = requirement.Content.GroundFloorRooms.Where(r => r.Count > 0)
-                .ToDictionary(r => r.RoomType, r => r.Count, StringComparer.Ordinal);
+            Dictionary<string, int> counts;
+            if (policy is not null && GenerationService.BuildRoomProgram(requirement, policy).Program is { } program)
+            {
+                counts = program.Rooms.Where(r => r.RoomType != GenerationRoomTypes.Staircase)
+                    .GroupBy(r => r.RoomType, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+                var stairCount = requirement.Content.GroundFloorRooms
+                    .Where(r => r.RoomType == GenerationRoomTypes.Staircase)
+                    .Sum(r => r.Count);
+                if (stairCount > 0)
+                    counts[GenerationRoomTypes.Staircase] = stairCount;
+            }
+            else
+            {
+                counts = requirement.Content.GroundFloorRooms.Where(r => r.Count > 0)
+                    .ToDictionary(r => r.RoomType, r => r.Count, StringComparer.Ordinal);
+            }
             var setbacks = setbackM is { } distance ? Enumerable.Repeat(distance, land.EdgeCount).ToArray() : null;
             return PlanningResult<PlanCheckResult>.Ok(await compute.ValidatePlanAsync(
                 new PlanCheckRequest(land.ProjectId, land.Id, land.Land, setbacks, counts, geometry, geometryJson, geometryHash), token).ConfigureAwait(false));

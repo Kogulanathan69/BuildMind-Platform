@@ -154,3 +154,19 @@ internal sealed class RequirementHeadRecord
 
     public long CurrentRevisionNumber { get; set; }
 }
+
+/// <summary>Owner-scoped project creation idempotency ledger (<c>project_idempotency_keys</c>).</summary>
+internal sealed class ProjectIdempotencyRecord
+{
+    public const int KeyMaxLength = 128;
+
+    public Guid OwnerId { get; set; }
+
+    public string IdempotencyKey { get; set; } = string.Empty;
+
+    public string RequestFingerprint { get; set; } = string.Empty;
+
+    public Guid ProjectId { get; set; }
+
+    public DateTimeOffset CreatedAtUtc { get; set; }
+}

@@ -1,0 +1,35 @@
+{
+  "version": "residential-v2",
+  "schemaVersion": "requirements/1",
+  "floorCountBounds": { "minimum": 1, "maximum": 3 },
+  "rooms": [
+    { "roomType": "bedroom", "bounds": { "minimum": 1, "maximum": 6 }, "required": true },
+    { "roomType": "livingRoom", "bounds": { "minimum": 1, "maximum": 2 }, "required": true },
+    { "roomType": "kitchen", "bounds": { "minimum": 1, "maximum": 2 }, "required": true },
+    { "roomType": "bathroom", "bounds": { "minimum": 1, "maximum": 5 }, "required": true },
+    { "roomType": "diningRoom", "bounds": { "minimum": 0, "maximum": 2 }, "required": false },
+    { "roomType": "study", "bounds": { "minimum": 0, "maximum": 2 }, "required": false },
+    { "roomType": "utility", "bounds": { "minimum": 0, "maximum": 2 }, "required": false },
+    { "roomType": "veranda", "bounds": { "minimum": 0, "maximum": 2 }, "required": false },
+    { "roomType": "garage", "bounds": { "minimum": 0, "maximum": 2 }, "required": false },
+    { "roomType": "storeRoom", "bounds": { "minimum": 0, "maximum": 2 }, "required": false },
+    { "roomType": "balcony", "bounds": { "minimum": 0, "maximum": 3 }, "required": false },
+    { "roomType": "staircase", "bounds": { "minimum": 0, "maximum": 1 }, "required": false }
+  ],
+  "additionalSpaces": [
+    { "option": "diningRoom", "allowsOtherText": false, "otherTextMaximumLength": null },
+    { "option": "study", "allowsOtherText": false, "otherTextMaximumLength": null },
+    { "option": "utility", "allowsOtherText": false, "otherTextMaximumLength": null },
+    { "option": "veranda", "allowsOtherText": false, "otherTextMaximumLength": null },
+    { "option": "garage", "allowsOtherText": false, "otherTextMaximumLength": null },
+    { "option": "storeRoom", "allowsOtherText": false, "otherTextMaximumLength": null },
+    { "option": "balcony", "allowsOtherText": false, "otherTextMaximumLength": null },
+    { "option": "other", "allowsOtherText": true, "otherTextMaximumLength": 200 }
+  ],
+  "relationships": [
+    { "kind": "adjacent", "directed": false, "allowsSelfReference": false },
+    { "kind": "separated", "directed": false, "allowsSelfReference": false }
+  ],
+  "designMethods": ["AI_GENERATED"],
+  "designMethodRequired": false
+}

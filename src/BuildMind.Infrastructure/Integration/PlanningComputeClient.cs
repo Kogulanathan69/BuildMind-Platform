@@ -15,7 +15,9 @@ namespace BuildMind.Infrastructure.Integration;
 internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlanningComputeClient
 {
     private const string LandSchema = "captain-land-validation/1";
+    private const string FeasibilitySchema = "captain-land-feasibility/1";
     private const string RunSchema = "captain-generation-run/1";
+    private const string RunSchemaV2 = "captain-generation-run/2";
     private const string PlanSchema = "captain-plan-validation/2";
 
     public async Task<LandCheckResult> ValidateLandAsync(Guid projectId, Guid landRevisionId, MetricLandDto land, CancellationToken token)
@@ -64,10 +66,81 @@ internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlann
         }
     }
 
+    public async Task<FeasibilityResultDto> AssessFeasibilityAsync(GenerationInputDto input, bool syntheticReviewedSetbacks, CancellationToken token)
+    {
+        var groundRooms = input.RoomProgram.Rooms.Where(r => r.AssignedFloorLevel == 0).ToArray();
+        var raw = await python.PostJsonVerifiedAsync<object, JsonElement>("internal/v1/land/feasibility",
+            new
+            {
+                schemaVersion = FeasibilitySchema,
+                projectId = input.ProjectId,
+                landRevisionId = input.LandRevisionId,
+                requirementsRevisionId = input.RequirementsRevisionId,
+                land = input.Land,
+                roomProgram = new
+                {
+                    level = 0,
+                    floorCount = input.RoomProgram.EffectiveFloorCount,
+                    catalogueVersion = input.RoomProgram.CatalogueVersion,
+                    rooms = (groundRooms.Length > 0 ? groundRooms : input.RoomProgram.Rooms).Select(r => new
+                    {
+                        slotId = r.SlotId,
+                        roomType = r.RoomType,
+                        dimensions = r.Dimensions,
+                        floorLevel = r.AssignedFloorLevel,
+                    }),
+                },
+                regulatoryEvidence = input.RegulatoryEvidence,
+                syntheticReviewedSetbacks,
+            }, (_, _) => true, token).ConfigureAwait(false);
+        try
+        {
+            return GenerationContractBoundary.Parse<FeasibilityResultDto>(raw.GetRawText());
+        }
+        catch (GenerationContractException)
+        {
+            throw new DependencyFailureException(PythonServiceClient.DependencyName, DependencyFailureKind.MalformedResponse);
+        }
+    }
+
     public async Task<GenerationResultDto> RunGenerationAsync(GenerationInputDto input, bool syntheticReviewedSetbacks, CancellationToken token)
     {
+        var isStrictV1 = input.RoomProgram.EffectiveFloorCount == 1
+            && input.RoomProgram.CatalogueVersion == GenerationSchemas.RoomCatalogue
+            && input.RoomProgram.Rooms.All(r => GenerationRoomTypes.Core.Contains(r.RoomType) && r.AssignedFloorLevel == 0);
+        object payload = isStrictV1
+            ? new { schemaVersion = RunSchema, input, syntheticReviewedSetbacks }
+            : new
+            {
+                schemaVersion = RunSchemaV2,
+                input = new
+                {
+                    schemaVersion = input.SchemaVersion,
+                    projectId = input.ProjectId,
+                    landRevisionId = input.LandRevisionId,
+                    requirementsRevisionId = input.RequirementsRevisionId,
+                    land = input.Land,
+                    floorCount = input.RoomProgram.EffectiveFloorCount,
+                    roomProgram = new
+                    {
+                        level = 0,
+                        catalogueVersion = input.RoomProgram.CatalogueVersion,
+                        rooms = input.RoomProgram.Rooms.Select(r => new
+                        {
+                            slotId = r.SlotId,
+                            roomType = r.RoomType,
+                            dimensions = r.Dimensions,
+                            floorLevel = r.AssignedFloorLevel,
+                        }),
+                    },
+                    adjacencyPreferences = input.AdjacencyPreferences,
+                    regulatoryEvidence = input.RegulatoryEvidence,
+                    seed = input.Seed,
+                },
+                syntheticReviewedSetbacks,
+            };
         var raw = await python.PostJsonVerifiedAsync<object, JsonElement>("internal/v1/generation/run",
-            new { schemaVersion = RunSchema, input, syntheticReviewedSetbacks }, (_, _) => true, token).ConfigureAwait(false);
+            payload, (_, _) => true, token).ConfigureAwait(false);
         try
         {
             return GenerationContractBoundary.Parse<GenerationResultDto>(raw.GetRawText());

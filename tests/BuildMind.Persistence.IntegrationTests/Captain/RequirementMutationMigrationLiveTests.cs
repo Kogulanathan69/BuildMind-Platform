@@ -24,7 +24,7 @@ public sealed class RequirementMutationMigrationLiveTests
             "20261126173737_AddRequirementMutationReceipts";
 
         const string currentHead =
-            "20261127153155_AddLandMetadataAndConstraints";
+            "20261128180803_AddRegulatoryConstraintsAndProjectIdempotency";
 
         await using var db = await SchemaAsync();
 
@@ -93,9 +93,9 @@ public sealed class RequirementMutationMigrationLiveTests
             migrationHistory = (await observer.Database
                 .GetAppliedMigrationsAsync()).ToArray();
 
-            Assert.Equal(20, migrationHistory.Length);
-            Assert.Equal(previous, migrationHistory[^4]);
-            Assert.Equal(latest, migrationHistory[^3]);
+            Assert.Equal(21, migrationHistory.Length);
+            Assert.Equal(previous, migrationHistory[^5]);
+            Assert.Equal(latest, migrationHistory[^4]);
             Assert.Equal(currentHead, migrationHistory[^1]);
 
             var receipts = await observer
@@ -118,7 +118,7 @@ public sealed class RequirementMutationMigrationLiveTests
             await rollback.GetService<IMigrator>()
                 .MigrateAsync(previous);
 
-            Assert.Equal(migrationHistory[..^3],
+            Assert.Equal(migrationHistory[..^4],
                 await rollback.Database.GetAppliedMigrationsAsync());
 
             var receiptTableCount = await rollback.Database

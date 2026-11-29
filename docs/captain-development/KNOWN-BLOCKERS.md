@@ -14,7 +14,7 @@
 | G11 | Internal transport/TLS/hosting. The shared-token pattern is now applied to python-services as well. | PARTIAL | Loopback only |
 | G17 | Smart App Control blocks freshly built .NET assemblies on Windows | OPEN (not bypassed) | All .NET work runs in WSL |
 | G19 | Merged PRs without independent review | OPEN | This branch is local; no push or merge |
-| G20 / AI provider | No approved AI provider; the Captain profile binds `IAiEditProposalPort` to an explicit "unavailable" implementation | OPEN | `POST …/ai-edit/proposals` answers 503 `AI_PROVIDER_NOT_CONFIGURED`; structured edits work |
+| G20 / AI provider | No production commercial AI provider approved; defaults fail closed (`503 AI_PROVIDER_NOT_CONFIGURED`) unless configured to `rule-based-local` or `openai-compatible` (local development llama.cpp adapter). | OPEN (External) | Requires external provider credentials/review before production; server validation strictly guards all proposed edits |
 | Lifecycle writer | No approved M1 project transfer/revocation or status-transition writer | OPEN | Confirmation does not change project status; Captain writers use the ratified A1–A8 lock |
 | G09 / G12 | Architect portal, recipients, sharing channels and retention | OPEN | Synthetic architect directory; requests are recorded, never dispatched |
 | Survey extraction | Worker, internal route, persistence, local OCR and result API built (`86b9593`) | **RESOLVED (Development)** | Values are unverified evidence; land stays customer-confirmed. Without python-services, surveys stay `Queued` (fail closed) |

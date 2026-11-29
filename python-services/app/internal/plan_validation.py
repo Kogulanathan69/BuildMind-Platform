@@ -34,7 +34,7 @@ _MESSAGES = {
     "LAND_INVALID": "The confirmed land boundary failed validation.",
     "COORDINATE_FRAME_MISMATCH": "Plan and land coordinate systems differ.",
     "GEOMETRY_PROCESSING_FAILED": "Geometry validation could not be completed safely.",
-    "FLOOR_SCOPE_UNSUPPORTED": "Only a single ground floor (level 0) is supported.",
+    "FLOOR_SCOPE_UNSUPPORTED": "Supported floor scope is 1 to 3 consecutive levels starting at level 0.",
     "ROOM_POLYGON_INVALID": "A room polygon is not a valid simple polygon with positive area.",
     "ROOM_OUTSIDE_PARCEL": "A room lies outside the confirmed land boundary.",
     "ROOM_OUTSIDE_BUILDABLE_AREA": "A room lies outside the buildable area implied by the supplied setbacks.",
@@ -50,6 +50,7 @@ _MESSAGES = {
     "PHYSICAL_ACCESS_NOT_EVALUATED": "The plan has no doors; physical access was not evaluated.",
     "NO_ENTRANCE": "No door opens to the outside.",
     "ROOM_NOT_REACHABLE": "At least one room cannot be reached through doors from an entrance.",
+    "STAIRCASE_ALIGNMENT_MISSING": "Multi-floor staircases should align vertically across levels.",
     "ROOM_COUNTS_MISMATCH": "Room counts per type differ from the saved requirements.",
     "SETBACKS_INVALID": "The supplied setback distances cannot be applied to this parcel.",
     "NO_ROOMS": "The plan contains no rooms.",
@@ -75,7 +76,7 @@ class DependencyUnavailable(RuntimeError):
 # Non-blocking findings: they require explicit acknowledgement downstream (apply/confirm), never silent acceptance.
 WARNING_CODES = frozenset({"ROOM_COUNTS_MISMATCH", "OPENING_CORNER_CLEARANCE", "PHYSICAL_ACCESS_NOT_EVALUATED", "NO_ENTRANCE",
                            "DOOR_OPENS_INTO_UNUSABLE_SPACE", "WINDOW_FACES_INTERIOR_SPACE",
-                           "ROOM_NOT_REACHABLE"})
+                           "ROOM_NOT_REACHABLE", "STAIRCASE_ALIGNMENT_MISSING"})
 
 
 def canonical_hash(value: object) -> str:
@@ -144,35 +145,48 @@ def _validate_plan(request: PlanValidationRequest) -> dict:
         except FootprintError:
             codes.append("SETBACKS_INVALID")
 
-    if len(geometry.floors) != 1 or geometry.floors[0].level != 0:
+    if not (1 <= len(geometry.floors) <= 3) or [f.level for f in geometry.floors] != list(range(len(geometry.floors))):
         return _result(False, None, ["FLOOR_SCOPE_UNSUPPORTED"], geometry_hash)
-    floor = geometry.floors[0]
-    if not floor.rooms:
+
+    all_rooms = [room for floor in geometry.floors for room in floor.rooms]
+    if not all_rooms:
         codes.append("NO_ROOMS")
 
-    shapes = []
-    for room in floor.rooms:
-        polygon = Polygon([(p.x, p.y) for p in room.polygon])
-        if not polygon.is_valid or polygon.area <= 0:
-            codes.append("ROOM_POLYGON_INVALID")
-            continue
-        if not parcel.polygon.buffer(COVER_TOLERANCE_M).covers(polygon):
-            codes.append("ROOM_OUTSIDE_PARCEL")
-        elif buildable is not None and not buildable.buffer(COVER_TOLERANCE_M).covers(polygon):
-            codes.append("ROOM_OUTSIDE_BUILDABLE_AREA")
-        shapes.append(polygon)
-    for index, first in enumerate(shapes):
-        for second in shapes[index + 1:]:
-            if first.intersection(second).area > OVERLAP_TOLERANCE_M2:
-                codes.append("ROOMS_OVERLAP")
-
-    # Openings and physical access (shared with generation; see app.internal.openings).
-    codes.extend(code for code, _ in validate_openings(request.geometry["floors"][0]))
+    ground_stairs = []
+    for idx, floor in enumerate(geometry.floors):
+        shapes = []
+        floor_stairs = []
+        for room in floor.rooms:
+            polygon = Polygon([(p.x, p.y) for p in room.polygon])
+            if not polygon.is_valid or polygon.area <= 0:
+                codes.append("ROOM_POLYGON_INVALID")
+                continue
+            if not parcel.polygon.buffer(COVER_TOLERANCE_M).covers(polygon):
+                codes.append("ROOM_OUTSIDE_PARCEL")
+            elif buildable is not None and not buildable.buffer(COVER_TOLERANCE_M).covers(polygon):
+                codes.append("ROOM_OUTSIDE_BUILDABLE_AREA")
+            shapes.append(polygon)
+            if room.type == "staircase":
+                floor_stairs.append(polygon)
+        for index, first in enumerate(shapes):
+            for second in shapes[index + 1:]:
+                if first.intersection(second).area > OVERLAP_TOLERANCE_M2:
+                    codes.append("ROOMS_OVERLAP")
+        codes.extend(code for code, _ in validate_openings(request.geometry["floors"][idx], upper_floor=(floor.level > 0)))
+        if floor.level == 0:
+            ground_stairs = floor_stairs
+        elif len(geometry.floors) > 1:
+            if not ground_stairs or not floor_stairs or not any(
+                gs.intersection(fs).area > OVERLAP_TOLERANCE_M2 for gs in ground_stairs for fs in floor_stairs
+            ):
+                codes.append("STAIRCASE_ALIGNMENT_MISSING")
 
     requirements_match = None
     if request.expectedRoomCounts is not None:
-        actual = Counter(room.type for room in floor.rooms)
+        actual = Counter(room.type for room in all_rooms)
         expected = Counter({k: v for k, v in request.expectedRoomCounts.items() if v > 0})
+        if len(geometry.floors) > 1 and "staircase" not in expected:
+            actual.pop("staircase", None)
         requirements_match = actual == expected
         if not requirements_match:
             codes.append("ROOM_COUNTS_MISMATCH")

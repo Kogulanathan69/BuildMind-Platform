@@ -67,11 +67,13 @@ public static class CaptainLocalIntegration
         // M2 survey upload and status (existing services and module).
         services.AddSurveyFeature();
 
-        // Captain planning: land boundary, generation jobs, saving a generated candidate as a plan.
+        // Captain planning: land boundary, generation jobs (sync + async 202 queue), saving a candidate as a plan.
+        services.AddSingleton<IGenerationJobQueue, ChannelGenerationJobQueue>();
         services.AddScoped<PlanningAccess>();
         services.AddScoped<LandService>();
         services.AddScoped<GenerationService>();
         services.AddScoped<PlanSaveService>();
+        services.AddHostedService<GenerationJobHostedService>();
         // Evidence modes: none / synthetic-fixture (policy) / rag-constraints (existing M7 contract, fail closed).
         services.AddSingleton<PolicyRegulatoryEvidenceProvider>();
         services.AddScoped<IRegulatoryEvidenceProvider, RagRegulatoryEvidenceProvider>();

@@ -32,9 +32,32 @@ CORNER_CLEARANCE_M = 0.15
 ENTRANCE_DOOR_WIDTH_M = 1.0
 DOOR_WIDTHS_M = {"bathroom": 0.8}
 DEFAULT_DOOR_WIDTH_M = 0.9
-WINDOW_WIDTHS_M = {"livingRoom": 1.5, "bedroom": 1.2, "kitchen": 1.0, "bathroom": 0.6, "diningRoom": 1.2, "study": 1.2}
-ENTRANCE_PREFERENCE = ("livingRoom", "diningRoom", "kitchen", "study")
-HUB_ORDER = {"livingRoom": 1, "diningRoom": 2, "kitchen": 3, "study": 4, "bedroom": 6, "bathroom": 9}
+WINDOW_WIDTHS_M = {
+    "livingRoom": 1.5,
+    "bedroom": 1.2,
+    "kitchen": 1.0,
+    "bathroom": 0.6,
+    "diningRoom": 1.2,
+    "study": 1.2,
+    "veranda": 1.5,
+    "balcony": 1.2,
+    "staircase": 0.8,
+}
+ENTRANCE_PREFERENCE = ("veranda", "livingRoom", "diningRoom", "kitchen", "study", "garage")
+HUB_ORDER = {
+    "veranda": 1,
+    "livingRoom": 1,
+    "diningRoom": 2,
+    "staircase": 2,
+    "kitchen": 3,
+    "study": 4,
+    "utility": 5,
+    "garage": 6,
+    "bedroom": 7,
+    "storeRoom": 8,
+    "balcony": 8,
+    "bathroom": 9,
+}
 EXTERIOR_WALL_THICKNESS_M = 0.2
 OUTSIDE = "OUTSIDE"
 
@@ -141,7 +164,7 @@ class Result:
     diagnostics: list[tuple[str, str]] = field(default_factory=list)
 
 
-def _exterior_walls(spaces: Spaces, namespace: UUID) -> list[dict]:
+def _exterior_walls(spaces: Spaces, namespace: UUID, level: int = 0) -> list[dict]:
     """Walls closing circulation along the envelope boundary (not owned by any room)."""
     from shapely.geometry import LineString
     boundary = spaces.envelope.boundary
@@ -151,14 +174,14 @@ def _exterior_walls(spaces: Spaces, namespace: UUID) -> list[dict]:
         for a, b in zip(coords, coords[1:]):
             segment = LineString([a, b])
             if segment.length > EPS and boundary.buffer(EPS).covers(segment):
-                walls.append({"id": str(uuid5(namespace, f"exterior-wall|{index}|{a}|{b}")),
+                walls.append({"id": str(uuid5(namespace, f"exterior-wall|{level}|{index}|{a}|{b}")),
                               "start": {"x": float(a[0]), "y": float(a[1])}, "end": {"x": float(b[0]), "y": float(b[1])},
                               "thickness": EXTERIOR_WALL_THICKNESS_M})
     return walls
 
 
-def generate_openings(floor: dict, namespace: UUID) -> Result:
-    floor["walls"] = floor["walls"] + _exterior_walls(_spaces(floor), namespace)
+def generate_openings(floor: dict, namespace: UUID, *, require_outside_entrance: bool = True) -> Result:
+    floor["walls"] = floor["walls"] + _exterior_walls(_spaces(floor), namespace, int(floor.get("level", 0)))
     spaces = _spaces(floor)
     walls = _walls(floor)
     types = {rid: rtype for rid, rtype, _ in spaces.rooms}
@@ -184,21 +207,25 @@ def generate_openings(floor: dict, namespace: UUID) -> Result:
     def rank(node: str) -> tuple:
         return (0 if node.startswith("HALL:") else HUB_ORDER.get(types.get(node, ""), 5), node)
 
-    # Entrance from OUTSIDE.
-    entrance_targets = sorted({other for _, _, _, other in links.get(OUTSIDE, []) if other in room_ids or other.startswith("HALL:")},
-                              key=lambda n: (ENTRANCE_PREFERENCE.index(types[n]) if types.get(n) in ENTRANCE_PREFERENCE else
-                                             (len(ENTRANCE_PREFERENCE) if n.startswith("HALL:") else 99), n))
-    reached = {OUTSIDE}
-    for target in entrance_targets:
-        if types.get(target) in ("bathroom", "bedroom"):
-            continue
-        options = sorted((o for o in links[OUTSIDE] if o[3] == target), key=lambda o: o[2] - o[1], reverse=True)
-        if any(place("door", w, a, b, ENTRANCE_DOOR_WIDTH_M, f"entrance|{target}") for w, a, b, _ in options):
-            reached.add(target)
-            break
-    if len(reached) == 1:
-        result.diagnostics.append(("PHYSICAL_ACCESS_UNSATISFIABLE", "CRITICAL"))
-        return result
+    reached: set[str]
+    stair_roots = {rid for rid, rtype in types.items() if rtype == "staircase"}
+    if not require_outside_entrance and stair_roots:
+        reached = set(stair_roots)
+    else:
+        entrance_targets = sorted({other for _, _, _, other in links.get(OUTSIDE, []) if other in room_ids or other.startswith("HALL:")},
+                                  key=lambda n: (ENTRANCE_PREFERENCE.index(types[n]) if types.get(n) in ENTRANCE_PREFERENCE else
+                                                 (len(ENTRANCE_PREFERENCE) if n.startswith("HALL:") else 99), n))
+        reached = {OUTSIDE}
+        for target in entrance_targets:
+            if types.get(target) in ("bathroom", "bedroom", "storeRoom", "staircase"):
+                continue
+            options = sorted((o for o in links[OUTSIDE] if o[3] == target), key=lambda o: o[2] - o[1], reverse=True)
+            if any(place("door", w, a, b, ENTRANCE_DOOR_WIDTH_M, f"entrance|{floor.get('level', 0)}|{target}") for w, a, b, _ in options):
+                reached.add(target)
+                break
+        if len(reached) == 1:
+            result.diagnostics.append(("PHYSICAL_ACCESS_UNSATISFIABLE", "CRITICAL"))
+            return result
 
     for allow_bedroom in (False, True):
         frontier = sorted((n for n in reached if n != OUTSIDE), key=rank)
@@ -210,7 +237,7 @@ def generate_openings(floor: dict, namespace: UUID) -> Result:
                 if other in reached or other == OUTSIDE:
                     continue
                 width = DOOR_WIDTHS_M.get(types.get(other, ""), DEFAULT_DOOR_WIDTH_M)
-                if place("door", wall, a, b, width, f"door|{current}|{other}"):
+                if place("door", wall, a, b, width, f"door|{floor.get('level', 0)}|{current}|{other}"):
                     reached.add(other)
                     if types.get(current) == "bedroom":
                         result.diagnostics.append(("ACCESS_THROUGH_BEDROOM", "WARNING"))
@@ -227,7 +254,7 @@ def generate_openings(floor: dict, namespace: UUID) -> Result:
         if width is None:
             continue
         options = sorted((o for o in links.get(rid, []) if o[3] == OUTSIDE), key=lambda o: o[2] - o[1], reverse=True)
-        if not any(place("window", w, a, b, width, f"window|{rid}") for w, a, b, _ in options):
+        if not any(place("window", w, a, b, width, f"window|{floor.get('level', 0)}|{rid}") for w, a, b, _ in options):
             result.diagnostics.append(("ROOM_WITHOUT_EXTERNAL_WINDOW", "WARNING"))
     if spaces.halls:
         result.diagnostics.append(("CIRCULATION_IS_RESIDUAL_SPACE", "WARNING"))
@@ -235,11 +262,12 @@ def generate_openings(floor: dict, namespace: UUID) -> Result:
     return result
 
 
-def validate_openings(floor: dict) -> list[tuple[str, str]]:
+def validate_openings(floor: dict, *, upper_floor: bool = False) -> list[tuple[str, str]]:
     """(code, severity) findings for a floor (generated or edited)."""
     spaces = _spaces(floor)
     walls = _walls(floor)
     room_ids = {rid for rid, _, _ in spaces.rooms}
+    stair_ids = {rid for rid, rtype, _ in spaces.rooms if rtype == "staircase"}
     findings: list[tuple[str, str]] = []
     spans: dict[str, list[tuple[float, float]]] = {}
     graph: dict[str, set[str]] = {}
@@ -282,11 +310,17 @@ def validate_openings(floor: dict) -> list[tuple[str, str]]:
         graph.setdefault(left, set()).add(right)
         graph.setdefault(right, set()).add(left)
     if doors == 0:
+        if upper_floor and len(room_ids) == 1 and room_ids == stair_ids:
+            return findings
         findings.append(("PHYSICAL_ACCESS_NOT_EVALUATED", "WARNING"))
         return findings
-    if OUTSIDE not in graph:
-        findings.append(("NO_ENTRANCE", "WARNING"))
-    seen, stack = {OUTSIDE}, [OUTSIDE]
+    if upper_floor and stair_ids:
+        seen = set(stair_ids)
+        stack = list(stair_ids)
+    else:
+        if OUTSIDE not in graph:
+            findings.append(("NO_ENTRANCE", "WARNING"))
+        seen, stack = {OUTSIDE}, [OUTSIDE]
     while stack:
         for nxt in graph.get(stack.pop(), ()):
             if nxt not in seen:

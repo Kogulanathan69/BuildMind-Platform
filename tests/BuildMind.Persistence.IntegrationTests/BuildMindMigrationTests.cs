@@ -72,6 +72,9 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         ("20261126173737_AddRequirementMutationReceipts", ["requirement_mutation_receipts"],
             ["fk_requirement_mutation_receipts_revision=RESTRICT"]),
         ("20261127153155_AddLandMetadataAndConstraints", [], []),
+        ("20261128180803_AddRegulatoryConstraintsAndProjectIdempotency", ["project_idempotency_keys", "regulatory_constraint_sets"],
+            ["fk_project_idempotency_keys_projects_project_id=RESTRICT", "fk_project_idempotency_keys_users_owner_id=RESTRICT",
+             "fk_regulatory_constraint_sets_users_approved_by=RESTRICT"]),
     ];
 
     private static readonly string[] ExpectedMigrations =
@@ -300,20 +303,23 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
 
         Assert.Equal(previous, ExpectedMigrations[16]);
         Assert.Equal(latest, ExpectedMigrations[17]);
-        Assert.Equal(20, ExpectedMigrations.Length);
+        Assert.Equal(21, ExpectedMigrations.Length);
 
         await migrator.MigrateAsync(latest);
 
+        var postReceiptTables = new[] { "project_idempotency_keys", "regulatory_constraint_sets" };
+        var expectedTablesAtLatest = Tables.Where(t => !postReceiptTables.Contains(t)).ToArray();
+
         Assert.Equal(ExpectedMigrations[..18],
             await context.Database.GetAppliedMigrationsAsync());
-        Assert.Equal(Tables, await FeatureTablesAsync(database));
+        Assert.Equal(expectedTablesAtLatest, await FeatureTablesAsync(database));
 
         var userId = Guid.NewGuid().ToString("D");
 
         await ExecuteAsync(database,
             $"INSERT INTO users (id, email, normalized_email, password_hash, is_active, created_at_utc, token_version) VALUES ('{userId}', 'g12-rollback@example.invalid', 'G12-ROLLBACK@EXAMPLE.INVALID', 'synthetic-hash', 1, UTC_TIMESTAMP(6), 1);");
 
-        var baselineTables = Tables
+        var baselineTables = expectedTablesAtLatest
             .Where(table => table != receiptTable)
             .ToArray();
 
@@ -381,7 +387,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         Assert.Equal(ExpectedMigrations[..18],
             await context.Database.GetAppliedMigrationsAsync());
 
-        Assert.Equal(Tables,
+        Assert.Equal(expectedTablesAtLatest,
             await FeatureTablesAsync(database));
 
         Assert.Equal(originalColumns,
@@ -414,7 +420,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
                 "SELECT COUNT(*) FROM requirement_mutation_receipts;"));
 
         Assert.Equal(
-            [ExpectedMigrations[18], ExpectedMigrations[19]],
+            [ExpectedMigrations[18], ExpectedMigrations[19], ExpectedMigrations[20]],
             await context.Database.GetPendingMigrationsAsync());
         Assert.False(context.Database.HasPendingModelChanges());
     }
@@ -423,7 +429,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
     public async Task M07_land_metadata_migration_upgrades_rolls_back_and_reapplies()
     {
         const string previous = "20261126173737_AddRequirementMutationReceipts";
-        const string latest = "20261127153155_AddLandMetadataAndConstraints";
+        const string latest = "20261128180803_AddRegulatoryConstraintsAndProjectIdempotency";
 
         await using var database = await DisposableMySqlDatabase.CreateAsync();
         await using var context = CreateContext(database.ConnectionString);

@@ -53,7 +53,21 @@ public sealed record LandRevision(
     BuildMind.Domain.ValueObjects.Land.LandLocation? Location = null,
     BuildMind.Domain.ValueObjects.ReportedLandArea? ReportedArea = null);
 
-public enum GenerationJobStatus { Running, Succeeded, Failed }
+public enum GenerationJobStatus { Running, Succeeded, Failed, Queued }
+
+public sealed record GenerationWorkItem(
+    Guid ProjectId,
+    Guid JobId,
+    Guid ActorId,
+    long AuthorizationVersion,
+    GenerationInputDto Input,
+    bool SyntheticReviewedSetbacks);
+
+public interface IGenerationJobQueue
+{
+    void Enqueue(GenerationWorkItem item);
+    IAsyncEnumerable<GenerationWorkItem> ReadAllAsync(CancellationToken cancellationToken);
+}
 
 public sealed record GenerationJob(
     Guid Id, Guid ProjectId, Guid RequestedBy, string IdempotencyKey, Guid LandRevisionId,
@@ -104,10 +118,14 @@ public interface IGenerationJobStore
     Task<GenerationJob?> GetAsync(Guid projectId, Guid jobId, CancellationToken cancellationToken);
     Task<IReadOnlyList<GenerationCandidate>> GetCandidatesAsync(Guid projectId, Guid jobId, CancellationToken cancellationToken);
 
-    /// <summary>Protected insert of a Running job; a duplicate (project, actor, key) returns Conflict.</summary>
+    /// <summary>Protected insert of a Running/Queued job; a duplicate (project, actor, key) returns Conflict.</summary>
     Task<ProtectedWriteStatus> TryStartAsync(GenerationJob running, long authorizationVersion, CancellationToken cancellationToken);
 
-    /// <summary>Protected Running -> terminal transition plus candidate inserts in one transaction.</summary>
+    /// <summary>Atomic Queued -> Running claim for background execution.</summary>
+    Task<ProtectedWriteStatus> TryMarkRunningAsync(Guid projectId, Guid jobId, Guid actorId, long authorizationVersion,
+        CancellationToken cancellationToken) => Task.FromResult(ProtectedWriteStatus.Written);
+
+    /// <summary>Protected Running/Queued -> terminal transition plus candidate inserts in one transaction.</summary>
     Task<ProtectedWriteStatus> TryCompleteAsync(GenerationJob completed, IReadOnlyList<GenerationCandidate> candidates,
         long authorizationVersion, CancellationToken cancellationToken);
 }
@@ -119,6 +137,7 @@ public interface IPlanningComputeClient
 
     /// <summary>Captain coordinate frame (CRS transformation, anchor, digest, physical edges). No persistence.</summary>
     Task<LandFrameResult> BuildLandFrameAsync(LandFrameInput input, CancellationToken cancellationToken);
+    Task<FeasibilityResultDto> AssessFeasibilityAsync(GenerationInputDto input, bool syntheticReviewedSetbacks, CancellationToken cancellationToken);
     Task<GenerationResultDto> RunGenerationAsync(GenerationInputDto input, bool syntheticReviewedSetbacks, CancellationToken cancellationToken);
     Task<PlanCheckResult> ValidatePlanAsync(PlanCheckRequest request, CancellationToken cancellationToken);
 }

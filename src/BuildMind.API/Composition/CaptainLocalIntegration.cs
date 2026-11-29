@@ -162,6 +162,7 @@ public static class CaptainLocalIntegration
         services.AddSingleton<IApiEndpointModule, BuildMind.API.Endpoints.Administration.AdministrationEndpointModule>();
         services.AddHostedService<AdminBootstrapHostedService>();
         services.AddSingleton<IApiEndpointModule, BuildMind.API.Endpoints.Administration.PortalEndpointModule>();
+        services.AddSingleton<IApiEndpointModule, BuildMind.API.Endpoints.Planning.EntitlementEndpointModule>();
         services.AddSingleton<IApiEndpointModule, BuildMind.API.Endpoints.Regulations.RegulationExtractionEndpointModule>();
         services.TryAddSingleton(provider => new WorkerStatusRegistry(provider.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddHostedService<OutboxHostedService>();

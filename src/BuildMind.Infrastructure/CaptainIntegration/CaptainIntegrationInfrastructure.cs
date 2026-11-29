@@ -135,6 +135,19 @@ public static class CaptainIntegrationInfrastructure
         services.TryAddScoped<IRegulatoryConstraintAdministration, MySqlRegulatoryConstraintReader>();
         services.TryAddScoped<BuildMind.Application.Abstractions.Regulations.IRegulationRuleCandidateAdministration, RegulationRuleCandidateStore>();
         services.TryAddScoped<BuildMind.Application.Features.Projects.Services.IProjectLifecycleWriter, MySqlProjectLifecycleWriter>();
+        services.TryAddScoped<BuildMind.Application.Features.Reports.Services.IEntitlementStore, MySqlEntitlementStore>();
+        services.TryAddScoped(p =>
+        {
+            var cfg = p.GetRequiredService<IConfiguration>();
+            var gate = bool.TryParse(cfg["CaptainIntegration:Entitlements:EnforceReportDownloadGate"], out var enabled) && enabled;
+            var provider = cfg["CaptainIntegration:Entitlements:Provider"] ?? "none";
+            return new BuildMind.Application.Features.Reports.Services.EntitlementOptions
+            {
+                EnforceReportDownloadGate = gate,
+                Provider = provider,
+            };
+        });
+        services.TryAddScoped<BuildMind.Application.Features.Reports.Services.EntitlementService>();
         services.Replace(ServiceDescriptor.Scoped<BuildMind.Application.Features.Projects.Services.IProjectIdempotencyStore, MySqlProjectIdempotencyStore>());
         services.TryAddSingleton<ISurveyMalwareScanner, SignatureSurveyMalwareScanner>();
         services.TryAddSingleton<SmtpEmailSender>();

@@ -7,6 +7,30 @@ namespace BuildMind.Infrastructure.Integration;
 public sealed partial class RagServiceClient : IRegulationExtractionClient
 {
     internal const string ExtractionJobsPath = "internal/v1/regulations/extraction/jobs";
+    internal const string ExtractionDocumentsPath = "internal/v1/regulations/documents";
+
+    public async Task<ExtractionDocumentInventory> ListDocumentsAsync(CancellationToken cancellationToken)
+    {
+        var wire = await GetJsonAsync<WireDocumentInventory>(
+                ExtractionDocumentsPath,
+                w => w is not null && w.Documents is not null,
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        var docs = wire.Documents!
+            .Where(d => d is not null && !string.IsNullOrWhiteSpace(d.DocumentId) && DocumentIdPattern().IsMatch(d.DocumentId!))
+            .Select(d => new ExtractionDocumentSummary(
+                d!.DocumentId!,
+                d.DocumentName ?? "",
+                d.DocumentSha256,
+                d.Jurisdiction,
+                d.Authority,
+                d.Synthetic ?? wire.Synthetic ?? true,
+                d.ChunkCount ?? 0))
+            .ToArray();
+
+        return new ExtractionDocumentInventory(wire.Synthetic ?? true, docs);
+    }
 
     public async Task<ExtractionJobPackage> StartExtractionAsync(string documentId, int maxCandidates, CancellationToken cancellationToken)
     {
@@ -203,5 +227,22 @@ public sealed partial class RagServiceClient : IRegulationExtractionClient
         [JsonPropertyName("startChar")] public int? StartChar { get; init; }
         [JsonPropertyName("endChar")] public int? EndChar { get; init; }
         [JsonPropertyName("originalText")] public string? OriginalText { get; init; }
+    }
+
+    internal sealed class WireDocumentInventory
+    {
+        [JsonPropertyName("synthetic")] public bool? Synthetic { get; init; }
+        [JsonPropertyName("documents")] public List<WireDocumentItem?>? Documents { get; init; }
+    }
+
+    internal sealed class WireDocumentItem
+    {
+        [JsonPropertyName("documentId")] public string? DocumentId { get; init; }
+        [JsonPropertyName("documentName")] public string? DocumentName { get; init; }
+        [JsonPropertyName("documentSha256")] public string? DocumentSha256 { get; init; }
+        [JsonPropertyName("jurisdiction")] public string? Jurisdiction { get; init; }
+        [JsonPropertyName("authority")] public string? Authority { get; init; }
+        [JsonPropertyName("synthetic")] public bool? Synthetic { get; init; }
+        [JsonPropertyName("chunkCount")] public int? ChunkCount { get; init; }
     }
 }

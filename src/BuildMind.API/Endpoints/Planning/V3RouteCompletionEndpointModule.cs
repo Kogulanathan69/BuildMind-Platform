@@ -8,6 +8,7 @@ using BuildMind.Application.Features.PlanEditor.Contracts;
 using BuildMind.Application.Features.PlanEditor.Diagnostics;
 using BuildMind.Application.Features.PlanEditor.Editing;
 using BuildMind.Application.Features.Planning;
+using BuildMind.Application.Features.Projects.Services;
 using BuildMind.Application.Features.Survey.Services;
 using BuildMind.Infrastructure.CaptainIntegration;
 using P = BuildMind.API.Endpoints.Planning.PlanningEndpointModule;
@@ -95,6 +96,7 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
         project.MapPost("/land/confirm", P.PutLandAsync).WithName("ConfirmProjectLand").Accepts<PutLandHttpRequest>("application/json").Produces(201);
         project.MapPost("/feasibility", AssessFeasibilityAsync).WithName("AssessProjectFeasibility").Accepts<AssessFeasibilityHttpRequest>(true, "application/json").Produces(200);
         project.MapGet("/generation-jobs/{jobId}/alternatives", AlternativesAsync).WithName("GetGenerationAlternatives");
+        project.MapGet("/generation-jobs/{jobId}/compare", CompareAlternativesAsync).WithName("CompareGenerationAlternatives").Produces(200);
         project.MapPost("/generation-jobs/{jobId}/select", SelectAsync).WithName("SelectGenerationAlternative").Accepts<SelectAlternativeHttpRequest>("application/json").Produces(201);
         project.MapPost("/plans", CreatePlanAsync).WithName("CreatePlanFromAlternative").Accepts<SelectAlternativeHttpRequest>("application/json").Produces(201);
         project.MapPost("/plans/manual", CreateManualPlanAsync).WithName("CreateManualPlan").Accepts<CreateManualPlanHttpRequest>("application/json").Produces(201);
@@ -103,6 +105,11 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
         project.MapPost("/plans/{planId}/versions", SaveVersionAsync).WithName("SavePlanVersion").Accepts<SaveVersionHttpRequest>("application/json").Produces(201);
         project.MapPost("/plans/{planId}/confirm", PlanLifecycleEndpointModule.ConfirmAsync).WithName("ConfirmPlanV3").Accepts<ConfirmPlanHttpRequest>("application/json").Produces(201);
         project.MapGet("/reports", ListReportsAsync).WithName("ListReports");
+
+        var projectLifecycle = apiV1.MapGroup("/projects/{projectId}").WithTags("Projects").RequireAuthorization();
+        projectLifecycle.MapPost("/archive", ArchiveProjectAsync).WithName("ArchiveProject").Accepts<ProjectLifecycleRevisionHttpRequest>("application/json").Produces(200);
+        projectLifecycle.MapPost("/restore", RestoreProjectAsync).WithName("RestoreProject").Accepts<ProjectLifecycleRevisionHttpRequest>("application/json").Produces(200);
+        projectLifecycle.MapPost("/transfer-ownership", TransferOwnershipAsync).WithName("TransferProjectOwnership").Accepts<TransferProjectOwnershipHttpRequest>("application/json").Produces(200);
     }
 
     private const string ExtractionNotice =
@@ -175,6 +182,23 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
         if (!P.TryId(projectId, out var project) || !P.TryId(jobId, out var job)) return P.Invalid("id");
         // The job view already carries the ranked alternatives ("candidates") with their validation and notice.
         return P.Map(await generation.GetAsync(project, job, token), P.Job);
+    }
+
+    private static async Task<IResult> CompareAlternativesAsync(string projectId, string jobId, HttpContext context,
+        GenerationService generation, CancellationToken token)
+    {
+        NoStore(context);
+        if (!P.TryId(projectId, out var project) || !P.TryId(jobId, out var job)) return P.Invalid("id");
+        return P.Map(await generation.CompareAlternativesAsync(project, job, token), c => new
+        {
+            c.SchemaVersion,
+            c.JobId,
+            c.ProjectId,
+            c.LandRevisionId,
+            c.RequirementsRevisionId,
+            c.Alternatives,
+            notice = "Read-only geometric comparison of candidate alternatives; not a regulatory approval.",
+        });
     }
 
     private static Task<IResult> SelectAsync(string projectId, string jobId, HttpContext context, PlanSaveService plans,
@@ -312,6 +336,46 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
         return Results.Ok(new { reports = await reports.ListAsync(project, 100, token) });
     }
 
+    private static async Task<IResult> ArchiveProjectAsync(string projectId, HttpContext context, ProjectService projects, CancellationToken token)
+    {
+        NoStore(context);
+        if (!P.TryId(projectId, out var pid)) return P.Invalid("projectId");
+        var body = await P.ReadAsync<ProjectLifecycleRevisionHttpRequest>(context, token);
+        if (body.Failure is not null) return body.Failure;
+        if (body.Value!.Revision is not { } rev) return P.Invalid("revision");
+        return MapProjectResult(await projects.ArchiveAsync(pid, rev, token));
+    }
+
+    private static async Task<IResult> RestoreProjectAsync(string projectId, HttpContext context, ProjectService projects, CancellationToken token)
+    {
+        NoStore(context);
+        if (!P.TryId(projectId, out var pid)) return P.Invalid("projectId");
+        var body = await P.ReadAsync<ProjectLifecycleRevisionHttpRequest>(context, token);
+        if (body.Failure is not null) return body.Failure;
+        if (body.Value!.Revision is not { } rev) return P.Invalid("revision");
+        return MapProjectResult(await projects.RestoreAsync(pid, rev, token));
+    }
+
+    private static async Task<IResult> TransferOwnershipAsync(string projectId, HttpContext context, ProjectService projects, CancellationToken token)
+    {
+        NoStore(context);
+        if (!P.TryId(projectId, out var pid)) return P.Invalid("projectId");
+        var body = await P.ReadAsync<TransferProjectOwnershipHttpRequest>(context, token);
+        if (body.Failure is not null) return body.Failure;
+        if (body.Value!.NewOwnerId is not { } owner || body.Value.Revision is not { } rev) return P.Invalid("request");
+        return MapProjectResult(await projects.TransferOwnershipAsync(pid, owner, rev, token));
+    }
+
+    private static IResult MapProjectResult<T>(ProjectOperationResult<T> result) where T : class => result.Status switch
+    {
+        ProjectOperationStatus.Success => Results.Ok(result.Value),
+        ProjectOperationStatus.Unauthenticated => Problem(401, "UNAUTHENTICATED"),
+        ProjectOperationStatus.ValidationFailed => Problem(422, "VALIDATION_FAILED"),
+        ProjectOperationStatus.NotFound => Problem(404, "NOT_FOUND"),
+        ProjectOperationStatus.RevisionConflict => Problem(409, "CONFLICT"),
+        _ => Problem(500, "INTERNAL_ERROR"),
+    };
+
     private static async Task<(PlanEditRequestDto? Value, IResult? Failure)> ReadEditAsync(HttpContext context, CancellationToken token)
     {
         if (!context.Request.HasJsonContentType()) return (null, Problem(415, "UNSUPPORTED_MEDIA_TYPE"));
@@ -343,3 +407,5 @@ public sealed record SaveVersionHttpRequest(
 public sealed record AiProposalHttpRequest(Guid? ExpectedBaseRevisionId, string? Instruction);
 public sealed record SurveyReviewHttpRequest(Guid? ExtractionId, int? ExpectedVersion, MeasurementDecisionHttp?[]? Decisions, string? Note);
 public sealed record MeasurementDecisionHttp(int? MeasurementIndex, string? Action, double? CorrectedValue, string? CorrectedUnit);
+public sealed record ProjectLifecycleRevisionHttpRequest(long? Revision);
+public sealed record TransferProjectOwnershipHttpRequest(Guid? NewOwnerId, long? Revision);

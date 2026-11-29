@@ -33,6 +33,18 @@ public sealed record CreateProjectOutcome(
     ProjectResponse Project,
     bool Created);
 
+public interface IProjectLifecycleWriter
+{
+    Task<ProjectOperationResult<Project>> TransitionAsync(
+        Guid projectId,
+        Guid currentOwnerId,
+        long expectedRevision,
+        string newStatus,
+        Guid? newOwnerId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken);
+}
+
 public interface IProjectIdempotencyStore
 {
     Task<(string RequestFingerprint, Guid ProjectId)?> FindAsync(Guid ownerId, string key, CancellationToken cancellationToken);
@@ -70,12 +82,13 @@ public sealed partial class ProjectService
     private readonly ICurrentUser _currentUser;
     private readonly TimeProvider _timeProvider;
     private readonly IProjectIdempotencyStore _idempotency;
+    private readonly IProjectLifecycleWriter? _lifecycleWriter;
 
     public ProjectService(
         IProjectRepository repository,
         ICurrentUser currentUser,
         TimeProvider timeProvider)
-        : this(repository, currentUser, timeProvider, null)
+        : this(repository, currentUser, timeProvider, null, null)
     {
     }
 
@@ -83,12 +96,14 @@ public sealed partial class ProjectService
         IProjectRepository repository,
         ICurrentUser currentUser,
         TimeProvider timeProvider,
-        IProjectIdempotencyStore? idempotencyStore)
+        IProjectIdempotencyStore? idempotencyStore,
+        IProjectLifecycleWriter? lifecycleWriter = null)
     {
         _repository = repository;
         _currentUser = currentUser;
         _timeProvider = timeProvider;
         _idempotency = idempotencyStore ?? new InMemoryProjectIdempotencyStore();
+        _lifecycleWriter = lifecycleWriter;
     }
 
     [GeneratedRegex("^[A-Za-z0-9_-]{8,128}$", RegexOptions.CultureInvariant)]
@@ -273,6 +288,52 @@ public sealed partial class ProjectService
         return new(
             ProjectOperationStatus.Success,
             Map(updated));
+    }
+
+    public Task<ProjectOperationResult<ProjectResponse>> ArchiveAsync(
+        Guid projectId, long expectedRevision, CancellationToken cancellationToken) =>
+        TransitionLifecycleAsync(projectId, expectedRevision, "Archived", null, cancellationToken);
+
+    public Task<ProjectOperationResult<ProjectResponse>> RestoreAsync(
+        Guid projectId, long expectedRevision, CancellationToken cancellationToken) =>
+        TransitionLifecycleAsync(projectId, expectedRevision, "Created", null, cancellationToken);
+
+    public Task<ProjectOperationResult<ProjectResponse>> TransferOwnershipAsync(
+        Guid projectId, Guid newOwnerId, long expectedRevision, CancellationToken cancellationToken)
+    {
+        if (newOwnerId == Guid.Empty)
+            return Task.FromResult(new ProjectOperationResult<ProjectResponse>(ProjectOperationStatus.ValidationFailed));
+        return TransitionLifecycleAsync(projectId, expectedRevision, "Active", newOwnerId, cancellationToken);
+    }
+
+    private async Task<ProjectOperationResult<ProjectResponse>> TransitionLifecycleAsync(
+        Guid projectId, long expectedRevision, string targetStatus, Guid? newOwnerId, CancellationToken cancellationToken)
+    {
+        if (OwnerId is not Guid owner)
+            return new(ProjectOperationStatus.Unauthenticated);
+        if (projectId == Guid.Empty || expectedRevision < 1)
+            return new(ProjectOperationStatus.ValidationFailed);
+
+        var now = _timeProvider.GetUtcNow();
+        if (_lifecycleWriter is not null)
+        {
+            var written = await _lifecycleWriter.TransitionAsync(
+                projectId, owner, expectedRevision, targetStatus, newOwnerId, now, cancellationToken).ConfigureAwait(false);
+            return written.Status == ProjectOperationStatus.Success && written.Value is not null
+                ? new(ProjectOperationStatus.Success, Map(written.Value))
+                : new(written.Status);
+        }
+
+        var existing = await _repository.GetByIdAndOwnerAsync(projectId, owner, cancellationToken).ConfigureAwait(false);
+        if (existing is null || existing.OwnerId != owner)
+            return new(ProjectOperationStatus.NotFound);
+        if (existing.Revision != expectedRevision || existing.Revision == long.MaxValue)
+            return new(ProjectOperationStatus.RevisionConflict);
+
+        var finalStatus = newOwnerId is not null ? existing.Status : targetStatus;
+        var next = existing.WithLifecycleTransition(finalStatus, newOwnerId, now);
+        var saved = await _repository.UpdateAsync(next, owner, expectedRevision, cancellationToken).ConfigureAwait(false);
+        return saved ? new(ProjectOperationStatus.Success, Map(next)) : new(ProjectOperationStatus.RevisionConflict);
     }
 
     private static string ComputeCreateFingerprint(string name, string projectType, string? locationReference)

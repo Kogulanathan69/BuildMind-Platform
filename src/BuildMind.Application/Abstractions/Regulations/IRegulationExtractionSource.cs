@@ -4,10 +4,23 @@ namespace BuildMind.Application.Abstractions.Regulations;
 /// M7 internal client for triggering and fetching source-grounded candidate rule extractions from rag-service.
 /// Candidates always arrive as unverified PENDING drafts (<c>LegalStatusVerified == false</c>, <c>Active == false</c>).
 /// </summary>
+public sealed record ExtractionDocumentSummary(
+    string DocumentId,
+    string DocumentName,
+    string? DocumentSha256,
+    string? Jurisdiction,
+    string? Authority,
+    bool Synthetic,
+    int ChunkCount);
+
+public sealed record ExtractionDocumentInventory(bool Synthetic, IReadOnlyList<ExtractionDocumentSummary> Documents);
+
 public interface IRegulationExtractionClient
 {
     Task<ExtractionJobPackage> StartExtractionAsync(string documentId, int maxCandidates, CancellationToken cancellationToken);
     Task<ExtractionJobPackage?> GetExtractionJobAsync(string externalJobId, CancellationToken cancellationToken);
+    Task<ExtractionDocumentInventory> ListDocumentsAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(new ExtractionDocumentInventory(true, []));
 }
 
 public sealed record ExtractedMeasurement(double Value, string Unit);
@@ -136,6 +149,16 @@ public interface IRegulationRuleCandidateAdministration
         Guid actorId, string documentId, int maxCandidates, CancellationToken token);
 
     Task<ExtractionJobView?> GetExtractionJobAsync(Guid jobId, CancellationToken token);
+
+    Task<IReadOnlyList<ExtractionJobView>> ListExtractionJobsAsync(int page, int pageSize, CancellationToken token) =>
+        Task.FromResult<IReadOnlyList<ExtractionJobView>>([]);
+
+    Task<IReadOnlyList<RuleCandidateView>> ListJobCandidatesAsync(Guid jobId, CancellationToken token) =>
+        Task.FromResult<IReadOnlyList<RuleCandidateView>>([]);
+
+    Task<RegulationReviewResult<(ExtractionJobView Job, IReadOnlyList<RuleCandidateView> Candidates)>> RetryExtractionJobAsync(
+        Guid actorId, Guid jobId, int maxCandidates, CancellationToken token) =>
+        Task.FromResult(new RegulationReviewResult<(ExtractionJobView, IReadOnlyList<RuleCandidateView>)>(RegulationReviewStatus.NotFound, Code: "NOT_FOUND"));
 
     Task<IReadOnlyList<RuleCandidateView>> ListCandidatesAsync(
         string? reviewStatus, string? jurisdiction, string? category, int page, int pageSize, CancellationToken token);

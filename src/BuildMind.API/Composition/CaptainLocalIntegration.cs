@@ -170,6 +170,11 @@ public static class CaptainLocalIntegration
             && builder.Configuration.GetValue("CaptainIntegration:SurveyWorker:Enabled", true))
             services.AddHostedService<SurveyExtractionHostedService>();
 
+        // Configurable report retention cleanup (explicitly opt-in; disabled by default).
+        services.TryAddSingleton<ReportRetentionSweeper>();
+        if (builder.Configuration.GetValue<bool>(ReportRetentionSweeper.EnabledKey))
+            services.AddHostedService<ReportRetentionHostedService>();
+
         return true;
     }
 }
@@ -181,5 +186,29 @@ public sealed class PlanRevisionHistoryEndpointModule : IApiEndpointModule
     {
         ArgumentNullException.ThrowIfNull(apiV1);
         PlanEditorEndpointModule.MapRevisionHistoryEndpoints(apiV1);
+    }
+}
+
+internal sealed class ReportRetentionHostedService(
+    ReportRetentionSweeper sweeper,
+    IConfiguration configuration,
+    ILogger<ReportRetentionHostedService> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var intervalMinutes = Math.Clamp(configuration.GetValue<int?>(ReportRetentionSweeper.SweepMinutesKey) ?? 60, 1, 1440);
+        var retentionDays = Math.Clamp(configuration.GetValue<int?>(ReportRetentionSweeper.RetentionDaysKey) ?? 90, 1, 3650);
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await sweeper.SweepOnceAsync(retentionDays, stoppingToken).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                logger.LogWarning("Report retention sweep skipped due to {Type}", e.GetType().Name);
+            }
+            await Task.Delay(TimeSpan.FromMinutes(intervalMinutes), stoppingToken).ConfigureAwait(false);
+        }
     }
 }

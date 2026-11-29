@@ -123,6 +123,38 @@ internal sealed class RegulationRuleCandidateStore(
         return row is null ? null : MapJob(row);
     }
 
+    public async Task<IReadOnlyList<ExtractionJobView>> ListExtractionJobsAsync(int page, int pageSize, CancellationToken token)
+    {
+        var rows = await context.Set<RegulationExtractionJobRecord>().AsNoTracking()
+            .OrderByDescending(j => j.CreatedAtUtc)
+            .ThenBy(j => j.ExternalJobId)
+            .Skip((Math.Max(1, page) - 1) * Math.Clamp(pageSize, 1, 100))
+            .Take(Math.Clamp(pageSize, 1, 100))
+            .ToListAsync(token)
+            .ConfigureAwait(false);
+        return rows.Select(MapJob).ToArray();
+    }
+
+    public async Task<IReadOnlyList<RuleCandidateView>> ListJobCandidatesAsync(Guid jobId, CancellationToken token)
+    {
+        var rows = await context.Set<RegulationRuleCandidateRecord>().AsNoTracking()
+            .Where(c => c.JobId == jobId)
+            .OrderBy(c => c.RuleKey)
+            .ToListAsync(token)
+            .ConfigureAwait(false);
+        return rows.Select(MapCandidate).ToArray();
+    }
+
+    public async Task<RegulationReviewResult<(ExtractionJobView Job, IReadOnlyList<RuleCandidateView> Candidates)>> RetryExtractionJobAsync(
+        Guid actorId, Guid jobId, int maxCandidates, CancellationToken token)
+    {
+        var existing = await context.Set<RegulationExtractionJobRecord>().AsNoTracking()
+            .SingleOrDefaultAsync(j => j.Id == jobId, token).ConfigureAwait(false);
+        if (existing is null)
+            return new(RegulationReviewStatus.NotFound, Code: "NOT_FOUND");
+        return await StartExtractionAsync(actorId, existing.DocumentId, maxCandidates, token).ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<RuleCandidateView>> ListCandidatesAsync(
         string? reviewStatus, string? jurisdiction, string? category, int page, int pageSize, CancellationToken token)
     {

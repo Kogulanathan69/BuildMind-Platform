@@ -44,7 +44,7 @@ from app.plans.generation.contracts import (
     RoomDimensions,
     Seed,
 )
-from app.regulations import ApplicableRegulatoryConstraints, REGULATION_DIAGNOSTIC_MESSAGES, evaluate_plan_compliance
+from app.regulations import ApplicableRegulatoryConstraints, REGULATION_DIAGNOSTIC_MESSAGES, evaluate_feasibility_constraints, evaluate_plan_compliance
 
 RESULT_SCHEMA = "m6-generation-result/0.1-draft"
 ALGORITHM_VERSION = "captain-generation-adapter/1+d04"
@@ -106,6 +106,7 @@ class GenerationRunRequest(ContractModel):
     input: GenerationInput
     # The caller (C# API) asserts that the REVIEWED evidence in `input` is the explicit synthetic local fixture.
     syntheticReviewedSetbacks: StrictBool
+    applicableConstraints: ApplicableRegulatoryConstraints | None = None
 
 
 class ExtendedRoomSlot(ContractModel):
@@ -363,14 +364,23 @@ def _run_extended_generation(run: ExtendedGenerationRunRequest) -> dict:
         return _failure(request, "INFEASIBLE", "EMPTY_BUILDABLE_REGION")
 
     if run.applicableConstraints is not None:
-        if run.applicableConstraints.unresolvedCategories or not run.applicableConstraints.jurisdictionId:
-            return _failure(
-                request,
-                "NEEDS_REVIEW",
-                "REGULATION_REVIEW_REQUIRED" if run.applicableConstraints.unresolvedCategories else "REGULATION_JURISDICTION_UNRESOLVED",
-            )
-        if run.applicableConstraints.maxFloors is not None and request.floorCount > run.applicableConstraints.maxFloors:
-            return _failure(request, "INFEASIBLE", "FLOOR_COUNT_EXCEEDED")
+        feas = evaluate_feasibility_constraints(
+            land_area_m2=float(parcel.polygon.area),
+            buildable_area_m2=float(footprint.area),
+            ground_required_m2=sum(s.dimensions.minWidthM * s.dimensions.minDepthM for s in request.roomProgram.rooms if s.floorLevel == 0),
+            total_required_m2=sum(s.dimensions.minWidthM * s.dimensions.minDepthM for s in request.roomProgram.rooms),
+            floor_count=request.floorCount,
+            constraints=run.applicableConstraints,
+            parking_count=sum(1 for s in request.roomProgram.rooms if s.roomType == "garage"),
+            room_min_areas_and_widths=[
+                (s.roomType, s.dimensions.minWidthM * s.dimensions.minDepthM, min(s.dimensions.minWidthM, s.dimensions.minDepthM))
+                for s in request.roomProgram.rooms
+            ],
+        )
+        if feas.review_codes:
+            return _failure(request, "NEEDS_REVIEW", feas.review_codes[0])
+        if feas.blocking_codes:
+            return _failure(request, "INFEASIBLE", feas.blocking_codes[0])
 
     by_level: dict[int, list[ExtendedRoomSlot]] = {}
     for slot in request.roomProgram.rooms:
@@ -595,6 +605,34 @@ def run_generation(run: Union[GenerationRunRequest, ExtendedGenerationRunRequest
         outcome = {"INFEASIBLE": "INFEASIBLE", "UNSUPPORTED": "UNSUPPORTED"}.get(status, "NEEDS_REVIEW")
         return _failure(request, outcome, codes[0] if codes else "GENERATION_FAILED", diagnostics)
 
+    if run.applicableConstraints is not None:
+        feas_check = evaluate_plan_compliance(
+            land_area_m2=float(feasibility.result.landAreaM2),
+            floors=[{
+                "level": 0,
+                "rooms": [
+                    {
+                        "type": slot.roomType,
+                        "polygon": [
+                            {"x": 0.0, "y": 0.0},
+                            {"x": slot.dimensions.minWidthM, "y": 0.0},
+                            {"x": slot.dimensions.minWidthM, "y": slot.dimensions.minDepthM},
+                            {"x": 0.0, "y": slot.dimensions.minDepthM},
+                            {"x": 0.0, "y": 0.0},
+                        ],
+                        "wallIds": [],
+                    }
+                    for slot in request.roomProgram.rooms
+                ],
+                "openings": [],
+            }],
+            constraints=run.applicableConstraints.model_copy(update={"requireNaturalLightingWindow": False}),
+        )
+        if feas_check.review_codes:
+            return _failure(request, "NEEDS_REVIEW", feas_check.review_codes[0])
+        if feas_check.blocking_codes:
+            return _failure(request, "INFEASIBLE", feas_check.blocking_codes[0])
+
     requirements = PlacementRequirements(
         **revision, catalogueVersion="synthetic-fixture-v1", unit="m", level=0,
         roomCounts=dict(Counter(slot.roomType for slot in request.roomProgram.rooms)),
@@ -627,5 +665,17 @@ def run_generation(run: Union[GenerationRunRequest, ExtendedGenerationRunRequest
     if any(alternative is None for alternative in alternatives):
         # Truthful failure: never return a layout whose rooms cannot all be reached.
         return _failure(request, "INFEASIBLE", "PHYSICAL_ACCESS_UNSATISFIABLE")
+    if run.applicableConstraints is not None:
+        land_area = float(feasibility.result.landAreaM2)
+        for alternative in alternatives:
+            comp = evaluate_plan_compliance(
+                land_area_m2=land_area,
+                floors=alternative["geometry"]["floors"],
+                constraints=run.applicableConstraints,
+            )
+            if comp.review_codes:
+                return _failure(request, "NEEDS_REVIEW", comp.review_codes[0])
+            if comp.blocking_codes:
+                return _failure(request, "INFEASIBLE", comp.blocking_codes[0])
     warning = _diagnostic("SYNTHETIC_REGULATORY_EVIDENCE", "WARNING")
     return _envelope(request, "SUCCESS", None, [warning], alternatives)

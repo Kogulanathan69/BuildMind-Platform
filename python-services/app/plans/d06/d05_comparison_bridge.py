@@ -200,3 +200,97 @@ def compare_d05_generation_result(job: JobRef, result: Any) -> D05ComparisonProj
         requirements_revision_id=requirements_id,
         alternatives=tuple(output),
     )
+
+
+def compare_candidates_payload(
+    *,
+    job_id: str,
+    project_id: str,
+    land_revision_id: str,
+    requirements_revision_id: str,
+    alternatives: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Read-only D06 comparison projection for Captain 1..3 floor candidate dicts.
+
+    Never converts metrics or hashes into regulatory or legal approval.
+    """
+    from app.plans.d06.comparison import _derive_metrics
+
+    job = JobRef(job_id=job_id, project_id=project_id, state="SUCCEEDED")
+    if not job.is_eligible_for_selection():
+        raise D05ComparisonBridgeError("Job must be in SUCCEEDED state")
+
+    projected: list[dict[str, Any]] = []
+    for item in alternatives:
+        alt_id = str(item.get("alternativeId") or item.get("candidateId") or "")
+        geom = item.get("geometry") or {}
+        if str(geom.get("projectId")) != project_id or str(geom.get("landRevisionId")) != land_revision_id:
+            raise D05ComparisonBridgeError("Candidate geometry revision mismatch")
+        plan_id = str(geom.get("planId") or alt_id)
+        rooms: list[Room] = []
+        walls: list[WallSegment] = []
+        openings: list[Opening] = []
+        for floor in geom.get("floors") or []:
+            for r in floor.get("rooms") or []:
+                ring = r.get("polygon") or []
+                if len(ring) < 4:
+                    raise D05ComparisonBridgeError("Invalid room polygon")
+                rooms.append(
+                    Room(
+                        room_id=str(r["id"]),
+                        room_type=str(r["type"]),
+                        polygon=Polygon2D(tuple(Point2D(float(p["x"]), float(p["y"])) for p in ring[:-1])),
+                    )
+                )
+            for w in floor.get("walls") or []:
+                walls.append(
+                    WallSegment(
+                        wall_id=str(w["id"]),
+                        start=Point2D(float(w["start"]["x"]), float(w["start"]["y"])),
+                        end=Point2D(float(w["end"]["x"]), float(w["end"]["y"])),
+                        thickness=float(w["thickness"]),
+                    )
+                )
+            for o in floor.get("openings") or []:
+                openings.append(
+                    Opening(
+                        opening_id=str(o["id"]),
+                        wall_id=str(o["wallId"]),
+                        offset=float(o["offset"]),
+                        width=float(o["width"]),
+                        opening_type=str(o["type"]),
+                    )
+                )
+        candidate_geom = build_candidate_geometry(plan_id, tuple(rooms), tuple(walls), tuple(openings))
+        metrics = _derive_metrics(candidate_geom)
+        d05_digest = sha256(json_dumps_canonical(geom).encode("utf-8")).hexdigest()
+        projected.append(
+            {
+                "alternativeId": alt_id,
+                "candidatePlanId": plan_id,
+                "d05GeometryJsonSha256": d05_digest,
+                "d06ProjectionHash": metrics.geometry_hash,
+                "supportedAreaM2": metrics.supported_area_m2,
+                "totalFloorAreaM2": metrics.total_floor_area_m2,
+                "roomCount": metrics.room_count,
+                "wallCount": metrics.wall_count,
+                "openingCount": metrics.opening_count,
+                "roomBreakdown": [
+                    {"roomType": rb.room_type, "count": rb.count, "totalAreaM2": rb.total_area_m2}
+                    for rb in metrics.room_breakdown
+                ],
+            }
+        )
+    return {
+        "schemaVersion": "captain-plan-comparison/1",
+        "jobId": job_id,
+        "projectId": project_id,
+        "landRevisionId": land_revision_id,
+        "requirementsRevisionId": requirements_revision_id,
+        "alternatives": projected,
+    }
+
+
+def json_dumps_canonical(value: Any) -> str:
+    import json
+    return json.dumps(value, separators=(",", ":"), sort_keys=False)

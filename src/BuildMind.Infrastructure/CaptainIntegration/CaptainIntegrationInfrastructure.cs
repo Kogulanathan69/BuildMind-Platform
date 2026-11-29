@@ -64,6 +64,7 @@ public static class CaptainIntegrationInfrastructure
         services.TryAddTransient<IPlanningComputeClient, PlanningComputeClient>();
         services.TryAddTransient<BuildMind.Application.Features.Land.Abstractions.ILandGeometryValidator, BuildMind.Infrastructure.Integration.Land.PythonLandGeometryValidator>();
         services.TryAddSingleton<IGenerationPolicyProvider, FileGenerationPolicyProvider>();
+        services.TryAddScoped<IApplicableRegulatoryConstraintResolver, PublishedRegulatoryConstraintResolver>();
 
         // Phase 4: adapters for the existing M3 plan editor, revision and confirmation services.
         services.TryAddScoped<IPlanRevisionStore, MySqlPlanRevisionStore>();
@@ -133,6 +134,7 @@ public static class CaptainIntegrationInfrastructure
         services.AddScoped<IProposalApplier, RegulatoryConstraintProposalApplier>();
         services.TryAddScoped<IRegulatoryConstraintAdministration, MySqlRegulatoryConstraintReader>();
         services.TryAddScoped<BuildMind.Application.Abstractions.Regulations.IRegulationRuleCandidateAdministration, RegulationRuleCandidateStore>();
+        services.TryAddScoped<BuildMind.Application.Features.Projects.Services.IProjectLifecycleWriter, MySqlProjectLifecycleWriter>();
         services.Replace(ServiceDescriptor.Scoped<BuildMind.Application.Features.Projects.Services.IProjectIdempotencyStore, MySqlProjectIdempotencyStore>());
         services.TryAddSingleton<ISurveyMalwareScanner, SignatureSurveyMalwareScanner>();
         services.TryAddSingleton<SmtpEmailSender>();

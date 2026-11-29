@@ -1,27 +1,28 @@
 # Final API endpoint inventory
 
-**153 operations / 131 paths** (updated from the running Development API into `openapi.captain-dev.json`; prior baseline was 142 operations / 120 paths at `9adfb97`). The exact method + path list, with per-operation **live runtime evidence** (positive / negative / 401), is FINAL-API-ACCEPTANCE-MATRIX.md; the typed contract is `contracts/buildmind-api.d.ts`.
+**171 operations / 147 paths** (updated from the running Development API into `openapi.captain-dev.json`; prior baselines were 142 operations / 120 paths at `9adfb97` and 153 operations / 131 paths at `5a75cae`). The exact method + path list, with per-operation **live runtime evidence** (positive / negative / 401), is FINAL-API-ACCEPTANCE-MATRIX.md; the typed contract is `contracts/buildmind-api.d.ts`.
 
 | Area | Operations |
 |---|---|
-| Administrator | 36 |
-| Customer: plans, editor, AI, confirmation | 17 |
-| Account & sessions | 13 |
-| Staff | 11 |
-| Customer: requirements | 10 |
-| Customer: land, CRS, revisions | 8 |
-| Authentication | 7 |
-| Architect | 6 |
-| Customer: generation | 6 |
-| Customer: surveys & extraction | 6 |
-| Customer: architect requests & consent | 5 |
-| Customer: projects & lifecycle | 5 |
-| Notifications | 4 |
-| Customer: reports | 4 |
+| Admin (incl. regulation extraction, candidate review, & constraints) | 50 |
+| Planning (land, feasibility, generation, D06 compare, plans, V3 completion) | 38 |
+| Staff | 14 |
+| Requirements | 9 |
+| Reports and Architect Requests | 7 |
+| Architect portal | 7 |
+| Projects & lifecycle (incl. archive, restore, transfer-ownership) | 7 |
+| Profile | 6 |
+| Notifications | 6 |
+| Account security | 5 |
+| Authentication | 5 |
+| Plan Editor | 5 |
+| Plan Lifecycle | 3 |
+| ProvisionalPasswordRecovery | 2 |
+| Regulations (retrieval & assistant) | 2 |
+| Survey | 2 |
 | Architect directory | 1 |
+| Dashboard | 1 |
 | System | 1 |
-| Customer dashboard | 1 |
-| Regulation evidence | 1 |
 
 ## The 180+ target: requirement-level explanation
 

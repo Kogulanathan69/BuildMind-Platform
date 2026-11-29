@@ -85,4 +85,27 @@ public sealed class Project
             updatedAtUtc,
             AuthorizationVersion);   // metadata edits never change authorization
     }
+
+    public Project WithLifecycleTransition(
+        string newStatus,
+        Guid? newOwnerId,
+        DateTimeOffset updatedAtUtc)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(newStatus);
+        var owner = newOwnerId ?? OwnerId;
+        if (owner == Guid.Empty)
+            throw new ArgumentException("Owner ID cannot be empty.", nameof(newOwnerId));
+
+        return Restore(
+            Id,
+            owner,
+            Name,
+            ProjectType,
+            LocationReference,
+            newStatus.Trim(),
+            checked(Revision + 1),
+            CreatedAtUtc,
+            updatedAtUtc,
+            checked(AuthorizationVersion + 1)); // status/ownership changes always revoke prior authorization snapshots
+    }
 }

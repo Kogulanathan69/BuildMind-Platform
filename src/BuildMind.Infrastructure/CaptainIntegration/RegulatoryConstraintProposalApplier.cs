@@ -62,7 +62,7 @@ internal sealed partial class RegulatoryConstraintProposalApplier : IProposalApp
     {
         if (!KeyPattern().IsMatch(targetKey))
             return "CONSTRAINT_KEY_INVALID";
-        if (changeType == "DELETE")
+        if (changeType is "DELETE" or "RETIRE")
             return null;
         if (Encoding.UTF8.GetByteCount(payloadJson) > RegulatoryConstraintSetRecord.DocumentMaxBytes)
             return "CONSTRAINT_PAYLOAD_TOO_LARGE";
@@ -120,6 +120,7 @@ internal sealed partial class RegulatoryConstraintProposalApplier : IProposalApp
                 break;
             }
             case "DELETE":
+            case "RETIRE":
             {
                 if (existing is null || existing.Version != p.BaseVersion)
                     return ProposalApplyOutcome.Stale;
@@ -151,7 +152,12 @@ internal sealed partial class RegulatoryConstraintProposalApplier : IProposalApp
                 || doc.MaxPlotCoveragePercent is not null
                 || doc.MaxFloorAreaRatio is not null
                 || doc.MaxBuildingHeightM is not null
-                || doc.MaxFloors is not null;
+                || doc.MaxFloors is not null
+                || doc.MinPlotAreaM2 is not null
+                || doc.MinStaircaseWidthM is not null
+                || doc.MinParkingSpaces is not null
+                || doc.MinRoomAreasM2 is { Count: > 0 }
+                || doc.RequireNaturalLightingWindow is true;
             if (!hasSetback && !hasRules)
                 return null;
             if (doc.Setbacks is not null)
@@ -166,7 +172,17 @@ internal sealed partial class RegulatoryConstraintProposalApplier : IProposalApp
                 return null;
             if (doc.MaxBuildingHeightM is { } ht && (!double.IsFinite(ht) || ht <= 0 || ht > 1000))
                 return null;
+            if (doc.AssumedFloorHeightM is { } fh && (!double.IsFinite(fh) || fh <= 1.5 || fh > 10))
+                return null;
             if (doc.MaxFloors is { } fl && (fl < 1 || fl > 20))
+                return null;
+            if (doc.MinPlotAreaM2 is { } minArea && (!double.IsFinite(minArea) || minArea <= 0))
+                return null;
+            if (doc.MinStaircaseWidthM is { } stairW && (!double.IsFinite(stairW) || stairW <= 0 || stairW > 10))
+                return null;
+            if (doc.MinParkingSpaces is { } park && (park < 0 || park > 100))
+                return null;
+            if (doc.MinRoomAreasM2 is { } minRooms && minRooms.Values.Any(v => !double.IsFinite(v) || v <= 0))
                 return null;
             return doc;
         }
@@ -184,7 +200,13 @@ internal sealed partial class RegulatoryConstraintProposalApplier : IProposalApp
         double? MaxPlotCoveragePercent = null,
         double? MaxFloorAreaRatio = null,
         double? MaxBuildingHeightM = null,
+        double? AssumedFloorHeightM = null,
         int? MaxFloors = null,
+        double? MinPlotAreaM2 = null,
+        double? MinStaircaseWidthM = null,
+        int? MinParkingSpaces = null,
+        IReadOnlyDictionary<string, double>? MinRoomAreasM2 = null,
+        bool? RequireNaturalLightingWindow = null,
         IReadOnlyList<JsonElement>? Rules = null,
         bool Synthetic = false,
         string? Notes = null);

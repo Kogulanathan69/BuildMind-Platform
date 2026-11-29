@@ -1,5 +1,6 @@
 using System.Text;
 using BuildMind.Application.Abstractions.Regulations;
+using BuildMind.Application.Features.Administration;
 using BuildMind.Application.Features.Reports.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -35,7 +36,30 @@ public sealed class EvidenceCitingReportRenderer(IPreliminaryReportRenderer inne
     {
         var pdf = await inner.RenderAsync(data, cancellationToken).ConfigureAwait(false);
         var (citations, unavailable) = await RetrieveAsync(cancellationToken).ConfigureAwait(false);
-        return AppendEvidence(pdf, citations, unavailable);
+        var (constraintSets, pendingCount) = await LoadConstraintContextAsync(cancellationToken).ConfigureAwait(false);
+        return AppendEvidence(pdf, citations, unavailable, constraintSets, pendingCount);
+    }
+
+    private async Task<(IReadOnlyList<RegulatoryConstraintSetView> Sets, int PendingCandidates)> LoadConstraintContextAsync(CancellationToken token)
+    {
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var regAdmin = scope.ServiceProvider.GetService<IRegulatoryConstraintAdministration>();
+            var candidateAdmin = scope.ServiceProvider.GetService<IRegulationRuleCandidateAdministration>();
+            var sets = regAdmin is null
+                ? (IReadOnlyList<RegulatoryConstraintSetView>)[]
+                : (await regAdmin.ListAsync(token).ConfigureAwait(false)).Where(s => s.Status == "PUBLISHED").Take(10).ToArray();
+            var pending = candidateAdmin is null
+                ? 0
+                : (await candidateAdmin.ListCandidatesAsync("PENDING_REVIEW", null, null, 1, 50, token).ConfigureAwait(false)).Count;
+            return (sets, pending);
+        }
+        catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
+        {
+            logger.LogWarning("Report constraint context lookup unavailable ({Type})", e.GetType().Name);
+            return ([], 0);
+        }
     }
 
     private async Task<(IReadOnlyList<RegulationPassage> Citations, bool Unavailable)> RetrieveAsync(CancellationToken token)
@@ -62,7 +86,15 @@ public sealed class EvidenceCitingReportRenderer(IPreliminaryReportRenderer inne
     }
 
     /// <summary>Appends the evidence page(s) to an already rendered PDF.</summary>
-    public static byte[] AppendEvidence(byte[] pdf, IReadOnlyList<RegulationPassage> citations, bool unavailable)
+    public static byte[] AppendEvidence(byte[] pdf, IReadOnlyList<RegulationPassage> citations, bool unavailable) =>
+        AppendEvidence(pdf, citations, unavailable, [], 0);
+
+    internal static byte[] AppendEvidence(
+        byte[] pdf,
+        IReadOnlyList<RegulationPassage> citations,
+        bool unavailable,
+        IReadOnlyList<RegulatoryConstraintSetView> publishedSets,
+        int pendingCandidateCount)
     {
         using var input = new MemoryStream(pdf, writable: false);
         using var document = PdfReader.Open(input, PdfDocumentOpenMode.Modify);
@@ -109,6 +141,22 @@ public sealed class EvidenceCitingReportRenderer(IPreliminaryReportRenderer inne
             var excerpt = c.Excerpt.Length > 600 ? c.Excerpt[..600] + " [...]" : c.Excerpt;
             Write("     \"" + excerpt.Replace('\n', ' ') + "\"", font);
         }
+        y += 8;
+        Write("Structured constraint sets and pending review status", title);
+        if (publishedSets.Count == 0)
+        {
+            Write("No published council constraint tables applied; legalStatusVerified=false.", font);
+        }
+        else
+        {
+            foreach (var s in publishedSets)
+            {
+                var synthetic = s.Document.TryGetProperty("synthetic", out var syn) && syn.ValueKind == System.Text.Json.JsonValueKind.True;
+                Write($"- Key: {s.ConstraintKey} | Jurisdiction: {s.Jurisdiction} | Version: {s.RuleSetVersion} (rev {s.Version}) | Synthetic: {synthetic} | Source: {s.Provenance}", font);
+            }
+        }
+        if (pendingCandidateCount > 0)
+            Write($"Warning: {pendingCandidateCount} extracted rule candidate(s) remain unverified/pending expert review and were NOT activated.", font);
         graphics?.Dispose();
         using var output = new MemoryStream();
         document.Save(output, false);

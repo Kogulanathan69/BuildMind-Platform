@@ -74,7 +74,8 @@ public sealed record GenerationJob(
     Guid Id, Guid ProjectId, Guid RequestedBy, string IdempotencyKey, Guid LandRevisionId,
     Guid RequirementsRevisionId, GenerationJobStatus Status, string? Outcome, string? ReasonCode,
     string? AlgorithmVersion, string EvidenceMode, int Seed, DateTimeOffset CreatedAtUtc,
-    DateTimeOffset? CompletedAtUtc, IReadOnlyList<DiagnosticDto> Diagnostics, string? EvidencePackId = null);
+    DateTimeOffset? CompletedAtUtc, IReadOnlyList<DiagnosticDto> Diagnostics, string? EvidencePackId = null,
+    string? QueuedWorkJson = null);
 
 /// <summary>One validated alternative, persisted exactly as generated (M3 draft geometry + M6 metadata).</summary>
 public sealed record GenerationCandidate(
@@ -178,6 +179,14 @@ public interface IGenerationJobStore
     /// <summary>Protected Running/Queued -> terminal transition plus candidate inserts in one transaction.</summary>
     Task<ProtectedWriteStatus> TryCompleteAsync(GenerationJob completed, IReadOnlyList<GenerationCandidate> candidates,
         long authorizationVersion, CancellationToken cancellationToken);
+
+    /// <summary>Atomically claims the oldest Queued job from persistent storage for durable multi-instance execution.</summary>
+    Task<GenerationWorkItem?> ClaimNextQueuedAsync(string workerInstanceId, DateTimeOffset claimedAtUtc,
+        CancellationToken cancellationToken) => Task.FromResult<GenerationWorkItem?>(null);
+
+    /// <summary>Marks stale Running jobs whose lease expired as Failed without cancelling surviving Queued jobs.</summary>
+    Task<int> RecoverStaleRunningJobsAsync(string reasonCode, DateTimeOffset staleBeforeUtc, DateTimeOffset completedAtUtc,
+        CancellationToken cancellationToken) => MarkInterruptedJobsFailedAsync(reasonCode, completedAtUtc, cancellationToken);
 
     /// <summary>Marks any jobs left Queued or Running from a prior process lifetime as Failed.</summary>
     Task<int> MarkInterruptedJobsFailedAsync(string reasonCode, DateTimeOffset completedAtUtc,

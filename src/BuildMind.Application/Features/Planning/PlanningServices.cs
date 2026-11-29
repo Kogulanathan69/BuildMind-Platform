@@ -505,9 +505,18 @@ public sealed partial class GenerationService
 
         var mode = evidence.Mode(policy);
         var initialStatus = command.Async && queue is not null ? GenerationJobStatus.Queued : GenerationJobStatus.Running;
-        var startedJob = new GenerationJob(Guid.NewGuid(), projectId, actor, key, land.Id, requirement.Id,
+        var jobId = Guid.NewGuid();
+        var workItem = initialStatus == GenerationJobStatus.Queued
+            ? new GenerationWorkItem(projectId, jobId, actor, version, input,
+                mode == PlanningSchemas.EvidenceModeSynthetic, resolved?.Constraints)
+            : null;
+        var workJson = workItem is null
+            ? null
+            : System.Text.Json.JsonSerializer.Serialize(workItem,
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var startedJob = new GenerationJob(jobId, projectId, actor, key, land.Id, requirement.Id,
             initialStatus, null, null, null, mode, seed, PlanningClock.Now(time), null, [],
-            regulatory.EvidencePackId ?? resolved?.RuleSetVersion);
+            regulatory.EvidencePackId ?? resolved?.RuleSetVersion, workJson);
         switch (await jobs.TryStartAsync(startedJob, version, token).ConfigureAwait(false))
         {
             case ProtectedWriteStatus.Denied: return new(PlanningStatus.NotFound);
@@ -518,9 +527,8 @@ public sealed partial class GenerationService
 
         if (initialStatus == GenerationJobStatus.Queued)
         {
-            queue!.Enqueue(new GenerationWorkItem(projectId, startedJob.Id, actor, version, input,
-                mode == PlanningSchemas.EvidenceModeSynthetic, resolved?.Constraints));
-            return PlanningResult<GenerationJobView>.Ok(new(startedJob, []));
+            queue!.Enqueue(workItem!);
+            return PlanningResult<GenerationJobView>.Ok(new(startedJob with { QueuedWorkJson = null }, []));
         }
 
         return await ExecuteAndCompleteJobAsync(startedJob, version, input, mode == PlanningSchemas.EvidenceModeSynthetic,
@@ -564,6 +572,19 @@ public sealed partial class GenerationService
 
         var running = existing with { Status = GenerationJobStatus.Running };
         return await ExecuteAndCompleteJobAsync(running, work.AuthorizationVersion, work.Input, work.SyntheticReviewedSetbacks,
+                work.ApplicableConstraints, token)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<PlanningResult<GenerationJobView>> ExecuteClaimedAsync(GenerationWorkItem work, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        var existing = await jobs.GetAsync(work.ProjectId, work.JobId, token).ConfigureAwait(false);
+        if (existing is null) return new(PlanningStatus.NotFound);
+        if (existing.Status != GenerationJobStatus.Running)
+            return new(PlanningStatus.Conflict, new(existing, await jobs.GetCandidatesAsync(work.ProjectId, work.JobId, token).ConfigureAwait(false)));
+
+        return await ExecuteAndCompleteJobAsync(existing, work.AuthorizationVersion, work.Input, work.SyntheticReviewedSetbacks,
                 work.ApplicableConstraints, token)
             .ConfigureAwait(false);
     }

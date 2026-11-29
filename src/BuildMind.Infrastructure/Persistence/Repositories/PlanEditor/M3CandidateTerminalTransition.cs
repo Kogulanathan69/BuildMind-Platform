@@ -6,6 +6,38 @@ namespace BuildMind.Infrastructure.Persistence.Repositories.PlanEditor;
 
 internal static class M3CandidateTerminalTransition
 {
+    internal static bool TryApply(
+        CandidateApplyMutationRequest request,
+        PlanEditCandidateRecord candidate,
+        Guid revisionId,
+        DateTimeOffset authoritativeUtcNow,
+        out M3CandidateApplyPreparation? preparation)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(candidate);
+
+        if (revisionId == Guid.Empty)
+            throw new ArgumentException(
+                "Applied revision identity is required.", nameof(revisionId));
+        if (revisionId == candidate.BaseRevisionId)
+            throw new ArgumentException(
+                "Applied revision identity must differ from the base revision.",
+                nameof(revisionId));
+
+        if (!M3CandidateApplyPreparationGuard.TryPrepare(
+                request,
+                candidate,
+                authoritativeUtcNow,
+                out preparation))
+        {
+            return false;
+        }
+
+        candidate.Status = CandidatePreviewStatus.Applied;
+        candidate.AppliedRevisionId = revisionId;
+        return true;
+    }
+
     internal static bool TryReject(
         CandidateRejectMutationRequest request,
         PlanEditCandidateRecord candidate,

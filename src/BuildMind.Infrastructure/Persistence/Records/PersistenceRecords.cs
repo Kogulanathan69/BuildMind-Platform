@@ -37,6 +37,8 @@ internal sealed class UserRecord
     /// </summary>
     public long TokenVersion { get; set; } = 1;
 
+    public DateTimeOffset? EmailVerifiedAtUtc { get; set; }
+
     public DateTimeOffset CreatedAtUtc { get; set; }
 }
 

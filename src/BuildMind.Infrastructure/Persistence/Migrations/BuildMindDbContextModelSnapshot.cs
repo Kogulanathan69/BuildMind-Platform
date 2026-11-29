@@ -1403,6 +1403,65 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                     b.ToTable("reports", (string)null);
                 });
 
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.EmailOtpRecord", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("user_id");
+
+                    b.Property<Guid>("ChallengeId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("challenge_id");
+
+                    b.Property<DateTime?>("ConsumedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("consumed_at_utc");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("expires_at_utc");
+
+                    b.Property<int>("FailedAttempts")
+                        .HasColumnType("int")
+                        .HasColumnName("failed_attempts");
+
+                    b.Property<DateTime>("NextSendAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("next_send_at_utc");
+
+                    b.Property<string>("ProtectedCode")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("char(64)")
+                        .HasColumnName("protected_code")
+                        .IsFixedLength();
+
+                    b.Property<int>("ResendCount")
+                        .HasColumnType("int")
+                        .HasColumnName("resend_count");
+
+                    b.Property<int>("WindowFailedAttempts")
+                        .HasColumnType("int")
+                        .HasColumnName("window_failed_attempts");
+
+                    b.Property<DateTime>("WindowStartedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("window_started_at_utc");
+
+                    b.HasKey("UserId")
+                        .HasName("pk_email_otp_challenges");
+
+                    b.HasIndex("ChallengeId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_email_otp_challenge_id");
+
+                    b.ToTable("email_otp_challenges", (string)null);
+                });
+
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.LandRevisionRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3027,6 +3086,10 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(254)")
                         .HasColumnName("email");
 
+                    b.Property<DateTime?>("EmailVerifiedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("email_verified_at_utc");
+
                     b.Property<string>("FullName")
                         .HasMaxLength(100)
                         .HasColumnType("varchar(100)")
@@ -3379,6 +3442,16 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_reports_users_requested_by");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.EmailOtpRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithOne()
+                        .HasForeignKey("BuildMind.Infrastructure.Persistence.Records.EmailOtpRecord", "UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_email_otp_users_user_id");
                 });
 
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.LandRevisionRecord", b =>

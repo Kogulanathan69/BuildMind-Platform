@@ -29,6 +29,7 @@ from app.geometry.land.contracts import LandGeometryValidationRequest
 from app.geometry.land.routes import validate_land_geometry
 from app.internal.survey_extract import IntegrityRejected, SurveyExtractRequest
 from app.internal.survey_extract import extract as extract_survey
+from app.plans.d06.d05_comparison_bridge import D05ComparisonBridgeError, compare_candidates_payload
 from app.validation.boundary import ContractJsonError, parse_contract_json
 from app.validation.boundary import _unique_members as _unique_json_members
 
@@ -190,6 +191,24 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
         except (ContractJsonError, ValidationError, ValueError):
             raise _Rejected(422, "VALIDATION_FAILED") from None
         return edit_preview(parsed)
+
+    @application.post("/internal/v1/plans/compare")
+    async def plans_compare(request: Request):
+        raw = await raw_json(request)
+        try:
+            _json_preflight(raw)
+            doc = json.loads(raw)
+            if not isinstance(doc, dict):
+                raise ValueError("Expected JSON object.")
+            return compare_candidates_payload(
+                job_id=str(doc["jobId"]),
+                project_id=str(doc["projectId"]),
+                land_revision_id=str(doc["landRevisionId"]),
+                requirements_revision_id=str(doc["requirementsRevisionId"]),
+                alternatives=list(doc["alternatives"]),
+            )
+        except (ContractJsonError, ValidationError, KeyError, TypeError, ValueError, D05ComparisonBridgeError):
+            raise _Rejected(422, "VALIDATION_FAILED") from None
 
     application.include_router(plans_generation_router)
 

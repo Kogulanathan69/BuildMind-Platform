@@ -211,6 +211,11 @@ def assess_land_feasibility(request: LandFeasibilityRequest) -> dict:
         total_required_m2=total_required_area,
         floor_count=request.roomProgram.floorCount,
         constraints=request.applicableConstraints,
+        parking_count=sum(1 for slot in request.roomProgram.rooms if slot.roomType == "garage"),
+        room_min_areas_and_widths=[
+            (slot.roomType, slot.dimensions.minWidthM * slot.dimensions.minDepthM, min(slot.dimensions.minWidthM, slot.dimensions.minDepthM))
+            for slot in request.roomProgram.rooms
+        ],
     )
     if compliance.review_codes:
         return finish("NEEDS_REVIEW", *compliance.review_codes, footprint=footprint, land_area=land_area, buildable_area=buildable_area, ev_status="UNVERIFIED", rule_ver=ev.ruleSetVersion)

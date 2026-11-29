@@ -1570,6 +1570,80 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.M5RequirementConfirmationRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<Guid>("RevisionId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("revision_id");
+
+                    b.Property<Guid>("ConfirmationId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("confirmation_id");
+
+                    b.Property<Guid>("ConfirmedActorId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("confirmed_actor_id");
+
+                    b.Property<DateTime>("ConfirmedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("confirmed_at_utc");
+
+                    b.Property<long>("ConfirmedAuthVersion")
+                        .HasColumnType("bigint")
+                        .HasColumnName("confirmed_auth_version");
+
+                    b.Property<long>("RevisionNumber")
+                        .HasColumnType("bigint")
+                        .HasColumnName("revision_number");
+
+                    b.Property<Guid?>("RevokeOperationId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("revoke_operation_id");
+
+                    b.Property<Guid?>("RevokedActorId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("revoked_actor_id");
+
+                    b.Property<DateTime?>("RevokedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("revoked_at_utc");
+
+                    b.Property<string>("SnapshotSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("snapshot_sha256");
+
+                    b.HasKey("ProjectId", "RevisionId")
+                        .HasName("pk_requirement_confirmations");
+
+                    b.HasIndex("ConfirmationId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_requirement_confirmations_confirmation_id");
+
+                    b.HasIndex("ConfirmedActorId")
+                        .HasDatabaseName("ix_requirement_confirmations_confirmed_actor_id");
+
+                    b.HasIndex("RevokeOperationId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_requirement_confirmations_revoke_operation_id");
+
+                    b.HasIndex("RevokedActorId")
+                        .HasDatabaseName("ix_requirement_confirmations_revoked_actor_id");
+
+                    b.HasIndex("ProjectId", "RevisionId")
+                        .HasDatabaseName("ix_requirement_confirmations_project_id_revision_id");
+
+                    b.ToTable("requirement_confirmations", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_requirement_confirmations_state", "revision_number > 0 AND confirmed_auth_version > 0 AND CHAR_LENGTH(snapshot_sha256) = 64 AND ((revoked_at_utc IS NULL AND revoked_actor_id IS NULL AND revoke_operation_id IS NULL) OR (revoked_at_utc >= confirmed_at_utc AND revoked_actor_id IS NOT NULL AND revoke_operation_id IS NOT NULL AND revoked_at_utc IS NOT NULL))");
+                        });
+                });
+
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PasswordResetRecord", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -3321,6 +3395,30 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_land_revisions_projects_project_id");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.M5RequirementConfirmationRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ConfirmedActorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_requirement_confirmations_confirmed_actor_id");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("RevokedActorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_requirement_confirmations_revoked_actor_id");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.RequirementRevisionRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "RevisionId")
+                        .HasPrincipalKey("ProjectId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_requirement_confirmations_project_id_revision_id");
                 });
 
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PasswordResetRecord", b =>

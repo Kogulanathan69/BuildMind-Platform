@@ -43,7 +43,9 @@ builder.Services.AddRegulationRetrievalFeature(builder.Configuration, m1AuthEnab
 
 // Captain local-integration profile: OFF unless CaptainIntegration:Enabled; Development only; requires M1 auth.
 // Registers implemented-but-unactivated features for local verification. Production activation is NOT approved.
-builder.AddCaptainLocalIntegration(m1AuthEnabled);
+var captainEnabled = builder.AddCaptainLocalIntegration(m1AuthEnabled);
+if (builder.Configuration.GetValue<bool>(BuildMind.Infrastructure.CaptainIntegration.M5RuntimeRegistration.EnabledKey) && !captainEnabled)
+    throw new InvalidOperationException("M5 runtime authority requires the authenticated Captain integration profile.");
 
 // C7 (proposed): OpenAPI document and Swagger UI, Development only. Bearer scheme only when authentication is enabled.
 builder.AddBuildMindDevelopmentSwagger(bearerAuthenticationEnabled: m1AuthEnabled);

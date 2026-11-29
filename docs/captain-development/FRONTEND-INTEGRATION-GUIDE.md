@@ -2,7 +2,7 @@
 
 Audience: the Angular client team. Scope: the local Development stack only. **Production is NO-GO**; no production URL, origin or credential exists, and nothing here approves one.
 
-- **Contract source:** `openapi.captain-dev.json` (142 operations, exported from the running API and enriched with live-observed response schemas) and the generated TypeScript declarations `contracts/buildmind-api.d.ts` (`ApiOperations["METHOD /path"]` gives path, query, body and response types; strict-tsc clean). Per-operation live evidence is in FINAL-API-ACCEPTANCE-MATRIX.md. Do not hand-edit; regenerate with `tools/captain/openapi_enrich.py` and `openapi_to_ts.py`.
+- **Contract source:** `openapi.captain-dev.json` (153 operations across 131 paths, exported from the running API and enriched with live-observed response schemas) and the generated TypeScript declarations `contracts/buildmind-api.d.ts` (`ApiOperations["METHOD /path"]` gives path, query, body and response types; strict-tsc clean). Per-operation live evidence is in FINAL-API-ACCEPTANCE-MATRIX.md. Do not hand-edit; regenerate with `tools/captain/openapi_enrich.py` and `openapi_to_ts.py`.
 - **Route status:** see MASTER-API-ENDPOINT-MATRIX.md.
 
 ## 1. Base URL, transport and CORS

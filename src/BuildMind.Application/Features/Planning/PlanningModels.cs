@@ -128,6 +128,10 @@ public interface IGenerationJobStore
     /// <summary>Protected Running/Queued -> terminal transition plus candidate inserts in one transaction.</summary>
     Task<ProtectedWriteStatus> TryCompleteAsync(GenerationJob completed, IReadOnlyList<GenerationCandidate> candidates,
         long authorizationVersion, CancellationToken cancellationToken);
+
+    /// <summary>Marks any jobs left Queued or Running from a prior process lifetime as Failed.</summary>
+    Task<int> MarkInterruptedJobsFailedAsync(string reasonCode, DateTimeOffset completedAtUtc,
+        CancellationToken cancellationToken) => Task.FromResult(0);
 }
 
 /// <summary>Private Python service (fail closed). Failures throw DependencyFailureException.</summary>

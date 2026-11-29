@@ -256,6 +256,52 @@ public sealed class PlanningServiceTests
         Assert.Equal(3, executed.Value.Candidates.Count);
     }
 
+    [Fact]
+    public void ResolveExpectedRoomCounts_includes_additional_spaces_consistently()
+    {
+        var policy = new GenerationPolicy("syn-v2", "DEVELOPMENT ONLY", new Dictionary<string, RoomDimensionsDto>
+        {
+            ["bedroom"] = new() { MinWidthM = 3.0, MinDepthM = 3.0 },
+            ["livingRoom"] = new() { MinWidthM = 4.0, MinDepthM = 3.0 },
+            ["kitchen"] = new() { MinWidthM = 2.5, MinDepthM = 2.5 },
+            ["bathroom"] = new() { MinWidthM = 2.0, MinDepthM = 2.0 },
+            ["diningRoom"] = new() { MinWidthM = 3.0, MinDepthM = 2.8 },
+            ["veranda"] = new() { MinWidthM = 3.0, MinDepthM = 1.5 },
+            ["staircase"] = new() { MinWidthM = 2.4, MinDepthM = 2.4 },
+        }, PlanningSchemas.EvidenceModeSynthetic, 1.0, "syn-1");
+        var requirement = new RequirementRevision(Guid.NewGuid(), Project, 1, "requirements/1", GenerationSchemas.ResidentialRoomCatalogue,
+            new RequirementContent(2,
+                [new RoomCount("bedroom", 2), new RoomCount("livingRoom", 1), new RoomCount("kitchen", 1), new RoomCount("bathroom", 1)],
+                [new AdditionalSpaceSelection("veranda", null), new AdditionalSpaceSelection("diningRoom", null)]),
+            DateTimeOffset.UtcNow);
+
+        var counts = PlanSaveService.ResolveExpectedRoomCounts(requirement, policy);
+        Assert.Equal(2, counts["bedroom"]);
+        Assert.Equal(1, counts["veranda"]);
+        Assert.Equal(1, counts["diningRoom"]);
+        Assert.False(counts.ContainsKey("staircase"));
+    }
+
+    [Fact]
+    public async Task Queued_job_unexpected_exception_marks_job_failed_instead_of_leaving_running()
+    {
+        var harness = new Harness();
+        harness.Compute.Failure = new InvalidOperationException("Unexpected internal failure");
+        var queuedList = new List<GenerationWorkItem>();
+        var queue = new CapturingQueue(queuedList);
+        var asyncService = new GenerationService(harness.Access, harness.Lands, harness.Requirements, harness.Policies,
+            new PolicyRegulatoryEvidenceProvider(), harness.Jobs, harness.Compute, TimeProvider.System, queue);
+
+        var queued = await asyncService.StartAsync(Project, harness.Command("key-async-err") with { Async = true }, default);
+        Assert.Equal(GenerationJobStatus.Queued, queued.Value!.Job.Status);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => asyncService.ExecuteQueuedAsync(queuedList[0], default));
+        var stored = await harness.Jobs.GetAsync(Project, queued.Value.Job.Id, default);
+        Assert.NotNull(stored);
+        Assert.Equal(GenerationJobStatus.Failed, stored!.Status);
+        Assert.Equal("GENERATION_EXECUTION_FAILED", stored.ReasonCode);
+    }
+
     private sealed class CapturingQueue(List<GenerationWorkItem> items) : IGenerationJobQueue
     {
         public void Enqueue(GenerationWorkItem item) => items.Add(item);

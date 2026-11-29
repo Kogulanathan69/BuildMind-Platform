@@ -98,8 +98,64 @@ def languages() -> str:
     return _languages_cache
 
 
+def _webp_dimensions(content: bytes) -> tuple[int, int]:
+    if len(content) < 30 or content[:4] != b"RIFF" or content[8:12] != b"WEBP":
+        raise OcrFailed("Image header is invalid.")
+    chunk = content[12:16]
+    if chunk == b"VP8X" and len(content) >= 30:
+        w = 1 + int.from_bytes(content[24:27], "little")
+        h = 1 + int.from_bytes(content[27:30], "little")
+        return w, h
+    if chunk == b"VP8 " and len(content) >= 30:
+        if content[23:26] != b"\x9d\x01\x2a":
+            raise OcrFailed("Image header is invalid.")
+        w, h = struct.unpack("<HH", content[26:30])
+        return w & 0x3FFF, h & 0x3FFF
+    if chunk == b"VP8L" and len(content) >= 25:
+        if content[20] != 0x2F:
+            raise OcrFailed("Image header is invalid.")
+        bits = int.from_bytes(content[21:25], "little")
+        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+    raise OcrFailed("Image header is invalid.")
+
+
+def _tiff_dimensions(content: bytes) -> tuple[int, int]:
+    if len(content) < 8:
+        raise OcrFailed("Image header is invalid.")
+    if content[:4] == b"II*\x00":
+        endian = "<"
+    elif content[:4] == b"MM\x00*":
+        endian = ">"
+    else:
+        raise OcrFailed("Image header is invalid.")
+    ifd_offset = struct.unpack(endian + "I", content[4:8])[0]
+    if ifd_offset + 2 > len(content):
+        raise OcrFailed("Image header is invalid.")
+    count = struct.unpack(endian + "H", content[ifd_offset:ifd_offset + 2])[0]
+    width = height = None
+    for idx in range(min(count, 256)):
+        entry = ifd_offset + 2 + idx * 12
+        if entry + 12 > len(content):
+            break
+        tag, field_type, num_values = struct.unpack(endian + "HHI", content[entry:entry + 8])
+        if tag in (256, 257) and num_values == 1:
+            if field_type == 3:
+                val = struct.unpack(endian + "H", content[entry + 8:entry + 10])[0]
+            elif field_type == 4:
+                val = struct.unpack(endian + "I", content[entry + 8:entry + 12])[0]
+            else:
+                continue
+            if tag == 256:
+                width = val
+            else:
+                height = val
+            if width is not None and height is not None:
+                return width, height
+    raise OcrFailed("Image header is invalid.")
+
+
 def image_dimensions(content: bytes, media_type: str) -> tuple[int, int]:
-    """Width and height from the PNG IHDR or the first JPEG SOF marker, without decoding pixel data."""
+    """Width and height from image headers (PNG/JPEG/TIFF/WebP), without decoding pixel data."""
     if media_type == "image/png":
         if len(content) < 24 or content[:8] != b"\x89PNG\r\n\x1a\n" or content[12:16] != b"IHDR":
             raise OcrFailed("Image header is invalid.")
@@ -121,6 +177,10 @@ def image_dimensions(content: bytes, media_type: str) -> tuple[int, int]:
                 return width, height
             i += 2 + length
         raise OcrFailed("Image header is invalid.")
+    if media_type == "image/tiff":
+        return _tiff_dimensions(content)
+    if media_type == "image/webp":
+        return _webp_dimensions(content)
     raise OcrFailed("Unsupported media type for OCR.")
 
 
@@ -145,9 +205,15 @@ def ocr_pages(content: bytes, media_type: str) -> tuple[PageText, ...]:
         raise OcrUnavailable("Local OCR is not installed.")
     with tempfile.TemporaryDirectory(prefix="bm-ocr-") as work:
         os.chmod(work, 0o700)
-        if media_type in ("image/png", "image/jpeg"):
+        image_extensions = {
+            "image/png": "page.png",
+            "image/jpeg": "page.jpg",
+            "image/tiff": "page.tif",
+            "image/webp": "page.webp",
+        }
+        if media_type in image_extensions:
             check_image_limits(content, media_type)
-            source = os.path.join(work, "page.png" if media_type == "image/png" else "page.jpg")
+            source = os.path.join(work, image_extensions[media_type])
             with open(source, "wb") as handle:
                 handle.write(content)
             return (PageText(page_number=1, text=_tesseract(source, work)),)

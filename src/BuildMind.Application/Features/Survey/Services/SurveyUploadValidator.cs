@@ -10,7 +10,9 @@ public sealed class SurveyUploadValidator
     [
         "application/pdf",
         "image/jpeg",
-        "image/png"
+        "image/png",
+        "image/tiff",
+        "image/webp"
     ];
 
     public async Task<string?> ValidateAsync(
@@ -42,7 +44,7 @@ public sealed class SurveyUploadValidator
 
         try
         {
-            byte[] header = new byte[8];
+            byte[] header = new byte[12];
             int totalRead = 0;
 
             while (totalRead < header.Length)
@@ -72,6 +74,16 @@ public sealed class SurveyUploadValidator
                 "image/png" when totalRead >= 8 &&
                     header.AsSpan(0, 8).SequenceEqual(
                         new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A })
+                    => null,
+
+                "image/tiff" when totalRead >= 4 &&
+                    ((header[0] == (byte)'I' && header[1] == (byte)'I' && header[2] == 0x2A && header[3] == 0x00) ||
+                     (header[0] == (byte)'M' && header[1] == (byte)'M' && header[2] == 0x00 && header[3] == 0x2A))
+                    => null,
+
+                "image/webp" when totalRead >= 12 &&
+                    Encoding.ASCII.GetString(header, 0, 4) == "RIFF" &&
+                    Encoding.ASCII.GetString(header, 8, 4) == "WEBP"
                     => null,
 
                 _ => "FILE_SIGNATURE_MISMATCH"

@@ -47,12 +47,11 @@ internal sealed class FileGenerationPolicyProvider(IConfiguration configuration)
     private static GenerationPolicy? Validate(PolicyDocument d)
     {
         if (string.IsNullOrWhiteSpace(d.Version) || string.IsNullOrWhiteSpace(d.Label) || d.RoomDimensions is null
-            || d.RoomDimensions.Count is 0 or > 4 || string.IsNullOrWhiteSpace(d.EvidenceMode))
+            || d.RoomDimensions.Count is 0 or > 12 || string.IsNullOrWhiteSpace(d.EvidenceMode))
             return null;
-        var supported = new[] { GenerationRoomTypes.Bedroom, GenerationRoomTypes.LivingRoom, GenerationRoomTypes.Kitchen, GenerationRoomTypes.Bathroom };
         foreach (var (type, size) in d.RoomDimensions)
         {
-            if (!supported.Contains(type, StringComparer.Ordinal) || size is null
+            if (!GenerationRoomTypes.Extended.Contains(type) || size is null
                 || !(size.MinWidthM is > 0 and < 100) || !(size.MinDepthM is > 0 and < 100)
                 || !double.IsFinite(size.MinWidthM) || !double.IsFinite(size.MinDepthM))
                 return null;

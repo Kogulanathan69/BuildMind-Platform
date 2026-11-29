@@ -130,6 +130,10 @@ public static class CaptainIntegrationInfrastructure
         services.TryAddScoped<INotificationStore, MySqlNotificationStore>();
         services.TryAddScoped<IOutboxDispatcher, MySqlOutboxDispatcher>();
         services.AddScoped<IProposalApplier, SystemPolicyProposalApplier>();
+        services.AddScoped<IProposalApplier, RegulatoryConstraintProposalApplier>();
+        services.TryAddScoped<IRegulatoryConstraintAdministration, MySqlRegulatoryConstraintReader>();
+        services.Replace(ServiceDescriptor.Scoped<BuildMind.Application.Features.Projects.Services.IProjectIdempotencyStore, MySqlProjectIdempotencyStore>());
+        services.TryAddSingleton<ISurveyMalwareScanner, SignatureSurveyMalwareScanner>();
         services.TryAddSingleton<SmtpEmailSender>();
         services.TryAddSingleton<ISystemEmailSender>(p => p.GetRequiredService<SmtpEmailSender>());
         services.TryAddScoped<BuildMind.Application.Features.Auth.Abstractions.IPasswordResetTokenProvider,

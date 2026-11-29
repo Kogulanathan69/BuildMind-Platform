@@ -108,3 +108,38 @@ wsl -d Ubuntu-24.04 --exec bash tools/portable/start.sh
 - **Local Email Capture (Mailpit):** `http://localhost:8027`
 - **Route Check:** `wsl -d Ubuntu-24.04 --exec python3 tools/portable/verify-api-routes.py`
 - **Stop Stack (preserving DB & file volumes):** `wsl -d Ubuntu-24.04 --exec bash tools/portable/stop.sh`
+
+---
+
+## 7. Post-Integration Second Brain Gap Closure (Batches 1–3)
+
+Added on `feature/fasttrack-backend-integration` (`BuildMindDbContext` migration #21: `20261128180803_AddRegulatoryConstraintsAndProjectIdempotency`):
+
+- **Batch 1A & 3A — Extended Rooms, Multi-Floor Generation (`1..3`), & Standalone Feasibility (`FR06`):**
+  - Added `GenerationSchemas.ResidentialRoomCatalogue = "residential-v2"` (`docs/captain-development/samples/generation-policy.residential-v2.json`, `requirement-catalogue.residential-v2.json`) supporting 8 extended room types (`diningRoom`, `study`, `utility`, `veranda`, `garage`, `storeRoom`, `balcony`, `staircase`) plus core 4, `additionalSpaces` mapping, and `floorCount` `1..3` while preserving strict `"synthetic-fixture-v1"` / `"captain-generation-run/1"` M6 contracts.
+  - Added `POST /api/v1/projects/{projectId}/feasibility` (`AssessProjectFeasibility` -> `POST /internal/v1/land/feasibility`), Python `"captain-generation-run/2"` multi-floor generator (`python-services/app/internal/generation.py`, `openings.py`), and multi-floor validation (`plan_validation.py`).
+- **Batch 1B — Project Pagination & Idempotent Create (`FR02`):**
+  - Added bounded `offset`/`limit` pagination with `X-Pagination-Offset`, `X-Pagination-Limit`, `X-Pagination-Total`, `X-Pagination-Has-More` headers on `GET /api/v1/projects`.
+  - Added optional `Idempotency-Key` support (`201`/`200` replay, `409` conflict on payload mismatch) backed by `IProjectIdempotencyStore` (`InMemoryProjectIdempotencyStore` / `MySqlProjectIdempotencyStore` on `project_idempotency_keys`).
+- **Batch 2A — Shared-Wall Neighbor Policy (`D309`):**
+  - Added optional `neighborPolicy` (`"reject"` default preserving strict M3 behavior, or `"adjustAdjacent"`) on `MoveRoom` / `ResizeRoom` commands (`engine.py`, `commands.py`, `PlanEditPayloadValidator.cs`, `MutationFingerprintProfileV1.cs`).
+- **Batch 2B — Async `202 Accepted` Generation Queue & Background Worker:**
+  - Added `IGenerationJobQueue` (`ChannelGenerationJobQueue`) and `GenerationJobHostedService` (`generation-worker`) supporting `POST /api/v1/projects/{projectId}/generation-jobs` with `?async=true` or `Prefer: respond-async` (`202 Accepted` + `Location` header, `Queued -> Running -> Completed/Failed`).
+- **Batch 2C — Admin `REGULATORY_CONSTRAINTS` Proposal Applier:**
+  - Added `RegulatoryConstraintProposalApplier` (`TargetType = "REGULATORY_CONSTRAINTS"`), `IRegulatoryConstraintAdministration` (`MySqlRegulatoryConstraintReader`), `regulatory_constraint_sets` table (migration #21), and `/admin/regulatory-constraints`, `/staff/regulatory-constraints` endpoints. Still requires approved human-reviewed Sri Lankan rules before claiming real council compliance (`STEP 8B` stays ON HOLD).
+- **Batch 3B & 3C — Customer Regulatory Assistant (`FR12`), Survey Malware Scan & Docs Sync:**
+  - Added `POST /api/v1/regulations/assistant` grounded extractive response with strict citations and `legalStatusVerified: false` (`RegulationRetrievalEndpointModule.cs`).
+  - Added `ISurveyMalwareScanner` (`SignatureSurveyMalwareScanner`) blocking EICAR, executable binaries, script tags, and active PDF JS/Launch/EmbeddedFile payloads in `SurveyUploadService`.
+  - Updated `docs/captain-development/KNOWN-BLOCKERS.md` to align with fail-closed / `rule-based-local` / `openai-compatible` AI adapter state.
+
+### Updated Post-Batch Verification Evidence
+- `dotnet build BuildMind.sln -c Release`: **0 Warning(s), 0 Error(s)** (`dotnet ef migrations has-pending-model-changes`: clean).
+- `BuildMind.Application.ContractTests`: **519 passed, 0 failed**.
+- `BuildMind.Application.UnitTests`: **307 passed, 0 failed, 0 skipped**.
+- `BuildMind.Infrastructure.Tests`: **1,589 passed, 0 failed, 0 skipped**.
+- `BuildMind.Requirements.Tests`: **628 passed, 0 failed, 0 skipped**.
+- `BuildMind.Workflow.Tests`: **200 passed, 0 failed, 0 skipped**.
+- `BuildMind.Reports.Tests`: **204 passed, 0 failed, 1 skipped** (`IndependentParserVerifiesExactSyntheticReport` skipped without PDF QA env).
+- `python-services` pytest: **1,254 passed, 0 failed, 0 skipped**.
+- `rag-service` pytest: **238 passed, 0 failed, 0 skipped**.
+- Targeted live MySQL 8.4 + loopback service runs (`BuildMind.Persistence.IntegrationTests`): `RagConstraintAcceptanceTests` + `BuildMindMigrationTests` (`M01`–`M07` up to 21 migrations) + `RequirementMutationMigrationLiveTests` (**20/20 passed**, `0` leftover DBs); `AdministrationMySqlTests` + `ProjectLifecycleMySqlTests` + `PythonLiveSmokeTests` + `RagLiveSmokeTests` + `ReadinessLiveTests` (**14/14 passed**, `0` leftover DBs); `FeaturePersistenceTests` + `ArchitectReviewRequestMySqlTests` + `PlanEditCandidateMySqlTests` + `PlanRevisionSchemaTests` + `ProjectAuthorizationLiveTests` + `SessionSecurityLiveTests` + `SurveyExtractionAttemptMySqlTests` + `ExactPlanValidationLiveTests` + `M1MutationSessionGuardLiveTests` (**42/42 passed**, `0` leftover DBs).

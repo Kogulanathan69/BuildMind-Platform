@@ -10,13 +10,14 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
-from pydantic import ValidationError
+from pydantic import Field, RootModel, ValidationError
 
+from typing import Annotated, Union
 from app.internal.auth import AUTH_HEADER, REQUIRED_WITHOUT_TOKENS, InternalAuth
-from app.internal.generation import GenerationRunRequest, run_generation
+from app.internal.generation import ExtendedGenerationRunRequest, GenerationRunRequest, run_generation
 from app.plans.generation.routes import router as plans_generation_router
 from app.internal.land import DependencyUnavailable as LandDependencyUnavailable
-from app.internal.land import LandValidationRequest, validate_land
+from app.internal.land import LandFeasibilityRequest, LandValidationRequest, assess_land_feasibility, validate_land
 from app.internal.plan_validation import DependencyUnavailable as PlanDependencyUnavailable
 from app.internal.plan_edit import parse_request as parse_edit_preview
 from app.internal.plan_edit import preview as edit_preview
@@ -42,6 +43,11 @@ SURVEY_MAX_BODY_BYTES = 9 * 1024 * 1024
 # Reserve an additional 2 MiB for request metadata.
 EXACT_PLAN_VALIDATE_PATH = "/internal/v2/plans/validate"
 EXACT_PLAN_MAX_BODY_BYTES = 8 * 1024 * 1024
+
+
+GenerationRunEnvelope = RootModel[
+    Annotated[Union[GenerationRunRequest, ExtendedGenerationRunRequest], Field(discriminator="schemaVersion")]
+]
 
 
 def _limit(path: str) -> int:
@@ -137,6 +143,10 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
     async def land_validate(request: Request):
         return validate_land(await body(request, LandValidationRequest))
 
+    @application.post("/internal/v1/land/feasibility")
+    async def land_feasibility(request: Request):
+        return assess_land_feasibility(await body(request, LandFeasibilityRequest))
+
     @application.post("/internal/v1/land/frame")
     async def land_frame(request: Request):
         parsed = await body(request, LandFrameRequest)
@@ -148,7 +158,7 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
 
     @application.post("/internal/v1/generation/run")
     async def generation_run(request: Request):
-        return run_generation(await body(request, GenerationRunRequest))
+        return run_generation((await body(request, GenerationRunEnvelope)).root)
 
     @application.post("/internal/v1/plans/validate")
     async def plan_validate(request: Request):

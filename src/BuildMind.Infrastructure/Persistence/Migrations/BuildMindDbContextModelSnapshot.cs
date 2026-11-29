@@ -494,6 +494,80 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                     b.ToTable("principal_roles", (string)null);
                 });
 
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Administration.RegulatoryConstraintSetRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("ApprovedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("approved_at_utc");
+
+                    b.Property<Guid>("ApprovedBy")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("approved_by");
+
+                    b.Property<string>("ConstraintKey")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("varchar(128)")
+                        .HasColumnName("constraint_key");
+
+                    b.Property<string>("DocumentJson")
+                        .IsRequired()
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("document_json");
+
+                    b.Property<string>("Jurisdiction")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("jurisdiction");
+
+                    b.Property<string>("Provenance")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("provenance");
+
+                    b.Property<string>("RuleSetVersion")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("varchar(128)")
+                        .HasColumnName("rule_set_version");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_regulatory_constraint_sets");
+
+                    b.HasIndex("ApprovedBy")
+                        .HasDatabaseName("ix_regulatory_constraint_sets_approved_by");
+
+                    b.HasIndex("ConstraintKey")
+                        .IsUnique()
+                        .HasDatabaseName("ux_regulatory_constraint_sets_key");
+
+                    b.HasIndex("Jurisdiction")
+                        .HasDatabaseName("ix_regulatory_constraint_sets_jurisdiction");
+
+                    b.ToTable("regulatory_constraint_sets", (string)null);
+                });
+
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Administration.RequirementCatalogueVersionRecord", b =>
                 {
                     b.Property<string>("Version")
@@ -1059,6 +1133,173 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_reports_project_requested");
 
                     b.ToTable("reports", (string)null);
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.LandRevisionRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("id");
+
+                    b.Property<double>("AreaM2")
+                        .HasColumnType("double")
+                        .HasColumnName("area_m2");
+
+                    b.Property<string>("BoundaryGeometryJson")
+                        .IsRequired()
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("boundary_geometry_json")
+                        .HasAnnotation("MySQL:Charset", "utf8mb4");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("created_by");
+
+                    b.Property<int>("EdgeCount")
+                        .HasColumnType("int")
+                        .HasColumnName("edge_count");
+
+                    b.Property<string>("FrameJson")
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("frame_json");
+
+                    b.Property<string>("GeometryDigest")
+                        .HasMaxLength(64)
+                        .HasColumnType("char(64)")
+                        .HasColumnName("geometry_digest")
+                        .IsFixedLength();
+
+                    b.Property<byte[]>("GeometryHash")
+                        .IsRequired()
+                        .HasColumnType("varbinary(32)")
+                        .HasColumnName("geometry_hash");
+
+                    b.Property<string>("GeometrySchemaVersion")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("geometry_schema_version");
+
+                    b.Property<string>("LandJson")
+                        .IsRequired()
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("land_json")
+                        .HasAnnotation("MySQL:Charset", "utf8mb4");
+
+                    b.Property<double?>("LocationLatitude")
+                        .HasColumnType("double")
+                        .HasColumnName("location_latitude");
+
+                    b.Property<string>("LocationLocalityId")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("location_locality_id");
+
+                    b.Property<string>("LocationLocalityName")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("location_locality_name");
+
+                    b.Property<double?>("LocationLongitude")
+                        .HasColumnType("double")
+                        .HasColumnName("location_longitude");
+
+                    b.Property<string>("LocationSource")
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("location_source");
+
+                    b.Property<string>("LocationVerificationProvider")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("location_verification_provider");
+
+                    b.Property<string>("LocationVerificationStatus")
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("location_verification_status");
+
+                    b.Property<DateTime?>("LocationVerifiedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("location_verified_at_utc");
+
+                    b.Property<double?>("PerimeterM")
+                        .HasColumnType("double")
+                        .HasColumnName("perimeter_m");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<double?>("ReportedAreaM2")
+                        .HasColumnType("double")
+                        .HasColumnName("reported_area_m2");
+
+                    b.Property<double?>("ReportedAreaOriginalValue")
+                        .HasColumnType("double")
+                        .HasColumnName("reported_area_original_value");
+
+                    b.Property<string>("ReportedAreaReviewStatus")
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("reported_area_review_status");
+
+                    b.Property<Guid?>("ReportedAreaSourceFileId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("reported_area_source_file_id");
+
+                    b.Property<int?>("ReportedAreaSourcePageNumber")
+                        .HasColumnType("int")
+                        .HasColumnName("reported_area_source_page_number");
+
+                    b.Property<string>("ReportedAreaSourceReferenceText")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("reported_area_source_reference_text");
+
+                    b.Property<string>("ReportedAreaUnit")
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("reported_area_unit");
+
+                    b.Property<long>("RevisionNumber")
+                        .HasColumnType("bigint")
+                        .HasColumnName("revision_number");
+
+                    b.Property<Guid?>("SurveyId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("survey_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_land_revisions");
+
+                    b.HasIndex("CreatedBy")
+                        .HasDatabaseName("ix_land_revisions_created_by");
+
+                    b.HasIndex("ProjectId", "RevisionNumber")
+                        .IsUnique()
+                        .HasDatabaseName("ux_land_revisions_project_id_revision_number");
+
+                    b.ToTable("land_revisions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_land_revisions_area", "area_m2 > 0 AND (perimeter_m IS NULL OR perimeter_m > 0)");
+
+                            t.HasCheckConstraint("ck_land_revisions_edge_count", "edge_count >= 3");
+
+                            t.HasCheckConstraint("ck_land_revisions_geometry_hash_size", "OCTET_LENGTH(geometry_hash) = 32");
+
+                            t.HasCheckConstraint("ck_land_revisions_geometry_json_valid", "JSON_VALID(boundary_geometry_json)");
+
+                            t.HasCheckConstraint("ck_land_revisions_location", "(\r\n    location_locality_id IS NULL\r\n    AND location_locality_name IS NULL\r\n    AND location_latitude IS NULL\r\n    AND location_longitude IS NULL\r\n    AND location_source IS NULL\r\n    AND location_verification_status IS NULL\r\n    AND location_verification_provider IS NULL\r\n    AND location_verified_at_utc IS NULL\r\n)\r\nOR\r\n(\r\n    location_locality_name IS NOT NULL\r\n    AND CHAR_LENGTH(TRIM(location_locality_name)) BETWEEN 1 AND 200\r\n    AND (\r\n        location_locality_id IS NULL\r\n        OR CHAR_LENGTH(TRIM(location_locality_id)) BETWEEN 1 AND 100\r\n    )\r\n    AND location_source IS NOT NULL\r\n    AND location_source IN ('UserSelected', 'SurveyDocument', 'GeocodingProvider')\r\n    AND location_verification_status IS NOT NULL\r\n    AND location_verification_status IN ('NotVerified', 'Verified')\r\n    AND (\r\n        (location_latitude IS NULL AND location_longitude IS NULL)\r\n        OR\r\n        (\r\n            location_latitude IS NOT NULL\r\n            AND location_longitude IS NOT NULL\r\n            AND location_latitude BETWEEN -90 AND 90\r\n            AND location_longitude BETWEEN -180 AND 180\r\n        )\r\n    )\r\n    AND (\r\n        (\r\n            location_verification_status = 'NotVerified'\r\n            AND location_verification_provider IS NULL\r\n            AND location_verified_at_utc IS NULL\r\n        )\r\n        OR\r\n        (\r\n            location_verification_status = 'Verified'\r\n            AND location_source = 'GeocodingProvider'\r\n            AND location_verification_provider IS NOT NULL\r\n            AND CHAR_LENGTH(TRIM(location_verification_provider)) BETWEEN 1 AND 100\r\n            AND location_verified_at_utc IS NOT NULL\r\n        )\r\n    )\r\n)");
+
+                            t.HasCheckConstraint("ck_land_revisions_reported_area", "(\r\n    reported_area_original_value IS NULL\r\n    AND reported_area_unit IS NULL\r\n    AND reported_area_m2 IS NULL\r\n    AND reported_area_source_file_id IS NULL\r\n    AND reported_area_source_page_number IS NULL\r\n    AND reported_area_source_reference_text IS NULL\r\n    AND reported_area_review_status IS NULL\r\n)\r\nOR\r\n(\r\n    reported_area_original_value IS NOT NULL\r\n    AND reported_area_original_value > 0\r\n    AND reported_area_unit IS NOT NULL\r\n    AND reported_area_unit IN ('M2', 'FT2', 'Unknown')\r\n    AND reported_area_source_file_id IS NOT NULL\r\n    AND reported_area_review_status IS NOT NULL\r\n    AND reported_area_review_status IN\r\n        ('Unreviewed', 'ManualReviewRequired', 'ManuallyReviewed')\r\n    AND (\r\n        (\r\n            reported_area_unit = 'Unknown'\r\n            AND reported_area_m2 IS NULL\r\n        )\r\n        OR\r\n        (\r\n            reported_area_unit IN ('M2', 'FT2')\r\n            AND reported_area_m2 IS NOT NULL\r\n            AND reported_area_m2 > 0\r\n        )\r\n    )\r\n    AND (\r\n        reported_area_source_page_number IS NULL\r\n        OR reported_area_source_page_number > 0\r\n    )\r\n)");
+
+                            t.HasCheckConstraint("ck_land_revisions_revision_number", "revision_number > 0");
+                        });
                 });
 
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PasswordResetRecord", b =>
@@ -1744,173 +1985,6 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                     b.ToTable("land_edge_roles", (string)null);
                 });
 
-            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.LandRevisionRecord", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("char(36)")
-                        .HasColumnName("id");
-
-                    b.Property<double>("AreaM2")
-                        .HasColumnType("double")
-                        .HasColumnName("area_m2");
-
-                    b.Property<string>("BoundaryGeometryJson")
-                        .IsRequired()
-                        .HasColumnType("mediumtext")
-                        .HasColumnName("boundary_geometry_json")
-                        .HasAnnotation("MySQL:Charset", "utf8mb4");
-
-                    b.Property<DateTime>("CreatedAtUtc")
-                        .HasColumnType("datetime(6)")
-                        .HasColumnName("created_at_utc");
-
-                    b.Property<Guid?>("CreatedBy")
-                        .HasColumnType("char(36)")
-                        .HasColumnName("created_by");
-
-                    b.Property<int>("EdgeCount")
-                        .HasColumnType("int")
-                        .HasColumnName("edge_count");
-
-                    b.Property<string>("FrameJson")
-                        .HasColumnType("mediumtext")
-                        .HasColumnName("frame_json");
-
-                    b.Property<byte[]>("GeometryHash")
-                        .IsRequired()
-                        .HasColumnType("varbinary(32)")
-                        .HasColumnName("geometry_hash");
-
-                    b.Property<string>("GeometrySchemaVersion")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("varchar(64)")
-                        .HasColumnName("geometry_schema_version");
-
-                    b.Property<string>("GeometryDigest")
-                        .HasMaxLength(64)
-                        .HasColumnType("char(64)")
-                        .HasColumnName("geometry_digest")
-                        .IsFixedLength();
-
-                    b.Property<string>("LandJson")
-                        .IsRequired()
-                        .HasColumnType("mediumtext")
-                        .HasColumnName("land_json")
-                        .HasAnnotation("MySQL:Charset", "utf8mb4");
-
-                    b.Property<double?>("LocationLatitude")
-                        .HasColumnType("double")
-                        .HasColumnName("location_latitude");
-
-                    b.Property<string>("LocationLocalityId")
-                        .HasMaxLength(100)
-                        .HasColumnType("varchar(100)")
-                        .HasColumnName("location_locality_id");
-
-                    b.Property<string>("LocationLocalityName")
-                        .HasMaxLength(200)
-                        .HasColumnType("varchar(200)")
-                        .HasColumnName("location_locality_name");
-
-                    b.Property<double?>("LocationLongitude")
-                        .HasColumnType("double")
-                        .HasColumnName("location_longitude");
-
-                    b.Property<string>("LocationSource")
-                        .HasMaxLength(32)
-                        .HasColumnType("varchar(32)")
-                        .HasColumnName("location_source");
-
-                    b.Property<string>("LocationVerificationProvider")
-                        .HasMaxLength(100)
-                        .HasColumnType("varchar(100)")
-                        .HasColumnName("location_verification_provider");
-
-                    b.Property<string>("LocationVerificationStatus")
-                        .HasMaxLength(32)
-                        .HasColumnType("varchar(32)")
-                        .HasColumnName("location_verification_status");
-
-                    b.Property<DateTime?>("LocationVerifiedAtUtc")
-                        .HasColumnType("datetime(6)")
-                        .HasColumnName("location_verified_at_utc");
-
-                    b.Property<double?>("PerimeterM")
-                        .HasColumnType("double")
-                        .HasColumnName("perimeter_m");
-
-                    b.Property<Guid>("ProjectId")
-                        .HasColumnType("char(36)")
-                        .HasColumnName("project_id");
-
-                    b.Property<double?>("ReportedAreaM2")
-                        .HasColumnType("double")
-                        .HasColumnName("reported_area_m2");
-
-                    b.Property<double?>("ReportedAreaOriginalValue")
-                        .HasColumnType("double")
-                        .HasColumnName("reported_area_original_value");
-
-                    b.Property<string>("ReportedAreaReviewStatus")
-                        .HasMaxLength(32)
-                        .HasColumnType("varchar(32)")
-                        .HasColumnName("reported_area_review_status");
-
-                    b.Property<Guid?>("ReportedAreaSourceFileId")
-                        .HasColumnType("char(36)")
-                        .HasColumnName("reported_area_source_file_id");
-
-                    b.Property<int?>("ReportedAreaSourcePageNumber")
-                        .HasColumnType("int")
-                        .HasColumnName("reported_area_source_page_number");
-
-                    b.Property<string>("ReportedAreaSourceReferenceText")
-                        .HasMaxLength(500)
-                        .HasColumnType("varchar(500)")
-                        .HasColumnName("reported_area_source_reference_text");
-
-                    b.Property<string>("ReportedAreaUnit")
-                        .HasMaxLength(16)
-                        .HasColumnType("varchar(16)")
-                        .HasColumnName("reported_area_unit");
-
-                    b.Property<long>("RevisionNumber")
-                        .HasColumnType("bigint")
-                        .HasColumnName("revision_number");
-
-                    b.Property<Guid?>("SurveyId")
-                        .HasColumnType("char(36)")
-                        .HasColumnName("survey_id");
-
-                    b.HasKey("Id")
-                        .HasName("pk_land_revisions");
-
-                    b.HasIndex("CreatedBy")
-                        .HasDatabaseName("ix_land_revisions_created_by");
-
-                    b.HasIndex("ProjectId", "RevisionNumber")
-                        .IsUnique()
-                        .HasDatabaseName("ux_land_revisions_project_id_revision_number");
-
-                    b.ToTable("land_revisions", null, t =>
-                        {
-                            t.HasCheckConstraint("ck_land_revisions_area", "area_m2 > 0 AND (perimeter_m IS NULL OR perimeter_m > 0)");
-
-                            t.HasCheckConstraint("ck_land_revisions_edge_count", "edge_count >= 3");
-
-                            t.HasCheckConstraint("ck_land_revisions_geometry_hash_size", "OCTET_LENGTH(geometry_hash) = 32");
-
-                            t.HasCheckConstraint("ck_land_revisions_geometry_json_valid", "JSON_VALID(boundary_geometry_json)");
-
-                            t.HasCheckConstraint("ck_land_revisions_location", "(\r\n    location_locality_id IS NULL\r\n    AND location_locality_name IS NULL\r\n    AND location_latitude IS NULL\r\n    AND location_longitude IS NULL\r\n    AND location_source IS NULL\r\n    AND location_verification_status IS NULL\r\n    AND location_verification_provider IS NULL\r\n    AND location_verified_at_utc IS NULL\r\n)\r\nOR\r\n(\r\n    location_locality_name IS NOT NULL\r\n    AND CHAR_LENGTH(TRIM(location_locality_name)) BETWEEN 1 AND 200\r\n    AND (\r\n        location_locality_id IS NULL\r\n        OR CHAR_LENGTH(TRIM(location_locality_id)) BETWEEN 1 AND 100\r\n    )\r\n    AND location_source IS NOT NULL\r\n    AND location_source IN ('UserSelected', 'SurveyDocument', 'GeocodingProvider')\r\n    AND location_verification_status IS NOT NULL\r\n    AND location_verification_status IN ('NotVerified', 'Verified')\r\n    AND (\r\n        (location_latitude IS NULL AND location_longitude IS NULL)\r\n        OR\r\n        (\r\n            location_latitude IS NOT NULL\r\n            AND location_longitude IS NOT NULL\r\n            AND location_latitude BETWEEN -90 AND 90\r\n            AND location_longitude BETWEEN -180 AND 180\r\n        )\r\n    )\r\n    AND (\r\n        (\r\n            location_verification_status = 'NotVerified'\r\n            AND location_verification_provider IS NULL\r\n            AND location_verified_at_utc IS NULL\r\n        )\r\n        OR\r\n        (\r\n            location_verification_status = 'Verified'\r\n            AND location_source = 'GeocodingProvider'\r\n            AND location_verification_provider IS NOT NULL\r\n            AND CHAR_LENGTH(TRIM(location_verification_provider)) BETWEEN 1 AND 100\r\n            AND location_verified_at_utc IS NOT NULL\r\n        )\r\n    )\r\n)");
-
-                            t.HasCheckConstraint("ck_land_revisions_reported_area", "(\r\n    reported_area_original_value IS NULL\r\n    AND reported_area_unit IS NULL\r\n    AND reported_area_m2 IS NULL\r\n    AND reported_area_source_file_id IS NULL\r\n    AND reported_area_source_page_number IS NULL\r\n    AND reported_area_source_reference_text IS NULL\r\n    AND reported_area_review_status IS NULL\r\n)\r\nOR\r\n(\r\n    reported_area_original_value IS NOT NULL\r\n    AND reported_area_original_value > 0\r\n    AND reported_area_unit IS NOT NULL\r\n    AND reported_area_unit IN ('M2', 'FT2', 'Unknown')\r\n    AND reported_area_source_file_id IS NOT NULL\r\n    AND reported_area_review_status IS NOT NULL\r\n    AND reported_area_review_status IN\r\n        ('Unreviewed', 'ManualReviewRequired', 'ManuallyReviewed')\r\n    AND (\r\n        (\r\n            reported_area_unit = 'Unknown'\r\n            AND reported_area_m2 IS NULL\r\n        )\r\n        OR\r\n        (\r\n            reported_area_unit IN ('M2', 'FT2')\r\n            AND reported_area_m2 IS NOT NULL\r\n            AND reported_area_m2 > 0\r\n        )\r\n    )\r\n    AND (\r\n        reported_area_source_page_number IS NULL\r\n        OR reported_area_source_page_number > 0\r\n    )\r\n)");
-
-                            t.HasCheckConstraint("ck_land_revisions_revision_number", "revision_number > 0");
-                        });
-                });
-
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Planning.PlanConfirmationRecord", b =>
                 {
                     b.Property<Guid>("ConfirmationId")
@@ -2114,6 +2188,41 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_plan_validation_evidence_project_plan");
 
                     b.ToTable("plan_validation_evidence", (string)null);
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.ProjectIdempotencyRecord", b =>
+                {
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("owner_id");
+
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(128)
+                        .HasColumnType("varchar(128)")
+                        .HasColumnName("idempotency_key");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<string>("RequestFingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("char(64)")
+                        .HasColumnName("request_fingerprint")
+                        .IsFixedLength();
+
+                    b.HasKey("OwnerId", "IdempotencyKey")
+                        .HasName("pk_project_idempotency_keys");
+
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("ix_project_idempotency_keys_project_id");
+
+                    b.ToTable("project_idempotency_keys", (string)null);
                 });
 
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.ProjectRecord", b =>
@@ -2739,6 +2848,16 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_principal_roles_users_user_id");
                 });
 
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Administration.RegulatoryConstraintSetRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ApprovedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_regulatory_constraint_sets_users_approved_by");
+                });
+
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Administration.RequirementCatalogueVersionRecord", b =>
                 {
                     b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
@@ -2892,6 +3011,22 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_reports_users_requested_by");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.LandRevisionRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_land_revisions_users_created_by");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_land_revisions_projects_project_id");
                 });
 
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PasswordResetRecord", b =>
@@ -3051,22 +3186,6 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_land_edge_roles_users_reviewed_by");
                 });
 
-            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.LandRevisionRecord", b =>
-                {
-                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
-                        .WithMany()
-                        .HasForeignKey("CreatedBy")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .HasConstraintName("fk_land_revisions_users_created_by");
-
-                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.ProjectRecord", null)
-                        .WithMany()
-                        .HasForeignKey("ProjectId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("fk_land_revisions_projects_project_id");
-                });
-
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Planning.PlanConfirmationRecord", b =>
                 {
                     b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
@@ -3116,6 +3235,23 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_plan_validation_evidence_projects_project_id");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.ProjectIdempotencyRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_project_idempotency_keys_users_owner_id");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_project_idempotency_keys_projects_project_id");
                 });
 
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.ProjectRecord", b =>

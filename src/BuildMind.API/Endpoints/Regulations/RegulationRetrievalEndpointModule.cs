@@ -40,6 +40,10 @@ public sealed partial class RegulationRetrievalEndpointModule : IApiEndpointModu
         NumberHandling = JsonNumberHandling.Strict,
     };
 
+    public const string AssistantDisclaimer =
+        "Grounded assistant responses summarize retrieved source excerpts for preliminary reference only. " +
+        "This is not an official legal verification, compliance determination, or council approval.";
+
     public void MapEndpoints(RouteGroupBuilder apiV1)
     {
         ArgumentNullException.ThrowIfNull(apiV1);
@@ -49,6 +53,13 @@ public sealed partial class RegulationRetrievalEndpointModule : IApiEndpointModu
             .RequireAuthorization()
             .RequireExpensiveOperationLimit()
             .Accepts<RetrieveRegulationsHttpRequest>("application/json").Produces(200);
+
+        apiV1.MapPost("/regulations/assistant", AssistantAsync)
+            .WithTags("Regulations")
+            .WithName("AskRegulationAssistant")
+            .RequireAuthorization()
+            .RequireExpensiveOperationLimit()
+            .Accepts<AssistantQuestionHttpRequest>("application/json").Produces(200);
     }
 
     private static async Task<IResult> RetrieveAsync(HttpContext context, IRegulationEvidenceSource source, CancellationToken cancellationToken)
@@ -91,34 +102,114 @@ public sealed partial class RegulationRetrievalEndpointModule : IApiEndpointModu
         return Results.Ok(ToResponse(evidence));
     }
 
-    /// <summary>Structural validation, identical to the internal client's rules so no valid request is refused there.</summary>
-    internal static Dictionary<string, string[]> Validate(RetrieveRegulationsHttpRequest request)
+    private static async Task<IResult> AssistantAsync(HttpContext context, IRegulationEvidenceSource source, CancellationToken cancellationToken)
     {
-        var errors = new Dictionary<string, string[]>();
-        if (string.IsNullOrWhiteSpace(request.Query) || request.Query.Trim().Length > MaxQueryLength)
+        context.Response.Headers.CacheControl = "no-store";
+        if (!context.Request.HasJsonContentType())
         {
-            errors["query"] = [$"Query must contain 1 to {MaxQueryLength} non-blank characters."];
+            return Problem(StatusCodes.Status415UnsupportedMediaType);
         }
 
-        if (request.Jurisdiction is { } jurisdiction
+        AssistantQuestionHttpRequest? request;
+        try
+        {
+            request = await JsonSerializer.DeserializeAsync<AssistantQuestionHttpRequest>(context.Request.Body, RequestJson, cancellationToken);
+        }
+        catch (JsonException)
+        {
+            return Invalid("request", "A valid JSON object with only the documented members is required.");
+        }
+
+        if (request is null)
+        {
+            return Invalid("request", "A request object is required.");
+        }
+
+        var errors = ValidateQuery(request.Question, request.Jurisdiction, request.DocumentIds, request.MaxResults, "question");
+        if (errors.Count > 0)
+        {
+            return ApiProblems.ValidationFailed(errors);
+        }
+
+        var evidence = await source.SearchAsync(
+            new RegulationSearchQuery(
+                request.Question!.Trim(),
+                request.Jurisdiction,
+                request.DocumentIds,
+                request.MaxResults ?? DefaultMaxResults),
+            cancellationToken);
+
+        return Results.Ok(ToAssistantResponse(evidence));
+    }
+
+    /// <summary>Structural validation, identical to the internal client's rules so no valid request is refused there.</summary>
+    internal static Dictionary<string, string[]> Validate(RetrieveRegulationsHttpRequest request) =>
+        ValidateQuery(request.Query, request.Jurisdiction, request.DocumentIds, request.MaxResults, "query");
+
+    private static Dictionary<string, string[]> ValidateQuery(string? text, string? jurisdiction, string[]? ids, int? maxResults, string fieldName)
+    {
+        var errors = new Dictionary<string, string[]>();
+        if (string.IsNullOrWhiteSpace(text) || text.Trim().Length > MaxQueryLength)
+        {
+            errors[fieldName] = [$"{char.ToUpperInvariant(fieldName[0])}{fieldName[1..]} must contain 1 to {MaxQueryLength} non-blank characters."];
+        }
+
+        if (jurisdiction is not null
             && (string.IsNullOrWhiteSpace(jurisdiction) || jurisdiction.Length > MaxJurisdictionLength))
         {
             errors["jurisdiction"] = [$"Jurisdiction, when supplied, must contain 1 to {MaxJurisdictionLength} characters."];
         }
 
-        if (request.DocumentIds is { } ids
+        if (ids is not null
             && (ids.Length is < 1 or > MaxDocumentIds || ids.Any(id => id is null || !DocumentIdPattern().IsMatch(id))
                 || ids.Distinct(StringComparer.Ordinal).Count() != ids.Length))
         {
             errors["documentIds"] = [$"Document identities, when supplied, must be 1 to {MaxDocumentIds} distinct approved identities (64 lowercase hex)."];
         }
 
-        if (request.MaxResults is < 1 or > MaxResultsLimit)
+        if (maxResults is < 1 or > MaxResultsLimit)
         {
             errors["maxResults"] = [$"maxResults must be between 1 and {MaxResultsLimit}."];
         }
 
         return errors;
+    }
+
+    internal static AssistantResponseHttpResponse ToAssistantResponse(RegulationEvidence evidence)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+        var citations = evidence.Passages.Select(p => new RegulationPassageHttpResponse(
+            p.PassageId,
+            p.DocumentId,
+            p.SourceTitle,
+            p.Jurisdiction,
+            p.Page,
+            p.StartChar,
+            p.EndChar,
+            p.Excerpt,
+            p.Score,
+            p.EvidenceStatus switch
+            {
+                PassageEvidenceStatus.EvidenceCandidate => "EVIDENCE_CANDIDATE",
+                PassageEvidenceStatus.AmbiguousEvidence => "AMBIGUOUS_EVIDENCE",
+                _ => throw new InvalidOperationException("Unknown passage evidence status."),
+            },
+            p.Warnings)).ToArray();
+
+        string answer = citations.Length > 0
+            ? "Relevant excerpts found: " + string.Join(" ", citations.Take(3).Select(c => $"[{c.SourceTitle}, p.{c.Page}] {c.Excerpt.Trim()}"))
+            : "No matching regulatory source excerpts were found for your question and jurisdiction criteria.";
+
+        return new AssistantResponseHttpResponse(
+            ContractVersion,
+            StatusCode(evidence.Status),
+            answer,
+            citations,
+            evidence.Warnings,
+            GroundedOnly: true,
+            LegalStatusVerified: false,
+            AnswerGenerated: citations.Length > 0,
+            AssistantDisclaimer);
     }
 
     internal static RetrieveRegulationsHttpResponse ToResponse(RegulationEvidence evidence)
@@ -180,6 +271,23 @@ public sealed record RetrieveRegulationsHttpRequest(
     string? Jurisdiction = null,
     string[]? DocumentIds = null,
     int? MaxResults = null);
+
+public sealed record AssistantQuestionHttpRequest(
+    string? Question,
+    string? Jurisdiction = null,
+    string[]? DocumentIds = null,
+    int? MaxResults = null);
+
+public sealed record AssistantResponseHttpResponse(
+    string ContractVersion,
+    string Status,
+    string Answer,
+    IReadOnlyList<RegulationPassageHttpResponse> Citations,
+    IReadOnlyList<string> Warnings,
+    bool GroundedOnly,
+    bool LegalStatusVerified,
+    bool AnswerGenerated,
+    string Disclaimer);
 
 /// <summary>Public response. <c>LexicalScore</c> is BM25 relevance only, never legal confidence.</summary>
 public sealed record RetrieveRegulationsHttpResponse(

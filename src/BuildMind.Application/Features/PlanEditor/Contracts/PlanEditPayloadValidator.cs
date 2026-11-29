@@ -50,18 +50,28 @@ public static class PlanEditPayloadValidator
 
     private static void ValidateMoveRoom(JsonElement payload)
     {
-        RequireProperties(payload, ["deltaX", "deltaY"], ["deltaX", "deltaY"]);
+        RequireProperties(payload, ["deltaX", "deltaY", "neighborPolicy"], ["deltaX", "deltaY"]);
         FiniteNumber(Required(payload, "deltaX"), "deltaX");
         FiniteNumber(Required(payload, "deltaY"), "deltaY");
+        OptionalNeighborPolicy(payload);
     }
 
     private static void ValidateResizeRoom(JsonElement payload)
     {
-        RequireProperties(payload, ["scaleX", "scaleY", "anchorX", "anchorY"], ["scaleX", "scaleY"]);
+        RequireProperties(payload, ["scaleX", "scaleY", "anchorX", "anchorY", "neighborPolicy"], ["scaleX", "scaleY"]);
         PositiveNumber(Required(payload, "scaleX"), "scaleX");
         PositiveNumber(Required(payload, "scaleY"), "scaleY");
         OptionalFiniteNumber(payload, "anchorX");
         OptionalFiniteNumber(payload, "anchorY");
+        OptionalNeighborPolicy(payload);
+    }
+
+    private static void OptionalNeighborPolicy(JsonElement payload)
+    {
+        if (!payload.TryGetProperty("neighborPolicy", out var policy) || policy.ValueKind == JsonValueKind.Null)
+            return;
+        if (policy.ValueKind != JsonValueKind.String || policy.GetString() is not ("reject" or "adjustAdjacent"))
+            throw new ArgumentException("neighborPolicy must be 'reject' or 'adjustAdjacent'.");
     }
 
     private static void ValidateUpdateWall(JsonElement payload)

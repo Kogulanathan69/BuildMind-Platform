@@ -244,3 +244,28 @@ internal sealed class SystemPolicyRecordConfiguration : IEntityTypeConfiguration
         b.HasIndex(p => p.UpdatedBy).HasDatabaseName("ix_system_policies_updated_by");
     }
 }
+
+internal sealed class RegulatoryConstraintSetRecordConfiguration : IEntityTypeConfiguration<RegulatoryConstraintSetRecord>
+{
+    public void Configure(EntityTypeBuilder<RegulatoryConstraintSetRecord> b)
+    {
+        b.ToTable("regulatory_constraint_sets");
+        b.HasKey(c => c.Id).HasName("pk_regulatory_constraint_sets");
+        b.Property(c => c.Id).HasColumnName("id").ValueGeneratedNever();
+        b.Property(c => c.ConstraintKey).HasColumnName("constraint_key").HasMaxLength(128).IsRequired();
+        b.Property(c => c.Jurisdiction).HasColumnName("jurisdiction").HasMaxLength(200).IsRequired();
+        b.Property(c => c.RuleSetVersion).HasColumnName("rule_set_version").HasMaxLength(128).IsRequired();
+        b.Property(c => c.Status).HasColumnName("status").HasMaxLength(16).IsRequired();
+        b.Property(c => c.DocumentJson).HasColumnName("document_json").HasColumnType("mediumtext").IsRequired();
+        b.Property(c => c.Provenance).HasColumnName("provenance").HasMaxLength(200).IsRequired();
+        b.Property(c => c.Version).HasColumnName("version").IsRequired().IsConcurrencyToken();
+        b.Property(c => c.ApprovedBy).HasColumnName("approved_by").IsRequired();
+        b.Property(c => c.ApprovedAtUtc).HasColumnName("approved_at_utc").IsRequired();
+        b.Property(c => c.UpdatedAtUtc).HasColumnName("updated_at_utc").IsRequired();
+        b.HasIndex(c => c.ConstraintKey).IsUnique().HasDatabaseName("ux_regulatory_constraint_sets_key");
+        b.HasIndex(c => c.Jurisdiction).HasDatabaseName("ix_regulatory_constraint_sets_jurisdiction");
+        b.HasIndex(c => c.ApprovedBy).HasDatabaseName("ix_regulatory_constraint_sets_approved_by");
+        b.HasOne<UserRecord>().WithMany().HasForeignKey(c => c.ApprovedBy)
+            .HasConstraintName("fk_regulatory_constraint_sets_users_approved_by").OnDelete(DeleteBehavior.Restrict);
+    }
+}

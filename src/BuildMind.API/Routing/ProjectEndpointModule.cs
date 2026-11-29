@@ -27,14 +27,27 @@ public sealed class ProjectEndpointModule : IApiEndpointModule
     {
         context.Response.Headers["Cache-Control"] = "no-store";
 
-        var result = await service.CreateAsync(
-            request, cancellationToken);
+        string? idempotencyKey = null;
+        if (context.Request.Headers.TryGetValue("Idempotency-Key", out var keyValues))
+        {
+            if (keyValues.Count != 1 || string.IsNullOrWhiteSpace(keyValues[0]))
+                return CreateProblem(400, "Invalid idempotency key.");
+            idempotencyKey = keyValues[0]!.Trim();
+        }
+
+        var result = await service.CreateWithIdempotencyAsync(
+            request, idempotencyKey, cancellationToken);
 
         if (result.Status == ProjectOperationStatus.Success)
         {
-            return Results.Created(
-                $"/api/v1/projects/{result.Value!.Id}",
-                result.Value);
+            var outcome = result.Value!;
+            var location = $"/api/v1/projects/{outcome.Project.Id}";
+            if (!outcome.Created)
+            {
+                context.Response.Headers.Location = location;
+                return Results.Ok(outcome.Project);
+            }
+            return Results.Created(location, outcome.Project);
         }
 
         return MapResult(result);
@@ -47,10 +60,41 @@ public sealed class ProjectEndpointModule : IApiEndpointModule
     {
         context.Response.Headers["Cache-Control"] = "no-store";
 
-        var result = await service.ListAsync(
-            cancellationToken);
+        if (!TryParseBoundedQueryInt(context.Request.Query, "offset", 0, 0, ProjectService.MaxPageOffset, out var offset)
+            || !TryParseBoundedQueryInt(context.Request.Query, "limit", ProjectService.DefaultPageLimit, 1, ProjectService.MaxPageLimit, out var limit))
+        {
+            return CreateProblem(400, "Invalid pagination parameters.");
+        }
+
+        var result = await service.ListPagedAsync(offset, limit, cancellationToken);
+        if (result.Status == ProjectOperationStatus.Success)
+        {
+            var page = result.Value!;
+            context.Response.Headers["X-Pagination-Offset"] = page.Offset.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            context.Response.Headers["X-Pagination-Limit"] = page.Limit.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            context.Response.Headers["X-Pagination-Total"] = page.TotalCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            context.Response.Headers["X-Pagination-Has-More"] = page.HasMore ? "true" : "false";
+            return Results.Ok(page.Items);
+        }
 
         return MapResult(result);
+    }
+
+    private static bool TryParseBoundedQueryInt(
+        IQueryCollection query,
+        string name,
+        int defaultValue,
+        int minimum,
+        int maximum,
+        out int parsed)
+    {
+        parsed = defaultValue;
+        if (!query.TryGetValue(name, out var values))
+            return true;
+        if (values.Count != 1 || string.IsNullOrWhiteSpace(values[0]))
+            return false;
+        return int.TryParse(values[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out parsed)
+            && parsed >= minimum && parsed <= maximum;
     }
 
     private static async Task<IResult> GetAsync(

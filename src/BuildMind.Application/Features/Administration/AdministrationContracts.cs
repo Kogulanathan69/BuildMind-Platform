@@ -199,3 +199,23 @@ public interface IRequirementCatalogueAdministration
     Task<AdminResult<CatalogueVersionView>> TransitionAsync(Guid admin, string version, string target, long expectedRowVersion,
         DateTimeOffset? effectiveFromUtc, CancellationToken token);
 }
+
+public sealed record RegulatoryConstraintSetView(
+    Guid Id,
+    string ConstraintKey,
+    string Jurisdiction,
+    string RuleSetVersion,
+    string Status,
+    string Provenance,
+    long Version,
+    Guid ApprovedBy,
+    DateTimeOffset ApprovedAtUtc,
+    DateTimeOffset UpdatedAtUtc,
+    System.Text.Json.JsonElement Document);
+
+/// <summary>Admin/staff read access to admin-approved regulatory constraint sets (proposed; never council certification).</summary>
+public interface IRegulatoryConstraintAdministration
+{
+    Task<IReadOnlyList<RegulatoryConstraintSetView>> ListAsync(CancellationToken token);
+    Task<RegulatoryConstraintSetView?> GetAsync(string constraintKey, CancellationToken token);
+}

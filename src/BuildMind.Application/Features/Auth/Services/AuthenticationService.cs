@@ -117,7 +117,8 @@ public sealed class AuthenticationService
             Id = user.Id,
             Email = user.Email,
             IsActive = user.IsActive,
-            CreatedAtUtc = user.CreatedAtUtc
+            CreatedAtUtc = user.CreatedAtUtc,
+            MustChangePassword = user.MustChangePassword
         };
     }
 }

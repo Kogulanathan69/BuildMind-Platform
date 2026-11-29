@@ -1,7 +1,7 @@
 namespace BuildMind.Application.Features.Auth.Abstractions;
 
 /// <summary>Current session-relevant state of an account (STEP 05 decisions 1 and 2).</summary>
-public sealed record UserSecurityState(bool IsActive, long TokenVersion, DateTimeOffset? EmailVerifiedAtUtc = null);
+public sealed record UserSecurityState(bool IsActive, long TokenVersion, DateTimeOffset? EmailVerifiedAtUtc = null, bool MustChangePassword = false);
 
 /// <summary>Per-request lookup of account state by primary key. Must not swallow dependency failures.</summary>
 public interface IUserSecurityStateReader

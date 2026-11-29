@@ -70,7 +70,10 @@ internal sealed class MySqlAccountSecurityStore(BuildMindDbContext context, Tran
         {
             await SessionSql.LockUserAsync(context, userId, inner).ConfigureAwait(false);
             var updated = await context.Set<UserRecord>().Where(u => u.Id == userId && u.IsActive && u.PasswordHash == currentHash)
-                .ExecuteUpdateAsync(s => s.SetProperty(u => u.PasswordHash, newHash).SetProperty(u => u.TokenVersion, u => u.TokenVersion + 1), inner)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(u => u.PasswordHash, newHash)
+                    .SetProperty(u => u.MustChangePassword, false)
+                    .SetProperty(u => u.TokenVersion, u => u.TokenVersion + 1), inner)
                 .ConfigureAwait(false);
             if (updated != 1) return false; // a concurrent change or reset won; the caller retries with the current password
             await SessionSql.RevokeUserRefreshTokensAsync(context, userId, nowUtc, "password_changed", inner).ConfigureAwait(false);

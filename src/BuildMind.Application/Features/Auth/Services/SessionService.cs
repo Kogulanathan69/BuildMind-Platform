@@ -92,7 +92,7 @@ public sealed class SessionService(
             AccessToken = access.AccessToken,
             TokenType = "Bearer",
             ExpiresAtUtc = access.ExpiresAtUtc,
-            User = new UserResponse { Id = user.Id, Email = user.Email, IsActive = user.IsActive, CreatedAtUtc = user.CreatedAtUtc }
+            User = new UserResponse { Id = user.Id, Email = user.Email, IsActive = user.IsActive, CreatedAtUtc = user.CreatedAtUtc, MustChangePassword = user.MustChangePassword }
         }, replacement, expiry);
     }
 

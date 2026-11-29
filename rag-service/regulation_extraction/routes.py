@@ -109,6 +109,32 @@ def register_extraction_routes(
         jobs.put(package["jobId"], package)
         return package
 
+    @app.get("/internal/v1/regulations/documents")
+    async def list_loaded_documents():
+        engine = get_engine()
+        if engine is None:
+            return _problem(503, "CORPUS_UNAVAILABLE")
+        service = getattr(engine, "_service", None) or getattr(engine, "service", None)
+        assessor = getattr(service, "assessor", None)
+        if assessor is None:
+            return _problem(503, "CORPUS_UNAVAILABLE")
+        is_synthetic = not bool(getattr(assessor, "source_hashes", None))
+        docs = []
+        for doc_id in sorted(assessor.records.keys()):
+            resolved = _resolve_verified_document(engine, doc_id)
+            if resolved is None:
+                continue
+            docs.append({
+                "documentId": resolved.document_id,
+                "documentName": resolved.document_name,
+                "documentSha256": resolved.document_sha256,
+                "jurisdiction": resolved.jurisdiction,
+                "authority": resolved.authority,
+                "synthetic": resolved.synthetic,
+                "chunkCount": len(resolved.pages),
+            })
+        return {"synthetic": is_synthetic, "documents": docs}
+
     @app.post("/internal/v1/regulations/extraction/jobs")
     async def create_extraction_job(http: Request):
         request = StartExtractionJobRequest.model_validate(await read_json_object(http))

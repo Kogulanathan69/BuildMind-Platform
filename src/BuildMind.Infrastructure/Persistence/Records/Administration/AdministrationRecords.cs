@@ -227,3 +227,60 @@ internal sealed class RegulatoryConstraintSetRecord
     public DateTimeOffset ApprovedAtUtc { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }
 }
+
+/// <summary>Row of <c>regulation_extraction_jobs</c>: offline/internal candidate rule extraction runs.</summary>
+internal sealed class RegulationExtractionJobRecord
+{
+    public Guid Id { get; init; }
+    public required string ExternalJobId { get; init; }
+    public required string DocumentId { get; init; }
+    public required string DocumentName { get; set; }
+    public bool Synthetic { get; set; }
+    public int CandidateCount { get; set; }
+    public int QuarantinedCount { get; set; }
+    public int ConflictCount { get; set; }
+    public int DuplicateCount { get; set; }
+    public required string SummaryJson { get; set; }
+    public Guid RequestedBy { get; init; }
+    public DateTimeOffset CreatedAtUtc { get; init; }
+}
+
+/// <summary>Row of <c>regulation_rule_candidates</c>: unapproved/reviewed candidate regulations awaiting human sign-off.</summary>
+internal sealed class RegulationRuleCandidateRecord
+{
+    public Guid Id { get; init; }
+    public Guid JobId { get; init; }
+    public required string RuleKey { get; init; }
+    public required string Category { get; init; }
+    public required string RuleType { get; init; }
+    public required string Description { get; set; }
+    public required string Comparator { get; set; }
+    public double NormalizedValue { get; set; }
+    public required string NormalizedUnit { get; set; }
+    public double OriginalValue { get; init; }
+    public required string OriginalUnit { get; init; }
+    public string? JurisdictionId { get; set; }
+    public required string JurisdictionStatus { get; set; }
+    public string? Zone { get; set; }
+    public required string ConditionsJson { get; set; }
+    public required string ExceptionsJson { get; set; }
+    public required string ConflictIdsJson { get; set; }
+    public required string SourceDocumentId { get; init; }
+    public required string SourceDocumentName { get; init; }
+    public int? SourcePdfPage { get; init; }
+    public string? SourceClause { get; init; }
+    public int? SourceStartChar { get; init; }
+    public int? SourceEndChar { get; init; }
+    public required string SourceExcerpt { get; init; }
+    public required string ExtractionMethod { get; init; }
+    public required string ReviewStatus { get; set; }
+    public bool LegalStatusVerified { get; set; }
+    public bool Active { get; set; }
+    public long Version { get; set; }
+    public long RowVersion { get; set; }
+    public Guid? ReviewedBy { get; set; }
+    public DateTimeOffset? ReviewedAtUtc { get; set; }
+    public string? ReviewReference { get; set; }
+    public string? ReviewNote { get; set; }
+    public DateTimeOffset UpdatedAtUtc { get; set; }
+}

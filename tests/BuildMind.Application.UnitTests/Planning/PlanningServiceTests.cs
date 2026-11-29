@@ -197,6 +197,75 @@ public sealed class PlanningServiceTests
         Assert.NotEqual(geometry.PlanId, created.Value.PlanId);
     }
 
+    [Fact]
+    public void Residential_v2_supports_extended_rooms_additional_spaces_and_multifloor()
+    {
+        var policy = new GenerationPolicy("syn-v2", "DEVELOPMENT ONLY", new Dictionary<string, RoomDimensionsDto>
+        {
+            ["bedroom"] = new() { MinWidthM = 3.0, MinDepthM = 3.0 },
+            ["livingRoom"] = new() { MinWidthM = 4.0, MinDepthM = 3.0 },
+            ["kitchen"] = new() { MinWidthM = 2.5, MinDepthM = 2.5 },
+            ["bathroom"] = new() { MinWidthM = 2.0, MinDepthM = 2.0 },
+            ["diningRoom"] = new() { MinWidthM = 3.0, MinDepthM = 2.8 },
+            ["study"] = new() { MinWidthM = 2.4, MinDepthM = 2.4 },
+            ["veranda"] = new() { MinWidthM = 3.0, MinDepthM = 1.5 },
+            ["staircase"] = new() { MinWidthM = 2.4, MinDepthM = 2.4 },
+        }, PlanningSchemas.EvidenceModeSynthetic, 1.0, "syn-1");
+
+        var requirement = new RequirementRevision(Guid.NewGuid(), Project, 1, "requirements/1", GenerationSchemas.ResidentialRoomCatalogue,
+            new RequirementContent(2,
+                [new RoomCount("bedroom", 2), new RoomCount("livingRoom", 1), new RoomCount("kitchen", 1),
+                 new RoomCount("bathroom", 2), new RoomCount("diningRoom", 1)],
+                [new AdditionalSpaceSelection("veranda", null), new AdditionalSpaceSelection("study", null)]),
+            DateTimeOffset.UtcNow);
+
+        var (program, code) = GenerationService.BuildRoomProgram(requirement, policy);
+        Assert.NotNull(program);
+        Assert.Equal("", code);
+        Assert.Equal(2, program.EffectiveFloorCount);
+        Assert.Contains(program.Rooms, r => r.RoomType == "diningRoom" && r.AssignedFloorLevel == 0);
+        Assert.Contains(program.Rooms, r => r.RoomType == "veranda" && r.AssignedFloorLevel == 0);
+        Assert.Contains(program.Rooms, r => r.RoomType == "study" && r.AssignedFloorLevel == 1);
+        Assert.Contains(program.Rooms, r => r.RoomType == "staircase" && r.AssignedFloorLevel == 0);
+        Assert.Contains(program.Rooms, r => r.RoomType == "staircase" && r.AssignedFloorLevel == 1);
+    }
+
+    [Fact]
+    public async Task Standalone_feasibility_and_async_queued_generation_work_end_to_end()
+    {
+        var harness = new Harness();
+        var feasibility = await harness.Service.AssessFeasibilityAsync(Project, new AssessFeasibilityCommand(), default);
+        Assert.Equal(PlanningStatus.Success, feasibility.Status);
+        Assert.Equal(FeasibilityStatuses.Feasible, feasibility.Value!.Status);
+        Assert.True(feasibility.Value.RequiredAreaM2 > 0);
+
+        var queuedList = new List<GenerationWorkItem>();
+        var queue = new CapturingQueue(queuedList);
+        var asyncService = new GenerationService(harness.Access, harness.Lands, harness.Requirements, harness.Policies,
+            new PolicyRegulatoryEvidenceProvider(), harness.Jobs, harness.Compute, TimeProvider.System, queue);
+
+        var queued = await asyncService.StartAsync(Project, harness.Command("key-async-1") with { Async = true }, default);
+        Assert.Equal(PlanningStatus.Success, queued.Status);
+        Assert.Equal(GenerationJobStatus.Queued, queued.Value!.Job.Status);
+        Assert.Empty(queued.Value.Candidates);
+        Assert.Single(queuedList);
+
+        var executed = await asyncService.ExecuteQueuedAsync(queuedList[0], default);
+        Assert.Equal(PlanningStatus.Success, executed.Status);
+        Assert.Equal(GenerationJobStatus.Succeeded, executed.Value!.Job.Status);
+        Assert.Equal(3, executed.Value.Candidates.Count);
+    }
+
+    private sealed class CapturingQueue(List<GenerationWorkItem> items) : IGenerationJobQueue
+    {
+        public void Enqueue(GenerationWorkItem item) => items.Add(item);
+        public async IAsyncEnumerable<GenerationWorkItem> ReadAllAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+        {
+            await Task.CompletedTask;
+            yield break;
+        }
+    }
+
     private static GenerationPolicy Policy() => new("synthetic-policy", "DEVELOPMENT ONLY",
         new Dictionary<string, RoomDimensionsDto>
         {
@@ -439,6 +508,27 @@ public sealed class PlanningServiceTests
 
         public Task<LandCheckResult> ValidateLandAsync(Guid projectId, Guid landRevisionId, MetricLandDto land, CancellationToken token) =>
             Task.FromResult(new LandCheckResult(true, "LAND_VALID", 120, 4));
+
+        public Task<FeasibilityResultDto> AssessFeasibilityAsync(GenerationInputDto input, bool synthetic, CancellationToken token)
+        {
+            var requiredArea = input.RoomProgram.Rooms.Sum(r => r.Dimensions.MinWidthM * r.Dimensions.MinDepthM);
+            return Task.FromResult(new FeasibilityResultDto
+            {
+                SchemaVersion = FeasibilitySchemas.Result,
+                ProjectId = input.ProjectId,
+                LandRevisionId = input.LandRevisionId,
+                RequirementsRevisionId = input.RequirementsRevisionId,
+                Status = FeasibilityStatuses.Feasible,
+                BuildableFootprint = input.Land,
+                LandAreaM2 = 120,
+                BuildableAreaM2 = 96,
+                RequiredAreaM2 = requiredArea,
+                RegulatoryEvidenceStatus = input.RegulatoryEvidence.Status,
+                RuleSetVersion = input.RegulatoryEvidence.RuleSetVersion,
+                FeasibilityPolicyVersion = "d02-finite-edge-synthetic-v1",
+                Diagnostics = [new DiagnosticDto { Code = "PRELIMINARY_AREA_ONLY", Severity = "WARNING", Message = "Synthetic setbacks allow enough total area." }],
+            });
+        }
 
         public Task<GenerationResultDto> RunGenerationAsync(GenerationInputDto input, bool synthetic, CancellationToken token)
         {

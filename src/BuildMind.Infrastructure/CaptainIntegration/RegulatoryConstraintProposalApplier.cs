@@ -1,0 +1,171 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using BuildMind.Application.Features.Administration;
+using BuildMind.Infrastructure.Persistence;
+using BuildMind.Infrastructure.Persistence.Records.Administration;
+using Microsoft.EntityFrameworkCore;
+
+namespace BuildMind.Infrastructure.CaptainIntegration;
+
+internal sealed class MySqlRegulatoryConstraintReader(BuildMindDbContext context) : IRegulatoryConstraintAdministration
+{
+    public async Task<IReadOnlyList<RegulatoryConstraintSetView>> ListAsync(CancellationToken token)
+    {
+        var rows = await context.Set<RegulatoryConstraintSetRecord>()
+            .AsNoTracking()
+            .OrderBy(r => r.Jurisdiction)
+            .ThenBy(r => r.ConstraintKey)
+            .Take(200)
+            .ToListAsync(token)
+            .ConfigureAwait(false);
+        return rows.Select(Map).ToArray();
+    }
+
+    public async Task<RegulatoryConstraintSetView?> GetAsync(string constraintKey, CancellationToken token)
+    {
+        var row = await context.Set<RegulatoryConstraintSetRecord>()
+            .AsNoTracking()
+            .SingleOrDefaultAsync(r => r.ConstraintKey == constraintKey, token)
+            .ConfigureAwait(false);
+        return row is null ? null : Map(row);
+    }
+
+    private static RegulatoryConstraintSetView Map(RegulatoryConstraintSetRecord r)
+    {
+        using var doc = JsonDocument.Parse(r.DocumentJson);
+        return new(r.Id, r.ConstraintKey, r.Jurisdiction, r.RuleSetVersion, r.Status, r.Provenance,
+            r.Version, r.ApprovedBy, r.ApprovedAtUtc, r.UpdatedAtUtc, doc.RootElement.Clone());
+    }
+}
+
+/// <summary>
+/// Admin-only applier for <c>REGULATORY_CONSTRAINTS</c> staff proposals (<c>AdminModules.RegulatoryConstraints</c>).
+/// Persists reviewed jurisdiction setback tables with explicit provenance; never fabricates council law or claims official approval.
+/// </summary>
+internal sealed partial class RegulatoryConstraintProposalApplier : IProposalApplier
+{
+    public string TargetType => "REGULATORY_CONSTRAINTS";
+    public string Module => AdminModules.RegulatoryConstraints;
+
+    private static readonly JsonSerializerOptions Strict = new(JsonSerializerDefaults.Web)
+    {
+        AllowDuplicateProperties = false,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+    };
+
+    [GeneratedRegex("^[a-z0-9][a-z0-9._-]{2,127}$")]
+    internal static partial Regex KeyPattern();
+
+    public string? Validate(string changeType, string targetKey, string payloadJson)
+    {
+        if (!KeyPattern().IsMatch(targetKey))
+            return "CONSTRAINT_KEY_INVALID";
+        if (changeType == "DELETE")
+            return null;
+        if (Encoding.UTF8.GetByteCount(payloadJson) > RegulatoryConstraintSetRecord.DocumentMaxBytes)
+            return "CONSTRAINT_PAYLOAD_TOO_LARGE";
+        return ParseDocument(payloadJson) is null ? "CONSTRAINT_DOCUMENT_INVALID" : null;
+    }
+
+    public async Task<ProposalApplyOutcome> ApplyAsync(BuildMindDbContext context, StaffChangeProposalRecord p, Guid admin,
+        DateTimeOffset now, CancellationToken token)
+    {
+        var existing = await context.Set<RegulatoryConstraintSetRecord>()
+            .SingleOrDefaultAsync(r => r.ConstraintKey == p.TargetKey, token)
+            .ConfigureAwait(false);
+
+        switch (p.ChangeType)
+        {
+            case "CREATE":
+            {
+                if (existing is not null)
+                    return ProposalApplyOutcome.Stale;
+                var parsed = ParseDocument(p.PayloadJson);
+                if (parsed is null)
+                    return ProposalApplyOutcome.Invalid;
+                context.Add(new RegulatoryConstraintSetRecord
+                {
+                    Id = Guid.NewGuid(),
+                    ConstraintKey = p.TargetKey,
+                    Jurisdiction = parsed.Jurisdiction!.Trim(),
+                    RuleSetVersion = parsed.RuleSetVersion!.Trim(),
+                    Status = "PUBLISHED",
+                    DocumentJson = p.PayloadJson,
+                    Provenance = parsed.Provenance!.Trim(),
+                    Version = 1,
+                    ApprovedBy = admin,
+                    ApprovedAtUtc = now,
+                    UpdatedAtUtc = now,
+                });
+                break;
+            }
+            case "UPDATE":
+            {
+                if (existing is null || existing.Version != p.BaseVersion)
+                    return ProposalApplyOutcome.Stale;
+                var parsed = ParseDocument(p.PayloadJson);
+                if (parsed is null)
+                    return ProposalApplyOutcome.Invalid;
+                existing.Jurisdiction = parsed.Jurisdiction!.Trim();
+                existing.RuleSetVersion = parsed.RuleSetVersion!.Trim();
+                existing.Status = "PUBLISHED";
+                existing.DocumentJson = p.PayloadJson;
+                existing.Provenance = parsed.Provenance!.Trim();
+                existing.Version++;
+                existing.ApprovedBy = admin;
+                existing.ApprovedAtUtc = now;
+                existing.UpdatedAtUtc = now;
+                break;
+            }
+            case "DELETE":
+            {
+                if (existing is null || existing.Version != p.BaseVersion)
+                    return ProposalApplyOutcome.Stale;
+                existing.Status = "RETIRED";
+                existing.Version++;
+                existing.UpdatedAtUtc = now;
+                break;
+            }
+            default:
+                return ProposalApplyOutcome.Invalid;
+        }
+
+        await context.SaveChangesAsync(token).ConfigureAwait(false);
+        return ProposalApplyOutcome.Applied;
+    }
+
+    private static ConstraintDocument? ParseDocument(string json)
+    {
+        try
+        {
+            var doc = JsonSerializer.Deserialize<ConstraintDocument>(json, Strict);
+            if (doc is null
+                || string.IsNullOrWhiteSpace(doc.Jurisdiction) || doc.Jurisdiction.Length > 200
+                || string.IsNullOrWhiteSpace(doc.RuleSetVersion) || doc.RuleSetVersion.Length > 128
+                || string.IsNullOrWhiteSpace(doc.Provenance) || doc.Provenance.Length > 200
+                || doc.Setbacks is null)
+                return null;
+            var distances = new[] { doc.Setbacks.FrontM, doc.Setbacks.RearM, doc.Setbacks.SideM, doc.Setbacks.DefaultM };
+            if (distances.All(d => d is null))
+                return null;
+            if (distances.Any(d => d is { } v && (!double.IsFinite(v) || v < 0 || v >= 100)))
+                return null;
+            return doc;
+        }
+        catch (Exception e) when (e is JsonException or NotSupportedException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private sealed record ConstraintDocument(
+        string? Jurisdiction,
+        string? RuleSetVersion,
+        string? Provenance,
+        SetbackDocument? Setbacks,
+        string? Notes = null);
+
+    private sealed record SetbackDocument(double? FrontM, double? RearM, double? SideM, double? DefaultM);
+}

@@ -84,6 +84,13 @@ public sealed class AdministrationEndpointModule : IApiEndpointModule
             IRequirementCatalogueAdministration s, CancellationToken t) => CatalogueTransitionAsync(version, "PUBLISHED", c, u, d, s, t)).Accepts<CatalogueTransitionRequest>("application/json").Produces(200);
         admin.MapPost("/catalogues/{version}/retire", (string version, HttpContext c, ICurrentUser u, IPrincipalDirectory d,
             IRequirementCatalogueAdministration s, CancellationToken t) => CatalogueTransitionAsync(version, "RETIRED", c, u, d, s, t)).Accepts<CatalogueTransitionRequest>("application/json").Produces(200);
+        admin.MapGet("/regulatory-constraints", (HttpContext c, ICurrentUser u, IPrincipalDirectory d,
+            IRegulatoryConstraintAdministration s, CancellationToken t) =>
+            AsAdmin(c, u, d, t, async _ => Results.Ok(new { constraintSets = await s.ListAsync(t) })));
+        admin.MapGet("/regulatory-constraints/{constraintKey}", (string constraintKey, HttpContext c, ICurrentUser u, IPrincipalDirectory d,
+            IRegulatoryConstraintAdministration s, CancellationToken t) =>
+            AsAdmin(c, u, d, t, async _ => await s.GetAsync(constraintKey, t) is { } found
+                ? Results.Ok(found) : Problem(404, "NOT_FOUND")));
 
         var staff = apiV1.MapGroup("/staff").WithTags("Staff").RequireAuthorization();
         staff.MapGet("/dashboard", StaffDashboardAsync);
@@ -94,6 +101,9 @@ public sealed class AdministrationEndpointModule : IApiEndpointModule
         staff.MapGet("/policies", (HttpContext c, ICurrentUser u, IPrincipalDirectory d, IAdministrationStore s, CancellationToken t) =>
             AsStaff(c, u, d, t, async p => p.CanView(AdminModules.SystemPolicies)
                 ? Results.Ok(new { policies = await s.ListPoliciesAsync(t) }) : Denied()));
+        staff.MapGet("/regulatory-constraints", (HttpContext c, ICurrentUser u, IPrincipalDirectory d, IRegulatoryConstraintAdministration s, CancellationToken t) =>
+            AsStaff(c, u, d, t, async p => p.CanView(AdminModules.RegulatoryConstraints)
+                ? Results.Ok(new { constraintSets = await s.ListAsync(t) }) : Denied()));
         staff.MapPost("/proposals", SubmitProposalAsync).Accepts<ProposalRequest>("application/json").Produces(201);
         staff.MapGet("/proposals", StaffProposalsAsync);
         staff.MapPost("/proposals/{proposalId}/withdraw", WithdrawAsync).Accepts<ReviewRequest>("application/json").Produces(200);

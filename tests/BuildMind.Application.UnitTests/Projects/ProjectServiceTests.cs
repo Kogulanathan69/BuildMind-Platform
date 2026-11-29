@@ -285,4 +285,47 @@ public sealed class ProjectServiceTests
             return Task.FromResult(true);
         }
     }
+
+    [Fact]
+    public async Task CreateWithIdempotency_ReplaysSamePayloadAndRejectsReuse()
+    {
+        var store = new InMemoryProjectIdempotencyStore();
+        var service = new ProjectService(_repository, new FakeCurrentUser(_owner), TimeProvider.System, store);
+
+        var first = await service.CreateWithIdempotencyAsync(CreateRequest(), "proj-key-1234", CancellationToken.None);
+        Assert.Equal(ProjectOperationStatus.Success, first.Status);
+        Assert.True(first.Value!.Created);
+
+        var replay = await service.CreateWithIdempotencyAsync(CreateRequest(), "proj-key-1234", CancellationToken.None);
+        Assert.Equal(ProjectOperationStatus.Success, replay.Status);
+        Assert.False(replay.Value!.Created);
+        Assert.Equal(first.Value.Project.Id, replay.Value.Project.Id);
+
+        var mismatch = await service.CreateWithIdempotencyAsync(
+            new CreateProjectRequest { Name = "Different House", ProjectType = "Residential" },
+            "proj-key-1234",
+            CancellationToken.None);
+        Assert.Equal(ProjectOperationStatus.RevisionConflict, mismatch.Status);
+    }
+
+    [Fact]
+    public async Task ListPaged_EnforcesBoundsAndReturnsSliceMetadata()
+    {
+        for (var i = 0; i < 5; i++)
+            Seed();
+
+        var service = CreateService();
+        var page1 = await service.ListPagedAsync(0, 2, CancellationToken.None);
+        Assert.Equal(ProjectOperationStatus.Success, page1.Status);
+        Assert.Equal(2, page1.Value!.Items.Count);
+        Assert.Equal(5, page1.Value.TotalCount);
+        Assert.True(page1.Value.HasMore);
+
+        var page3 = await service.ListPagedAsync(4, 2, CancellationToken.None);
+        Assert.Single(page3.Value!.Items);
+        Assert.False(page3.Value.HasMore);
+
+        var bad = await service.ListPagedAsync(-1, 10, CancellationToken.None);
+        Assert.Equal(ProjectOperationStatus.ValidationFailed, bad.Status);
+    }
 }

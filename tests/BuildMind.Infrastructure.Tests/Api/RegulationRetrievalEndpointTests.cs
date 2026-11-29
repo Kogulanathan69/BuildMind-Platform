@@ -228,6 +228,26 @@ public sealed class RegulationRetrievalEndpointTests
     }
 
     [Fact]
+    public async Task Assistant_endpoint_returns_grounded_citations_never_legal_approval()
+    {
+        var docId = new string('a', 64);
+        var passage = new RegulationPassage("p-1", docId, "Colombo Zoning Guide", "Colombo", 4, 0, 20, "Minimum front setback 3.0m.", 0.92,
+            PassageEvidenceStatus.EvidenceCandidate, []);
+        await using var app = await Host(new StubSource { Result = new RegulationEvidence(RegulationEvidenceStatus.EvidenceFound, [passage], []) });
+        var response = await Client(app).PostAsync("/api/v1/regulations/assistant", Json("""{"question":"What is front setback?"}"""));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = body.RootElement;
+        Assert.Equal("EVIDENCE_FOUND", root.GetProperty("status").GetString());
+        Assert.Contains("Colombo Zoning Guide, p.4", root.GetProperty("answer").GetString(), StringComparison.Ordinal);
+        Assert.True(root.GetProperty("groundedOnly").GetBoolean());
+        Assert.False(root.GetProperty("legalStatusVerified").GetBoolean());
+        Assert.True(root.GetProperty("answerGenerated").GetBoolean());
+        Assert.Single(root.GetProperty("citations").EnumerateArray());
+    }
+
+    [Fact]
     public async Task Endpoint_requires_authorization_and_is_an_expensive_operation_on_post_only()
     {
         await using var app = await Host(new StubSource());

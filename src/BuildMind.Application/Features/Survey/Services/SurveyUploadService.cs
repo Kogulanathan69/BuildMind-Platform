@@ -8,14 +8,45 @@ using SurveyEntity = BuildMind.Domain.Entities.Survey;
 
 namespace BuildMind.Application.Features.Survey.Services;
 
-public sealed class SurveyUploadService(
-    ICurrentUser currentUser,
-    IProjectOwnershipGate ownershipGate,
-    ISurveyStorage storage,
-    ISurveyRepository repository,
-    SurveyUploadValidator validator,
-    TimeProvider timeProvider)
+public sealed class SurveyUploadService
 {
+    private readonly ICurrentUser _currentUser;
+    private readonly IProjectOwnershipGate _ownershipGate;
+    private readonly ISurveyStorage _storage;
+    private readonly ISurveyRepository _repository;
+    private readonly SurveyUploadValidator _validator;
+    private readonly TimeProvider _timeProvider;
+    private readonly ISurveyMalwareScanner _scanner;
+
+    public SurveyUploadService(
+        ICurrentUser currentUser,
+        IProjectOwnershipGate ownershipGate,
+        ISurveyStorage storage,
+        ISurveyRepository repository,
+        SurveyUploadValidator validator,
+        TimeProvider timeProvider)
+        : this(currentUser, ownershipGate, storage, repository, validator, timeProvider, null)
+    {
+    }
+
+    public SurveyUploadService(
+        ICurrentUser currentUser,
+        IProjectOwnershipGate ownershipGate,
+        ISurveyStorage storage,
+        ISurveyRepository repository,
+        SurveyUploadValidator validator,
+        TimeProvider timeProvider,
+        ISurveyMalwareScanner? scanner)
+    {
+        _currentUser = currentUser;
+        _ownershipGate = ownershipGate;
+        _storage = storage;
+        _repository = repository;
+        _validator = validator;
+        _timeProvider = timeProvider;
+        _scanner = scanner ?? new SignatureSurveyMalwareScanner();
+    }
+
     public async Task<UploadSurveyResult> UploadAsync(
         UploadSurveyRequest request,
         CancellationToken cancellationToken)
@@ -24,18 +55,18 @@ public sealed class SurveyUploadService(
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!currentUser.IsAuthenticated)
+        if (!_currentUser.IsAuthenticated)
             throw new UnauthenticatedAccessException();
 
-        Guid userId = currentUser.GetRequiredUserId();
+        Guid userId = _currentUser.GetRequiredUserId();
 
-        if (userId == Guid.Empty || currentUser.UserId != userId)
+        if (userId == Guid.Empty || _currentUser.UserId != userId)
             throw new UnauthenticatedAccessException();
 
         if (request.ProjectId == Guid.Empty)
             throw new ArgumentException("INVALID_PROJECT_ID");
 
-        bool ownsProject = await ownershipGate.OwnsProjectAsync(
+        bool ownsProject = await _ownershipGate.OwnsProjectAsync(
             request.ProjectId,
             userId,
             cancellationToken);
@@ -87,7 +118,7 @@ public sealed class SurveyUploadService(
 
         buffer.Position = 0;
 
-        string? validationError = await validator.ValidateAsync(
+        string? validationError = await _validator.ValidateAsync(
             request.OriginalFileName,
             request.MediaType,
             totalBytes,
@@ -96,6 +127,14 @@ public sealed class SurveyUploadService(
 
         if (validationError is not null)
             throw new InvalidDataException(validationError);
+
+        var scan = await _scanner.ScanAsync(
+            request.OriginalFileName,
+            request.MediaType,
+            buffer.GetBuffer().AsMemory(0, (int)totalBytes),
+            cancellationToken);
+        if (!scan.Clean)
+            throw new InvalidDataException(scan.Code ?? "MALWARE_DETECTED");
 
         buffer.Position = 0;
 
@@ -107,7 +146,7 @@ public sealed class SurveyUploadService(
 
         buffer.Position = 0;
 
-        Guid storageId = await storage.StoreAsync(
+        Guid storageId = await _storage.StoreAsync(
             buffer,
             normalizedMediaType,
             cancellationToken);
@@ -125,9 +164,9 @@ public sealed class SurveyUploadService(
                 normalizedMediaType,
                 totalBytes,
                 sha256Hash,
-                timeProvider.GetUtcNow());
+                _timeProvider.GetUtcNow());
 
-            SurveyEntity? savedSurvey = await repository.AddAsync(
+            SurveyEntity? savedSurvey = await _repository.AddAsync(
                 survey,
                 cancellationToken);
 
@@ -144,7 +183,7 @@ public sealed class SurveyUploadService(
         {
             try
             {
-                await storage.DeleteAsync(
+                await _storage.DeleteAsync(
                     storageId,
                     CancellationToken.None);
             }

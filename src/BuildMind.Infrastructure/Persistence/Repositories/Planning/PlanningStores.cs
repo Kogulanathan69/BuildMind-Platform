@@ -207,6 +207,17 @@ internal sealed class MySqlGenerationJobStore(BuildMindDbContext context, Transa
             return ProtectedWriteStatus.Written;
         }, token, currentUser?.TokenVersion);
 
+    public Task<ProtectedWriteStatus> TryMarkRunningAsync(Guid projectId, Guid jobId, Guid actorId, long authorizationVersion,
+        CancellationToken token) =>
+        new ProtectedPlanningWriter(context, transactions).RunAsync(projectId, actorId, authorizationVersion, async inner =>
+        {
+            var updated = await context.Set<GenerationJobRecord>()
+                .Where(j => j.Id == jobId && j.ProjectId == projectId && j.Status == nameof(GenerationJobStatus.Queued))
+                .ExecuteUpdateAsync(s => s.SetProperty(j => j.Status, nameof(GenerationJobStatus.Running)), inner)
+                .ConfigureAwait(false);
+            return updated == 1 ? ProtectedWriteStatus.Written : ProtectedWriteStatus.Conflict;
+        }, token, currentUser?.TokenVersion);
+
     public Task<ProtectedWriteStatus> TryCompleteAsync(GenerationJob completed, IReadOnlyList<GenerationCandidate> candidates,
         long authorizationVersion, CancellationToken token) =>
         new ProtectedPlanningWriter(context, transactions).RunAsync(completed.ProjectId, completed.RequestedBy, authorizationVersion, async inner =>
@@ -214,7 +225,8 @@ internal sealed class MySqlGenerationJobStore(BuildMindDbContext context, Transa
             var diagnostics = PlanningJson.Write(completed.Diagnostics);
             var status = completed.Status.ToString();
             var updated = await context.Set<GenerationJobRecord>()
-                .Where(j => j.Id == completed.Id && j.ProjectId == completed.ProjectId && j.Status == nameof(GenerationJobStatus.Running))
+                .Where(j => j.Id == completed.Id && j.ProjectId == completed.ProjectId
+                    && (j.Status == nameof(GenerationJobStatus.Running) || j.Status == nameof(GenerationJobStatus.Queued)))
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(j => j.Status, status)
                     .SetProperty(j => j.Outcome, completed.Outcome)

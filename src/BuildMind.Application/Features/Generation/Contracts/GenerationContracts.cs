@@ -10,6 +10,7 @@ public static class GenerationSchemas
     public const string Input = "m6-generation-input/0.1-draft";
     public const string Result = "m6-generation-result/0.1-draft";
     public const string RoomCatalogue = "synthetic-fixture-v1";
+    public const string ResidentialRoomCatalogue = "residential-v2";
 }
 
 public static class GenerationOutcomes
@@ -28,6 +29,25 @@ public static class GenerationRoomTypes
     public const string LivingRoom = "livingRoom";
     public const string Kitchen = "kitchen";
     public const string Bathroom = "bathroom";
+    public const string DiningRoom = "diningRoom";
+    public const string Study = "study";
+    public const string Utility = "utility";
+    public const string Veranda = "veranda";
+    public const string Garage = "garage";
+    public const string StoreRoom = "storeRoom";
+    public const string Balcony = "balcony";
+    public const string Staircase = "staircase";
+
+    public static readonly IReadOnlySet<string> Core = new HashSet<string>(StringComparer.Ordinal)
+    {
+        Bedroom, LivingRoom, Kitchen, Bathroom,
+    };
+
+    public static readonly IReadOnlySet<string> Extended = new HashSet<string>(StringComparer.Ordinal)
+    {
+        Bedroom, LivingRoom, Kitchen, Bathroom,
+        DiningRoom, Study, Utility, Veranda, Garage, StoreRoom, Balcony, Staircase,
+    };
 }
 
 public static class GenerationAdjacencyRelationships
@@ -67,6 +87,10 @@ public sealed class RoomProgramDto
 
     [JsonPropertyName("rooms")]
     public required IReadOnlyList<RoomSlotDto> Rooms { get; init; }
+
+    /// <summary>Application-side floor count (1..3); serialized only for extended multi-floor Python v2 compute requests.</summary>
+    [JsonIgnore]
+    public int EffectiveFloorCount { get; init; } = 1;
 }
 
 public sealed class RoomSlotDto
@@ -79,6 +103,10 @@ public sealed class RoomSlotDto
 
     [JsonPropertyName("dimensions")]
     public required RoomDimensionsDto Dimensions { get; init; }
+
+    /// <summary>Application-side assigned floor level (0 = ground, 1..2 = upper); ignored by M6 wire serializer.</summary>
+    [JsonIgnore]
+    public int AssignedFloorLevel { get; init; }
 }
 
 public sealed class RoomDimensionsDto

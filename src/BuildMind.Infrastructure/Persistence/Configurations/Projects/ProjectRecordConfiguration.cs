@@ -36,3 +36,23 @@ internal sealed class ProjectRecordConfiguration : IEntityTypeConfiguration<Proj
         builder.HasIndex(p => new { p.OwnerId, p.CreatedAtUtc }).HasDatabaseName("ix_projects_owner_id_created_at_utc");
     }
 }
+
+internal sealed class ProjectIdempotencyRecordConfiguration : IEntityTypeConfiguration<ProjectIdempotencyRecord>
+{
+    public void Configure(EntityTypeBuilder<ProjectIdempotencyRecord> builder)
+    {
+        builder.ToTable("project_idempotency_keys");
+        builder.HasKey(k => new { k.OwnerId, k.IdempotencyKey }).HasName("pk_project_idempotency_keys");
+        builder.Property(k => k.OwnerId).HasColumnName("owner_id").ValueGeneratedNever();
+        builder.Property(k => k.IdempotencyKey).HasColumnName("idempotency_key").HasMaxLength(ProjectIdempotencyRecord.KeyMaxLength).ValueGeneratedNever();
+        builder.Property(k => k.RequestFingerprint).HasColumnName("request_fingerprint").HasMaxLength(64).IsFixedLength().IsRequired();
+        builder.Property(k => k.ProjectId).HasColumnName("project_id").IsRequired();
+        builder.Property(k => k.CreatedAtUtc).HasColumnName("created_at_utc").IsRequired();
+
+        builder.HasOne<UserRecord>().WithMany().HasForeignKey(k => k.OwnerId)
+            .HasConstraintName("fk_project_idempotency_keys_users_owner_id").OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<ProjectRecord>().WithMany().HasForeignKey(k => k.ProjectId)
+            .HasConstraintName("fk_project_idempotency_keys_projects_project_id").OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(k => k.ProjectId).HasDatabaseName("ix_project_idempotency_keys_project_id");
+    }
+}

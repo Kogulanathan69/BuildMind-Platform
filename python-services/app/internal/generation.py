@@ -21,19 +21,29 @@ import json
 from collections import Counter
 from datetime import datetime, timezone
 from hashlib import sha256
-from typing import Literal
+from typing import Literal, Union
 from uuid import UUID, uuid5
 
-from pydantic import StrictBool
+from pydantic import Field, StrictBool, StrictInt
 
 from app.geometry.footprint.area import AreaAssumptions
+from app.geometry.footprint.contracts import ContractModel, Diagnostic, MetricLand, NonNilUUID
+from app.geometry.footprint.feasibility import ReviewedSetbackSnapshot, _setback_rules, assess_feasibility
+from app.geometry.footprint.parcel import ConfirmedMetricParcel, ParcelError, validate_confirmed_parcel
+from app.geometry.footprint.setbacks import FootprintError, build_footprint
+from app.geometry.layout_diversity import canonical_rooms, compare_layouts
+from app.geometry.layout_validation import Status, _variants, generate_alternatives
+from app.geometry.placement.contracts import PlacementAssessment, PlacementRequirements, SearchLimits, SlotPlacementPolicy
+from app.geometry.placement.engine import PlacedRoom, Room, Rule, Search, _shared_wall
 from app.internal.openings import generate_openings
-from app.geometry.footprint.contracts import ContractModel, Diagnostic
-from app.geometry.footprint.feasibility import ReviewedSetbackSnapshot, assess_feasibility
-from app.geometry.footprint.parcel import ConfirmedMetricParcel
-from app.geometry.layout_validation import Status, generate_alternatives
-from app.geometry.placement.contracts import PlacementAssessment, PlacementRequirements, SlotPlacementPolicy
-from app.plans.generation.contracts import GenerationInput, GenerationResult
+from app.plans.generation.contracts import (
+    AdjacencyPreference,
+    GenerationInput,
+    GenerationResult,
+    RegulatoryEvidence,
+    RoomDimensions,
+    Seed,
+)
 
 RESULT_SCHEMA = "m6-generation-result/0.1-draft"
 ALGORITHM_VERSION = "captain-generation-adapter/1+d04"
@@ -43,7 +53,26 @@ GEOMETRY_SCHEMA = "0.1-draft"
 NOMINAL_WALL_THICKNESS_M = 0.1
 _NAMESPACE = UUID("6f1c9e52-4a8b-5d0e-9c3a-0b7d2e6f8a14")
 
-_ROOM_LABELS = {"bedroom": "Bedroom", "livingRoom": "Living room", "kitchen": "Kitchen", "bathroom": "Bathroom"}
+_ROOM_LABELS = {
+    "bedroom": "Bedroom",
+    "livingRoom": "Living room",
+    "kitchen": "Kitchen",
+    "bathroom": "Bathroom",
+    "diningRoom": "Dining room",
+    "study": "Study",
+    "utility": "Utility",
+    "veranda": "Veranda",
+    "garage": "Garage",
+    "storeRoom": "Store room",
+    "balcony": "Balcony",
+    "staircase": "Staircase",
+}
+
+EXTENDED_ROOM_TYPES = Literal[
+    "bedroom", "livingRoom", "kitchen", "bathroom",
+    "diningRoom", "study", "utility", "veranda",
+    "garage", "storeRoom", "balcony", "staircase",
+]
 
 _MESSAGES = {
     "REGULATORY_EVIDENCE_MISSING": "Regulatory setback evidence is missing; generation needs review.",
@@ -74,6 +103,38 @@ class GenerationRunRequest(ContractModel):
     schemaVersion: Literal["captain-generation-run/1"]
     input: GenerationInput
     # The caller (C# API) asserts that the REVIEWED evidence in `input` is the explicit synthetic local fixture.
+    syntheticReviewedSetbacks: StrictBool
+
+
+class ExtendedRoomSlot(ContractModel):
+    slotId: NonNilUUID
+    roomType: EXTENDED_ROOM_TYPES
+    dimensions: RoomDimensions
+    floorLevel: StrictInt = Field(default=0, ge=0, le=2)
+
+
+class ExtendedRoomProgram(ContractModel):
+    level: StrictInt = Field(ge=0, le=0)
+    catalogueVersion: Literal["synthetic-fixture-v1", "residential-v2"]
+    rooms: list[ExtendedRoomSlot] = Field(min_length=1, max_length=100)
+
+
+class ExtendedGenerationInput(ContractModel):
+    schemaVersion: Literal["m6-generation-input/0.1-draft"]
+    projectId: NonNilUUID
+    landRevisionId: NonNilUUID
+    requirementsRevisionId: NonNilUUID
+    land: MetricLand
+    floorCount: StrictInt = Field(default=1, ge=1, le=3)
+    roomProgram: ExtendedRoomProgram
+    adjacencyPreferences: list[AdjacencyPreference] = Field(max_length=4950)
+    regulatoryEvidence: RegulatoryEvidence
+    seed: Seed
+
+
+class ExtendedGenerationRunRequest(ContractModel):
+    schemaVersion: Literal["captain-generation-run/2"]
+    input: ExtendedGenerationInput
     syntheticReviewedSetbacks: StrictBool
 
 
@@ -212,16 +273,270 @@ def _vastu_score(rooms, bounds: tuple[float, float, float, float]) -> float:
         ny = ((y0 + y1) * 0.5 - min_y) / span_y
         if room.room_type == "kitchen":
             score += nx + (1.0 - ny)
-        elif room.room_type == "livingRoom":
+        elif room.room_type in ("livingRoom", "veranda", "diningRoom"):
             score += nx + ny
-        elif room.room_type == "bedroom":
+        elif room.room_type in ("bedroom", "study"):
             score += (1.0 - nx) + (1.0 - ny)
-        elif room.room_type == "bathroom":
+        elif room.room_type in ("bathroom", "utility", "staircase"):
             score += (1.0 - nx) * 0.5 + (1.0 - ny) * 0.5
     return score
 
 
-def run_generation(run: GenerationRunRequest) -> dict:
+def _build_floor_geometry(plan_id: UUID, level: int, rooms) -> dict:
+    floor_id = _id(plan_id, "floor", level)
+    counters: Counter[str] = Counter()
+    room_items, walls = [], []
+    for room in sorted(rooms, key=lambda item: str(item.slot_id)):
+        counters[room.room_type] += 1
+        ring = [{"x": float(x), "y": float(y)} for x, y in room.ring]
+        wall_ids = []
+        for index, (start, end) in enumerate(room.walls):
+            wall_id = _id(plan_id, level, room.slot_id, "wall", index)
+            wall_ids.append(str(wall_id))
+            walls.append({
+                "id": str(wall_id),
+                "start": {"x": float(start[0]), "y": float(start[1])},
+                "end": {"x": float(end[0]), "y": float(end[1])},
+                "thickness": NOMINAL_WALL_THICKNESS_M,
+            })
+        room_items.append({
+            "id": str(_id(plan_id, level, room.slot_id, "room")),
+            "name": f"{_ROOM_LABELS.get(room.room_type, room.room_type)} {counters[room.room_type]}",
+            "type": room.room_type,
+            "polygon": ring,
+            "wallIds": wall_ids,
+        })
+    return {"id": str(floor_id), "level": level, "rooms": room_items, "walls": walls, "openings": []}
+
+
+def _place_floor_rooms(footprint, slots: list[ExtendedRoomSlot], adjacency: list[AdjacencyPreference], limits: SearchLimits) -> tuple[PlacedRoom, ...] | None:
+    if not slots:
+        return ()
+    specs = {
+        slot.slotId: Room(slot=slot, area=slot.dimensions.minWidthM * slot.dimensions.minDepthM, rotate=True)
+        for slot in slots
+    }
+    slot_ids = set(specs)
+    rules = []
+    seen_pairs = set()
+    for pref in adjacency:
+        if pref.fromSlotId in slot_ids and pref.toSlotId in slot_ids:
+            pair = (pref.fromSlotId, pref.toSlotId) if pref.fromSlotId < pref.toSlotId else (pref.toSlotId, pref.fromSlotId)
+            if pair not in seen_pairs:
+                seen_pairs.add(pair)
+                rules.append(Rule(pair=pair, adjacent=(pref.relationship == "adjacent"), mandatory=False))
+    placed = Search(footprint=footprint, specs=specs, rules=tuple(rules), limits=limits).run()
+    return placed if len(placed) == len(specs) else None
+
+
+def _run_extended_generation(run: ExtendedGenerationRunRequest) -> dict:
+    from shapely.geometry import box
+
+    request = run.input
+    evidence = request.regulatoryEvidence
+    if evidence.status != "REVIEWED":
+        return _failure(request, "NEEDS_REVIEW", "REGULATORY_EVIDENCE_" + evidence.status)
+    if not run.syntheticReviewedSetbacks:
+        return _failure(request, "NEEDS_REVIEW", "REVIEWED_SETBACK_SNAPSHOT_MISSING")
+
+    try:
+        parcel = validate_confirmed_parcel(
+            ConfirmedMetricParcel(projectId=request.projectId, landRevisionId=request.landRevisionId, land=request.land),
+            request.projectId, request.landRevisionId,
+        )
+        distances, _ = _setback_rules(evidence, len(parcel.edges))
+        footprint = build_footprint(parcel, distances).candidate
+    except ImportError:
+        return _failure(request, "UNAVAILABLE", "GENERATION_UNAVAILABLE")
+    except ParcelError as error:
+        code = str(error)
+        return _failure(request, "UNSUPPORTED" if code.endswith("_UNSUPPORTED") else "INFEASIBLE", code)
+    except FootprintError as error:
+        return _failure(request, "INFEASIBLE" if str(error) == "EMPTY_BUILDABLE_REGION" else "NEEDS_REVIEW", str(error))
+    except Exception:
+        return _failure(request, "NEEDS_REVIEW", "GENERATION_FAILED")
+
+    if footprint.is_empty or footprint.area <= 0:
+        return _failure(request, "INFEASIBLE", "EMPTY_BUILDABLE_REGION")
+
+    by_level: dict[int, list[ExtendedRoomSlot]] = {}
+    for slot in request.roomProgram.rooms:
+        by_level.setdefault(slot.floorLevel, []).append(slot)
+    ground_slots = by_level.get(0, [])
+    if not ground_slots:
+        return _failure(request, "INFEASIBLE", "ROOM_PROGRAM_SIZE_UNSUPPORTED")
+    ground_required = sum(s.dimensions.minWidthM * s.dimensions.minDepthM for s in ground_slots)
+    if ground_required > footprint.area + 1e-6:
+        return _failure(request, "INFEASIBLE", "BUILDABLE_AREA_INSUFFICIENT")
+
+    limits = SearchLimits()
+    seed_rooms = _place_floor_rooms(footprint, ground_slots, request.adjacencyPreferences, limits)
+    if seed_rooms is None:
+        return _failure(request, "NEEDS_REVIEW", "D03_PLACEMENT_NOT_FOUND")
+    seed_rooms = canonical_rooms(seed_rooms)
+
+    # Collect valid pairwise-distinct ground variants that also pass upper floors + openings.
+    candidates = []
+    seen = set()
+    validated_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    xs = [float(p.x) for p in request.land.boundary.exterior]
+    ys = [float(p.y) for p in request.land.boundary.exterior]
+    land_bounds = (min(xs), min(ys), max(xs), max(ys)) if xs and ys else (0.0, 0.0, 1.0, 1.0)
+
+    valid_ground_nodes: list[tuple[tuple[PlacedRoom, ...], frozenset, list[tuple[int, tuple[PlacedRoom, ...]]]]] = []
+    scores: dict[tuple[int, int], object] = {}
+
+    for rooms in _variants(seed_rooms, footprint.bounds):
+        rooms = canonical_rooms(rooms)
+        if rooms in seen:
+            continue
+        if len(seen) >= 96:
+            break
+        seen.add(rooms)
+        boxes = [box(*r.bounds) for r in rooms]
+        if any(not footprint.covers(b) for b in boxes):
+            continue
+        if any(boxes[i].intersection(boxes[j]).area > 1e-6 for i in range(len(boxes)) for j in range(i + 1, len(boxes))):
+            continue
+
+        # Place any upper floors cleanly aligned with ground staircase.
+        ground_stair = next((r for r in rooms if r.room_type == "staircase"), None)
+        floor_layouts: list[tuple[int, tuple[PlacedRoom, ...]]] = [(0, rooms)]
+        upper_ok = True
+        for level in range(1, request.floorCount):
+            level_slots = by_level.get(level, [])
+            if not level_slots:
+                continue
+            stair_slot = next((s for s in level_slots if s.roomType == "staircase"), None)
+            other_slots = [s for s in level_slots if s is not stair_slot]
+            pinned: list[PlacedRoom] = []
+            avail_footprint = footprint
+            if stair_slot is not None and ground_stair is not None:
+                sx0, sy0, sx1, sy1 = ground_stair.bounds
+                pinned.append(PlacedRoom(stair_slot.slotId, "staircase", (sx0, sy0, sx1, sy1), ground_stair.rotated))
+                avail_footprint = footprint.difference(box(sx0, sy0, sx1, sy1))
+            elif stair_slot is not None:
+                other_slots.insert(0, stair_slot)
+            placed_upper = _place_floor_rooms(avail_footprint, other_slots, request.adjacencyPreferences, limits)
+            if placed_upper is None:
+                upper_ok = False
+                break
+            floor_layouts.append((level, canonical_rooms(tuple([*pinned, *placed_upper]))))
+        if not upper_ok:
+            continue
+
+        # Ensure physical access on every floor.
+        preview_plan_id = _id(request.projectId, request.landRevisionId, request.requirementsRevisionId, request.seed, "probe", len(seen))
+        floor_dicts = []
+        access_diags: list[tuple[str, str]] = []
+        access_ok = True
+        for level, fl_rooms in floor_layouts:
+            fdict = _build_floor_geometry(preview_plan_id, level, fl_rooms)
+            res = generate_openings(fdict, preview_plan_id, require_outside_entrance=(level == 0))
+            if any(sev == "CRITICAL" for _, sev in res.diagnostics):
+                access_ok = False
+                break
+            access_diags.extend(res.diagnostics)
+            floor_dicts.append(fdict)
+        if not access_ok:
+            continue
+
+        topology_walls = []
+        for i in range(len(rooms)):
+            for j in range(i + 1, len(rooms)):
+                wlen = _shared_wall(rooms[i].bounds, rooms[j].bounds)
+                if wlen > 1e-6 and wlen + 1e-6 >= limits.minSharedWallM:
+                    pair = (rooms[i].slot_id, rooms[j].slot_id) if rooms[i].slot_id < rooms[j].slot_id else (rooms[j].slot_id, rooms[i].slot_id)
+                    topology_walls.append(pair)
+        topology = frozenset(topology_walls)
+
+        idx = len(valid_ground_nodes)
+        neighbors = []
+        for prior, (other_rooms, other_topo, _) in enumerate(valid_ground_nodes):
+            metric = compare_layouts(rooms, other_rooms, topology, other_topo, footprint.bounds)
+            if metric.distinct:
+                scores[prior, idx] = metric
+                neighbors.append(prior)
+        found_triple = None
+        for a_i in range(len(neighbors)):
+            for b_i in range(a_i + 1, len(neighbors)):
+                if (neighbors[a_i], neighbors[b_i]) in scores:
+                    found_triple = (valid_ground_nodes[neighbors[a_i]], valid_ground_nodes[neighbors[b_i]], (rooms, topology, floor_layouts))
+                    break
+            if found_triple:
+                break
+        valid_ground_nodes.append((rooms, topology, floor_layouts))
+        if found_triple:
+            chosen = sorted(
+                enumerate(found_triple),
+                key=lambda item: (-_vastu_score(item[1][0], land_bounds), item[0]),
+            )
+            for ordinal, (_, (g_rooms, _, fls)) in enumerate(chosen):
+                revision = (request.projectId, request.landRevisionId, request.requirementsRevisionId)
+                candidate_sig = _canonical_hash([[level, [[str(r.slot_id), tuple(float(v) for v in r.bounds)] for r in fl_rooms]] for level, fl_rooms in fls])
+                plan_id = _id(*revision, request.seed, ordinal, candidate_sig)
+                final_floors = []
+                all_access_warnings = []
+                for level, fl_rooms in fls:
+                    fdict = _build_floor_geometry(plan_id, level, fl_rooms)
+                    res = generate_openings(fdict, plan_id, require_outside_entrance=(level == 0))
+                    if any(sev == "CRITICAL" for _, sev in res.diagnostics):
+                        return _failure(request, "INFEASIBLE", "PHYSICAL_ACCESS_UNSATISFIABLE")
+                    all_access_warnings.extend(c for c, s in res.diagnostics if s == "WARNING")
+                    final_floors.append(fdict)
+                geometry = {
+                    "schemaVersion": GEOMETRY_SCHEMA,
+                    "projectId": str(request.projectId),
+                    "planId": str(plan_id),
+                    "landRevisionId": str(request.landRevisionId),
+                    "requirementsRevisionId": str(request.requirementsRevisionId),
+                    "coordinateSystem": request.land.coordinateSystem.model_dump(mode="json"),
+                    "floors": final_floors,
+                }
+                geometry_hash = _canonical_hash(geometry)
+                total_area = sum((r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]) for _, fl_rooms in fls for r in fl_rooms)
+                ground_area = sum((r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]) for r in g_rooms)
+                total_rooms = sum(len(fl_rooms) for _, fl_rooms in fls)
+                warnings = [
+                    _diagnostic("SYNTHETIC_REGULATORY_EVIDENCE", "WARNING").model_dump(mode="json"),
+                    _diagnostic("OPENING_DIMENSIONS_DESIGN_PREFERENCE", "WARNING").model_dump(mode="json"),
+                    *[_diagnostic(code, "WARNING").model_dump(mode="json") for code in dict.fromkeys(all_access_warnings)],
+                ]
+                candidates.append({
+                    "projectId": str(request.projectId),
+                    "landRevisionId": str(request.landRevisionId),
+                    "requirementsRevisionId": str(request.requirementsRevisionId),
+                    "alternativeId": str(_id(plan_id, "alternative")),
+                    "geometry": geometry,
+                    "metrics": {"floorAreaM2": float(total_area), "footprintAreaM2": float(ground_area), "roomCount": total_rooms},
+                    "validation": {
+                        "projectId": str(request.projectId),
+                        "landRevisionId": str(request.landRevisionId),
+                        "requirementsRevisionId": str(request.requirementsRevisionId),
+                        "validationId": str(_id(plan_id, "validation", geometry_hash)),
+                        "candidateId": str(plan_id),
+                        "geometryHash": geometry_hash,
+                        "geometryValid": True,
+                        "requirementsMatch": True,
+                        "regulatoryEvidenceStatus": "REVIEWED",
+                        "hasBlockingIssues": False,
+                        "validatorVersion": VALIDATOR_VERSION,
+                        "ruleSetVersion": request.regulatoryEvidence.ruleSetVersion,
+                        "validatedAtUtc": validated_at,
+                        "diagnostics": warnings,
+                    },
+                    "diversitySignature": {"version": DIVERSITY_VERSION, "value": candidate_sig[:40]},
+                    "algorithmVersion": ALGORITHM_VERSION,
+                })
+            warning = _diagnostic("SYNTHETIC_REGULATORY_EVIDENCE", "WARNING")
+            return _envelope(request, "SUCCESS", None, [warning], candidates)
+
+    return _failure(request, "NEEDS_REVIEW", "INSUFFICIENT_DIVERSITY")
+
+
+def run_generation(run: Union[GenerationRunRequest, ExtendedGenerationRunRequest]) -> dict:
+    if isinstance(run, ExtendedGenerationRunRequest):
+        return _run_extended_generation(run)
     request = run.input
     evidence = request.regulatoryEvidence
     if evidence.status != "REVIEWED":

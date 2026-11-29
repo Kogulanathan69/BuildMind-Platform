@@ -93,6 +93,7 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
         }).WithName("PreviewLandTransformation").Accepts<GeoreferenceHttpInput>("application/json").Produces(200);
         project.MapPost("/land/validate", ValidateLandAsync).WithName("ValidateProjectLand").Accepts<PutLandHttpRequest>("application/json").Produces(200);
         project.MapPost("/land/confirm", P.PutLandAsync).WithName("ConfirmProjectLand").Accepts<PutLandHttpRequest>("application/json").Produces(201);
+        project.MapPost("/feasibility", AssessFeasibilityAsync).WithName("AssessProjectFeasibility").Accepts<AssessFeasibilityHttpRequest>(true, "application/json").Produces(200);
         project.MapGet("/generation-jobs/{jobId}/alternatives", AlternativesAsync).WithName("GetGenerationAlternatives");
         project.MapPost("/generation-jobs/{jobId}/select", SelectAsync).WithName("SelectGenerationAlternative").Accepts<SelectAlternativeHttpRequest>("application/json").Produces(201);
         project.MapPost("/plans", CreatePlanAsync).WithName("CreatePlanFromAlternative").Accepts<SelectAlternativeHttpRequest>("application/json").Produces(201);
@@ -140,6 +141,31 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
         var exterior = body.Value!.Exterior?.Select(p => p is null ? null! : new CoordinatePointDto { X = p.X, Y = p.Y }).ToArray();
         var result = await lands.ValidateAsync(project, exterior, token);
         return P.Map(result, check => new { check.Valid, check.Code, check.AreaM2, check.EdgeCount, persisted = false });
+    }
+
+    private static async Task<IResult> AssessFeasibilityAsync(string projectId, HttpContext context, GenerationService generation,
+        CancellationToken token)
+    {
+        NoStore(context);
+        if (!P.TryId(projectId, out var project)) return P.Invalid("projectId");
+        AssessFeasibilityHttpRequest request = new(null, null);
+        if (context.Request.ContentLength is > 0 || context.Request.HasJsonContentType())
+        {
+            var body = await P.ReadAsync<AssessFeasibilityHttpRequest>(context, token);
+            if (body.Failure is not null) return body.Failure;
+            request = body.Value!;
+        }
+        var result = await generation.AssessFeasibilityAsync(project,
+            new AssessFeasibilityCommand(request.ExpectedLandRevisionId, request.ExpectedRequirementsRevisionId), token);
+        return P.Map(result, f => new
+        {
+            f.SchemaVersion, f.ProjectId, f.LandRevisionId, f.RequirementsRevisionId, f.Status,
+            f.LandAreaM2, f.BuildableAreaM2, f.RequiredAreaM2, f.BuildableFootprint,
+            f.RegulatoryEvidenceStatus, f.RuleSetVersion, f.FeasibilityPolicyVersion,
+            diagnostics = f.Diagnostics.Select(d => new { d.Code, d.Severity, d.Message }),
+            persisted = false,
+            notice = "Pre-design area feasibility estimate using current land, requirements, and configured setbacks; not an architectural plan or legal approval.",
+        });
     }
 
     private static async Task<IResult> AlternativesAsync(string projectId, string jobId, HttpContext context, GenerationService generation,
@@ -304,6 +330,7 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
         extensions: new Dictionary<string, object?> { [ProblemDetailsDefaults.CodeExtension] = code });
 }
 
+public sealed record AssessFeasibilityHttpRequest(Guid? ExpectedLandRevisionId, Guid? ExpectedRequirementsRevisionId);
 public sealed record SelectAlternativeHttpRequest(Guid? JobId, Guid? AlternativeId, string? ChangeSummary);
 public sealed record CreateManualPlanHttpRequest(
     [property: JsonPropertyName("geometry")] PlanGeometryDto? Geometry,

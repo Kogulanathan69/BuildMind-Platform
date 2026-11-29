@@ -49,8 +49,10 @@ public sealed class PlanVersionService(
 
         var json = JsonSerializer.Serialize(computed.CandidateGeometry, PlanEditorJson.StrictOptions);
         var hash = PlanRevisionService.ComputeGeometryHash(json);
+        var policy = policies.Get();
         var check = await PlanSaveService.ValidateAsync(compute, land, requirement, computed.CandidateGeometry,
-            json, hash, SyntheticSetback(), token).ConfigureAwait(false);
+            json, hash, policy is { EvidenceMode: PlanningSchemas.EvidenceModeSynthetic, SyntheticSetbackM: { } setback } ? setback : null,
+            token, policy).ConfigureAwait(false);
         if (check.Status != PlanningStatus.Success) return new(check.Status, Code: check.Code);
         return PlanningResult<EditValidationResult>.Ok(new(computed.Status, computed.CandidateGeometry,
             hash, check.Value, computed.Diagnostics ?? []));
@@ -72,11 +74,12 @@ public sealed class PlanVersionService(
             || geometry.RequirementsRevisionId != requirement.Id || geometry.SchemaVersion != head.GeometrySchemaVersion)
             return new(PlanningStatus.ValidationFailed, Code: "GEOMETRY_BINDING_MISMATCH");
 
-        var setback = SyntheticSetback();
+        var policy = policies.Get();
+        var setback = policy is { EvidenceMode: PlanningSchemas.EvidenceModeSynthetic, SyntheticSetbackM: { } s } ? s : (double?)null;
         var json = JsonSerializer.Serialize(geometry, PlanEditorJson.StrictOptions);
         var hash = PlanRevisionService.ComputeGeometryHash(json);
         var check = await PlanSaveService.ValidateAsync(compute, land, requirement, geometry,
-            json, hash, setback, token).ConfigureAwait(false);
+            json, hash, setback, token, policy).ConfigureAwait(false);
         if (check.Status != PlanningStatus.Success) return new(check.Status, Code: check.Code);
         if (!check.Value!.GeometryValid || check.Value.Diagnostics.Any(d => d.Severity == "CRITICAL"))
             return new(PlanningStatus.ValidationFailed, Code: "GEOMETRY_VALIDATION_FAILED", Diagnostics: check.Value.Diagnostics);

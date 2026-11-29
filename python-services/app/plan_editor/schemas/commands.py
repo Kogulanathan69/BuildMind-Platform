@@ -30,6 +30,7 @@ class RemoveRoomPayload(StrictModel):
 class MoveRoomPayload(StrictModel):
     deltaX: FiniteNumber
     deltaY: FiniteNumber
+    neighborPolicy: Literal["reject", "adjustAdjacent"] = "reject"
 
 
 class ResizeRoomPayload(StrictModel):
@@ -37,6 +38,7 @@ class ResizeRoomPayload(StrictModel):
     scaleY: PositiveFiniteNumber
     anchorX: FiniteNumber | None = None
     anchorY: FiniteNumber | None = None
+    neighborPolicy: Literal["reject", "adjustAdjacent"] = "reject"
 
 
 class UpdateWallPayload(StrictModel):

@@ -15,6 +15,8 @@ public static class ProjectServiceRegistration
         services.TryAddSingleton<TimeProvider>(
             TimeProvider.System);
 
+        services.TryAddSingleton<IProjectIdempotencyStore, InMemoryProjectIdempotencyStore>();
+
         services.TryAddScoped<
             IProjectRepository,
             ProjectRepository>();

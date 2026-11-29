@@ -215,3 +215,71 @@ def test_candidate_transform_is_deterministic(geometry: PlanGeometry) -> None:
     second, second_changed = apply_command(geometry, command)
     assert first.model_dump(mode="json") == second.model_dump(mode="json")
     assert first_changed == second_changed
+
+
+def test_shared_wall_move_and_resize_with_adjust_adjacent_policy(geometry: PlanGeometry) -> None:
+    floor = geometry.floors[0]
+    room_a = floor.rooms[0]  # (2,4)->(6,7)
+    shared_wall = floor.walls[1]  # east wall of room_a at x=6, y=4..7
+    n_top, n_right, n_bottom = uuid4(), uuid4(), uuid4()
+    from app.plan_editor.schemas.geometry import CoordinatePoint, Room, Wall
+
+    floor.walls.extend([
+        Wall(id=n_bottom, start=CoordinatePoint(x=6, y=4), end=CoordinatePoint(x=10, y=4), thickness=0.2),
+        Wall(id=n_right, start=CoordinatePoint(x=10, y=4), end=CoordinatePoint(x=10, y=7), thickness=0.2),
+        Wall(id=n_top, start=CoordinatePoint(x=10, y=7), end=CoordinatePoint(x=6, y=7), thickness=0.2),
+    ])
+    room_b_id = uuid4()
+    floor.rooms.append(
+        Room(
+            id=room_b_id,
+            name="Neighbor Study",
+            type="study",
+            polygon=[
+                CoordinatePoint(x=6, y=4),
+                CoordinatePoint(x=10, y=4),
+                CoordinatePoint(x=10, y=7),
+                CoordinatePoint(x=6, y=7),
+                CoordinatePoint(x=6, y=4),
+            ],
+            wallIds=[shared_wall.id, n_bottom, n_right, n_top],
+        )
+    )
+
+    moved, changed_move = apply_command(
+        geometry,
+        make_command(geometry, "moveRoom", room_a.id, {"deltaX": 1.0, "deltaY": 0, "neighborPolicy": "adjustAdjacent"}),
+    )
+    assert room_b_id in changed_move
+    moved_b = next(r for r in moved.floors[0].rooms if r.id == room_b_id)
+    assert min(p.x for p in moved_b.polygon) == 7.0
+    assert max(p.x for p in moved_b.polygon) == 10.0
+    moved_shared = next(w for w in moved.floors[0].walls if w.id == shared_wall.id)
+    assert moved_shared.start.x == 7.0 and moved_shared.end.x == 7.0
+
+    resized, _ = apply_command(
+        geometry,
+        make_command(
+            geometry,
+            "resizeRoom",
+            room_a.id,
+            {"scaleX": 1.25, "scaleY": 1.0, "anchorX": 2.0, "anchorY": 4.0, "neighborPolicy": "adjustAdjacent"},
+        ),
+    )
+    resized_a = next(r for r in resized.floors[0].rooms if r.id == room_a.id)
+    resized_b = next(r for r in resized.floors[0].rooms if r.id == room_b_id)
+    assert max(p.x for p in resized_a.polygon) == 7.0
+    assert min(p.x for p in resized_b.polygon) == 7.0
+
+    # Excessive displacement collapsing neighbor below minimum extent still rejects cleanly.
+    with pytest.raises(EditOperationError) as raised:
+        apply_command(
+            geometry,
+            make_command(
+                geometry,
+                "moveRoom",
+                room_a.id,
+                {"deltaX": 3.8, "deltaY": 0, "neighborPolicy": "adjustAdjacent"},
+            ),
+        )
+    assert raised.value.code == "UNSUPPORTED_TOPOLOGY"

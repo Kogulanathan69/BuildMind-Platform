@@ -385,6 +385,8 @@ def _run_extended_generation(run: ExtendedGenerationRunRequest) -> dict:
 
     valid_ground_nodes: list[tuple[tuple[PlacedRoom, ...], frozenset, list[tuple[int, tuple[PlacedRoom, ...]]]]] = []
     scores: dict[tuple[int, int], object] = {}
+    any_upper_failed = False
+    any_access_failed = False
 
     for rooms in _variants(seed_rooms, footprint.bounds):
         rooms = canonical_rooms(rooms)
@@ -423,6 +425,7 @@ def _run_extended_generation(run: ExtendedGenerationRunRequest) -> dict:
                 break
             floor_layouts.append((level, canonical_rooms(tuple([*pinned, *placed_upper]))))
         if not upper_ok:
+            any_upper_failed = True
             continue
 
         # Ensure physical access on every floor.
@@ -439,6 +442,7 @@ def _run_extended_generation(run: ExtendedGenerationRunRequest) -> dict:
             access_diags.extend(res.diagnostics)
             floor_dicts.append(fdict)
         if not access_ok:
+            any_access_failed = True
             continue
 
         topology_walls = []
@@ -531,6 +535,10 @@ def _run_extended_generation(run: ExtendedGenerationRunRequest) -> dict:
             warning = _diagnostic("SYNTHETIC_REGULATORY_EVIDENCE", "WARNING")
             return _envelope(request, "SUCCESS", None, [warning], candidates)
 
+    if not valid_ground_nodes and any_upper_failed:
+        return _failure(request, "INFEASIBLE", "UPPER_FLOOR_LAYOUT_UNSATISFIABLE")
+    if not valid_ground_nodes and any_access_failed:
+        return _failure(request, "INFEASIBLE", "PHYSICAL_ACCESS_UNSATISFIABLE")
     return _failure(request, "NEEDS_REVIEW", "INSUFFICIENT_DIVERSITY")
 
 

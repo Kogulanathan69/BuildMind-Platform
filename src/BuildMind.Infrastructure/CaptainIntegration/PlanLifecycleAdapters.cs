@@ -229,7 +229,8 @@ internal sealed class ValidationLedgerWriter(BuildMindDbContext context, Transac
 
 internal sealed class LedgerValidationEvidenceSource(
     EditGeometryHandoff handoff, ICurrentUser user, ILandRevisionStore lands, IRequirementRevisionRepository requirements,
-    IGenerationPolicyProvider policies, IPlanningComputeClient compute, ValidationLedgerWriter ledger, TimeProvider time)
+    IGenerationPolicyProvider policies, IPlanningComputeClient compute, ValidationLedgerWriter ledger, TimeProvider time,
+    IApplicableRegulatoryConstraintResolver? constraintResolver = null)
     : ICandidateValidationEvidenceSource
 {
     public async Task<PlanValidationReferenceDto?> GetAsync(Guid projectId, Guid planId, string exactGeometryHash, CancellationToken token)
@@ -246,13 +247,17 @@ internal sealed class LedgerValidationEvidenceSource(
             return null;
         var policy = policies.Get();
         var synthetic = policy is { EvidenceMode: PlanningSchemas.EvidenceModeSynthetic, SyntheticSetbackM: not null };
+        ResolvedRegulatoryProfile? resolved = constraintResolver is null
+            ? null
+            : await constraintResolver.ResolveAsync(projectId, land, policy, token).ConfigureAwait(false);
+        var setbacks = resolved?.MappedEdgeSetbacksM
+            ?? (synthetic ? Enumerable.Repeat(policy!.SyntheticSetbackM!.Value, land.EdgeCount).ToArray() : null);
         PlanCheckResult check;
         try
         {
             var counts = PlanSaveService.ResolveExpectedRoomCounts(requirement, policy);
             check = await compute.ValidatePlanAsync(new PlanCheckRequest(projectId, land.Id, land.Land,
-                synthetic ? Enumerable.Repeat(policy!.SyntheticSetbackM!.Value, land.EdgeCount).ToArray() : null, counts, geometry,
-                snapshot.GeometryJson, exactGeometryHash), token).ConfigureAwait(false);
+                setbacks, counts, geometry, snapshot.GeometryJson, exactGeometryHash, resolved?.Constraints), token).ConfigureAwait(false);
         }
         catch (DependencyFailureException failure) when (failure.Kind == DependencyFailureKind.Timeout)
         {
@@ -468,6 +473,12 @@ internal sealed class MySqlFinalConfirmationTransaction(BuildMindDbContext conte
                 ConfirmedAtUtc = confirmation.ConfirmedAtUtc, WarningAcknowledgement = confirmation.WarningAcknowledgement,
             });
             await context.SaveChangesAsync(inner).ConfigureAwait(false);
+            await context.Set<BuildMind.Infrastructure.Persistence.Records.ProjectRecord>()
+                .Where(p => p.Id == confirmation.ProjectId && p.Status == "Created")
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.Status, "Confirmed")
+                    .SetProperty(p => p.UpdatedAtUtc, confirmation.ConfirmedAtUtc), inner)
+                .ConfigureAwait(false);
             return ProtectedWriteStatus.Written;
         }, token, currentUser?.TokenVersion).ConfigureAwait(false);
         return status switch

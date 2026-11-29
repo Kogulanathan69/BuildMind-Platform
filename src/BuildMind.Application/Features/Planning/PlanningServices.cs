@@ -370,19 +370,21 @@ public sealed partial class GenerationService
     private readonly IPlanningComputeClient compute;
     private readonly TimeProvider time;
     private readonly IGenerationJobQueue? queue;
+    private readonly IApplicableRegulatoryConstraintResolver? constraintResolver;
 
     public GenerationService(
         PlanningAccess access, ILandRevisionStore lands, IRequirementRevisionRepository requirements,
         IGenerationPolicyProvider policies, IRegulatoryEvidenceProvider evidence, IGenerationJobStore jobs,
         IPlanningComputeClient compute, TimeProvider time)
-        : this(access, lands, requirements, policies, evidence, jobs, compute, time, null)
+        : this(access, lands, requirements, policies, evidence, jobs, compute, time, null, null)
     {
     }
 
     public GenerationService(
         PlanningAccess access, ILandRevisionStore lands, IRequirementRevisionRepository requirements,
         IGenerationPolicyProvider policies, IRegulatoryEvidenceProvider evidence, IGenerationJobStore jobs,
-        IPlanningComputeClient compute, TimeProvider time, IGenerationJobQueue? queue)
+        IPlanningComputeClient compute, TimeProvider time, IGenerationJobQueue? queue,
+        IApplicableRegulatoryConstraintResolver? constraintResolver = null)
     {
         this.access = access;
         this.lands = lands;
@@ -393,6 +395,7 @@ public sealed partial class GenerationService
         this.compute = compute;
         this.time = time;
         this.queue = queue;
+        this.constraintResolver = constraintResolver;
     }
     public const int MaxRooms = 100;
     private static readonly Guid SyntheticReviewer = Guid.Parse("00000000-0000-4000-8000-00000000c0de");
@@ -433,16 +436,21 @@ public sealed partial class GenerationService
         try { regulatory = await evidence.GetAsync(projectId, land, requirement.Id, policy, token).ConfigureAwait(false); }
         catch (DependencyFailureException failure) { return LandService.DependencyFailure<FeasibilityResultDto>(failure); }
 
+        var resolved = constraintResolver is null
+            ? null
+            : await constraintResolver.ResolveAsync(projectId, land, policy, token).ConfigureAwait(false);
+        var effectiveEvidence = ApplyResolvedSetbacks(regulatory.Evidence, resolved?.MappedEdgeSetbacksM);
+
         var input = new GenerationInputDto
         {
             SchemaVersion = GenerationSchemas.Input, ProjectId = projectId, LandRevisionId = land.Id,
             RequirementsRevisionId = requirement.Id, Land = land.Land, RoomProgram = program,
-            AdjacencyPreferences = BuildAdjacency(requirement, program), RegulatoryEvidence = regulatory.Evidence, Seed = 1,
+            AdjacencyPreferences = BuildAdjacency(requirement, program), RegulatoryEvidence = effectiveEvidence, Seed = 1,
         };
         var mode = evidence.Mode(policy);
         try
         {
-            var result = await compute.AssessFeasibilityAsync(input, mode == PlanningSchemas.EvidenceModeSynthetic, token)
+            var result = await compute.AssessFeasibilityAsync(input, mode == PlanningSchemas.EvidenceModeSynthetic, resolved?.Constraints, token)
                 .ConfigureAwait(false);
             if (result.ProjectId != projectId || result.LandRevisionId != land.Id || result.RequirementsRevisionId != requirement.Id)
                 throw new DependencyFailureException("python", DependencyFailureKind.UnexpectedResponse);
@@ -483,17 +491,23 @@ public sealed partial class GenerationService
         try { regulatory = await evidence.GetAsync(projectId, land, requirement.Id, policy, token).ConfigureAwait(false); }
         catch (DependencyFailureException failure) { return LandService.DependencyFailure<GenerationJobView>(failure); }
 
+        var resolved = constraintResolver is null
+            ? null
+            : await constraintResolver.ResolveAsync(projectId, land, policy, token).ConfigureAwait(false);
+        var effectiveEvidence = ApplyResolvedSetbacks(regulatory.Evidence, resolved?.MappedEdgeSetbacksM);
+
         var input = new GenerationInputDto
         {
             SchemaVersion = GenerationSchemas.Input, ProjectId = projectId, LandRevisionId = land.Id,
             RequirementsRevisionId = requirement.Id, Land = land.Land, RoomProgram = program,
-            AdjacencyPreferences = BuildAdjacency(requirement, program), RegulatoryEvidence = regulatory.Evidence, Seed = seed,
+            AdjacencyPreferences = BuildAdjacency(requirement, program), RegulatoryEvidence = effectiveEvidence, Seed = seed,
         };
 
         var mode = evidence.Mode(policy);
         var initialStatus = command.Async && queue is not null ? GenerationJobStatus.Queued : GenerationJobStatus.Running;
         var startedJob = new GenerationJob(Guid.NewGuid(), projectId, actor, key, land.Id, requirement.Id,
-            initialStatus, null, null, null, mode, seed, PlanningClock.Now(time), null, [], regulatory.EvidencePackId);
+            initialStatus, null, null, null, mode, seed, PlanningClock.Now(time), null, [],
+            regulatory.EvidencePackId ?? resolved?.RuleSetVersion);
         switch (await jobs.TryStartAsync(startedJob, version, token).ConfigureAwait(false))
         {
             case ProtectedWriteStatus.Denied: return new(PlanningStatus.NotFound);
@@ -505,12 +519,34 @@ public sealed partial class GenerationService
         if (initialStatus == GenerationJobStatus.Queued)
         {
             queue!.Enqueue(new GenerationWorkItem(projectId, startedJob.Id, actor, version, input,
-                mode == PlanningSchemas.EvidenceModeSynthetic));
+                mode == PlanningSchemas.EvidenceModeSynthetic, resolved?.Constraints));
             return PlanningResult<GenerationJobView>.Ok(new(startedJob, []));
         }
 
-        return await ExecuteAndCompleteJobAsync(startedJob, version, input, mode == PlanningSchemas.EvidenceModeSynthetic, token)
+        return await ExecuteAndCompleteJobAsync(startedJob, version, input, mode == PlanningSchemas.EvidenceModeSynthetic,
+                resolved?.Constraints, token)
             .ConfigureAwait(false);
+    }
+
+    public async Task<PlanningResult<PlanComparisonResultDto>> CompareAlternativesAsync(
+        Guid projectId, Guid jobId, CancellationToken token)
+    {
+        var (status, _, _) = await access.AuthorizeAsync(projectId, token).ConfigureAwait(false);
+        if (status != PlanningStatus.Success) return new(status);
+        var job = jobId == Guid.Empty ? null : await jobs.GetAsync(projectId, jobId, token).ConfigureAwait(false);
+        if (job is null) return new(PlanningStatus.NotFound);
+        if (job.Status != GenerationJobStatus.Succeeded)
+            return new(PlanningStatus.Conflict, Code: "GENERATION_NOT_SUCCESSFUL");
+        var candidates = await jobs.GetCandidatesAsync(projectId, jobId, token).ConfigureAwait(false);
+        if (candidates.Count == 0)
+            return new(PlanningStatus.ValidationFailed, Code: "NO_CANDIDATES_AVAILABLE");
+        try
+        {
+            var comparison = await compute.CompareAlternativesAsync(
+                projectId, job.Id, job.LandRevisionId, job.RequirementsRevisionId, candidates, token).ConfigureAwait(false);
+            return PlanningResult<PlanComparisonResultDto>.Ok(comparison);
+        }
+        catch (DependencyFailureException failure) { return LandService.DependencyFailure<PlanComparisonResultDto>(failure); }
     }
 
     public async Task<PlanningResult<GenerationJobView>> ExecuteQueuedAsync(GenerationWorkItem work, CancellationToken token)
@@ -527,17 +563,19 @@ public sealed partial class GenerationService
             return new(PlanningStatus.Conflict);
 
         var running = existing with { Status = GenerationJobStatus.Running };
-        return await ExecuteAndCompleteJobAsync(running, work.AuthorizationVersion, work.Input, work.SyntheticReviewedSetbacks, token)
+        return await ExecuteAndCompleteJobAsync(running, work.AuthorizationVersion, work.Input, work.SyntheticReviewedSetbacks,
+                work.ApplicableConstraints, token)
             .ConfigureAwait(false);
     }
 
     private async Task<PlanningResult<GenerationJobView>> ExecuteAndCompleteJobAsync(
-        GenerationJob running, long version, GenerationInputDto input, bool syntheticReviewedSetbacks, CancellationToken token)
+        GenerationJob running, long version, GenerationInputDto input, bool syntheticReviewedSetbacks,
+        ApplicableRegulatoryConstraintsDto? applicableConstraints, CancellationToken token)
     {
         GenerationResultDto result;
         try
         {
-            result = await compute.RunGenerationAsync(input, syntheticReviewedSetbacks, token).ConfigureAwait(false);
+            result = await compute.RunGenerationAsync(input, syntheticReviewedSetbacks, applicableConstraints, token).ConfigureAwait(false);
             if (result.ProjectId != running.ProjectId || result.LandRevisionId != running.LandRevisionId
                 || result.RequirementsRevisionId != running.RequirementsRevisionId || result.Seed != running.Seed
                 || result.Alternatives.Any(a => a.Geometry.ProjectId != running.ProjectId
@@ -765,6 +803,30 @@ public sealed partial class GenerationService
         Status = RegulatoryEvidenceStatuses.Missing, RuleSetVersion = null, Constraints = [],
         Gaps = [new EvidenceGapDto { Code = gap }],
     };
+
+    internal static RegulatoryEvidenceDto ApplyResolvedSetbacks(
+        RegulatoryEvidenceDto source, IReadOnlyList<double>? mappedSetbacks)
+    {
+        if (mappedSetbacks is null || source.Constraints.Count != mappedSetbacks.Count || source.Constraints.Count == 0)
+            return source;
+        return new RegulatoryEvidenceDto
+        {
+            Status = source.Status,
+            RuleSetVersion = source.RuleSetVersion,
+            Constraints = source.Constraints.Select((c, i) => new ReviewedConstraintDto
+            {
+                RuleId = c.RuleId,
+                Type = c.Type,
+                Source = c.Source,
+                ParcelEdgeIndex = c.ParcelEdgeIndex,
+                DistanceM = mappedSetbacks[i],
+                Applicability = c.Applicability,
+                ReviewedBy = c.ReviewedBy,
+                ReviewReference = c.ReviewReference,
+            }).ToArray(),
+            Gaps = source.Gaps,
+        };
+    }
 }
 
 public sealed record RegulatoryEvidenceSelection(RegulatoryEvidenceDto Evidence, string? EvidencePackId = null);
@@ -857,7 +919,8 @@ public sealed record CreateManualPlanCommand(PlanGeometryDto? Geometry, string? 
 /// <summary>Saves one generated candidate as a new plan (revision 1) after server-side re-validation.</summary>
 public sealed class PlanSaveService(
     PlanningAccess access, IGenerationJobStore jobs, ILandRevisionStore lands, IRequirementRevisionRepository requirements,
-    IGenerationPolicyProvider policies, IPlanningComputeClient compute, IPlanCreationStore plans, TimeProvider time)
+    IGenerationPolicyProvider policies, IPlanningComputeClient compute, IPlanCreationStore plans, TimeProvider time,
+    IApplicableRegulatoryConstraintResolver? constraintResolver = null)
 {
     public async Task<PlanningResult<PlanRevisionSnapshot>> SaveCandidateAsync(
         Guid projectId, Guid jobId, Guid candidateId, SaveCandidateCommand command, CancellationToken token)
@@ -896,9 +959,12 @@ public sealed class PlanSaveService(
         var synthetic = job.EvidenceMode == PlanningSchemas.EvidenceModeSynthetic;
         if (synthetic && policy?.SyntheticSetbackM is null)
             return new(PlanningStatus.PolicyUnavailable, Code: "GENERATION_POLICY_UNAVAILABLE");
+        var resolved = constraintResolver is null
+            ? null
+            : await constraintResolver.ResolveAsync(projectId, land, policy, token).ConfigureAwait(false);
         var check = await ValidateAsync(compute, land, requirement, candidate.Geometry,
             candidate.GeometryJson, candidate.GeometryHash,
-            synthetic ? policy!.SyntheticSetbackM : null, token).ConfigureAwait(false);
+            synthetic ? policy!.SyntheticSetbackM : null, token, policy, resolved).ConfigureAwait(false);
         if (check.Status != PlanningStatus.Success) return new(check.Status, Code: check.Code);
         if (!check.Value!.GeometryValid || check.Value.RequirementsMatch != true)
             return new(PlanningStatus.ValidationFailed, Code: "CANDIDATE_REVALIDATION_FAILED", Diagnostics: check.Value.Diagnostics);
@@ -958,8 +1024,11 @@ public sealed class PlanSaveService(
 
         var policy = policies.Get();
         var synthetic = policy is { EvidenceMode: PlanningSchemas.EvidenceModeSynthetic, SyntheticSetbackM: not null };
+        var resolved = constraintResolver is null
+            ? null
+            : await constraintResolver.ResolveAsync(projectId, land, policy, token).ConfigureAwait(false);
         var check = await ValidateAsync(compute, land, requirement, normalized, geometryJson, geometryHash,
-            synthetic ? policy!.SyntheticSetbackM : null, token, policy).ConfigureAwait(false);
+            synthetic ? policy!.SyntheticSetbackM : null, token, policy, resolved).ConfigureAwait(false);
         if (check.Status != PlanningStatus.Success) return new(check.Status, Code: check.Code);
         if (!check.Value!.GeometryValid || check.Value.RequirementsMatch != true)
             return new(PlanningStatus.ValidationFailed, Code: "MANUAL_PLAN_VALIDATION_FAILED", Diagnostics: check.Value.Diagnostics);
@@ -1003,14 +1072,16 @@ public sealed class PlanSaveService(
 
     internal static async Task<PlanningResult<PlanCheckResult>> ValidateAsync(IPlanningComputeClient compute, LandRevision land,
         RequirementRevision requirement, PlanGeometryDto geometry, string geometryJson, string geometryHash,
-        double? setbackM, CancellationToken token, GenerationPolicy? policy = null)
+        double? setbackM, CancellationToken token, GenerationPolicy? policy = null, ResolvedRegulatoryProfile? resolved = null)
     {
         try
         {
             var counts = ResolveExpectedRoomCounts(requirement, policy);
-            var setbacks = setbackM is { } distance ? Enumerable.Repeat(distance, land.EdgeCount).ToArray() : null;
+            var setbacks = resolved?.MappedEdgeSetbacksM
+                ?? (setbackM is { } distance ? Enumerable.Repeat(distance, land.EdgeCount).ToArray() : null);
             return PlanningResult<PlanCheckResult>.Ok(await compute.ValidatePlanAsync(
-                new PlanCheckRequest(land.ProjectId, land.Id, land.Land, setbacks, counts, geometry, geometryJson, geometryHash), token).ConfigureAwait(false));
+                new PlanCheckRequest(land.ProjectId, land.Id, land.Land, setbacks, counts, geometry, geometryJson, geometryHash,
+                    resolved?.Constraints), token).ConfigureAwait(false));
         }
         catch (DependencyFailureException failure)
         {

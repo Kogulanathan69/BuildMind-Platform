@@ -66,7 +66,12 @@ internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlann
         }
     }
 
-    public async Task<FeasibilityResultDto> AssessFeasibilityAsync(GenerationInputDto input, bool syntheticReviewedSetbacks, CancellationToken token)
+    public Task<FeasibilityResultDto> AssessFeasibilityAsync(GenerationInputDto input, bool syntheticReviewedSetbacks, CancellationToken token) =>
+        AssessFeasibilityAsync(input, syntheticReviewedSetbacks, null, token);
+
+    public async Task<FeasibilityResultDto> AssessFeasibilityAsync(
+        GenerationInputDto input, bool syntheticReviewedSetbacks,
+        ApplicableRegulatoryConstraintsDto? applicableConstraints, CancellationToken token)
     {
         var groundRooms = input.RoomProgram.Rooms.Where(r => r.AssignedFloorLevel == 0).ToArray();
         var raw = await python.PostJsonVerifiedAsync<object, JsonElement>("internal/v1/land/feasibility",
@@ -92,6 +97,7 @@ internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlann
                 },
                 regulatoryEvidence = input.RegulatoryEvidence,
                 syntheticReviewedSetbacks,
+                applicableConstraints,
             }, (_, _) => true, token).ConfigureAwait(false);
         try
         {
@@ -103,13 +109,18 @@ internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlann
         }
     }
 
-    public async Task<GenerationResultDto> RunGenerationAsync(GenerationInputDto input, bool syntheticReviewedSetbacks, CancellationToken token)
+    public Task<GenerationResultDto> RunGenerationAsync(GenerationInputDto input, bool syntheticReviewedSetbacks, CancellationToken token) =>
+        RunGenerationAsync(input, syntheticReviewedSetbacks, null, token);
+
+    public async Task<GenerationResultDto> RunGenerationAsync(
+        GenerationInputDto input, bool syntheticReviewedSetbacks,
+        ApplicableRegulatoryConstraintsDto? applicableConstraints, CancellationToken token)
     {
         var isStrictV1 = input.RoomProgram.EffectiveFloorCount == 1
             && input.RoomProgram.CatalogueVersion == GenerationSchemas.RoomCatalogue
             && input.RoomProgram.Rooms.All(r => GenerationRoomTypes.Core.Contains(r.RoomType) && r.AssignedFloorLevel == 0);
         object payload = isStrictV1
-            ? new { schemaVersion = RunSchema, input, syntheticReviewedSetbacks }
+            ? new { schemaVersion = RunSchema, input, syntheticReviewedSetbacks, applicableConstraints }
             : new
             {
                 schemaVersion = RunSchemaV2,
@@ -138,6 +149,7 @@ internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlann
                     seed = input.Seed,
                 },
                 syntheticReviewedSetbacks,
+                applicableConstraints,
             };
         var raw = await python.PostJsonVerifiedAsync<object, JsonElement>("internal/v1/generation/run",
             payload, (_, _) => true, token).ConfigureAwait(false);
@@ -217,6 +229,7 @@ internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlann
                 schemaVersion = PlanSchema, projectId = request.ProjectId, landRevisionId = request.LandRevisionId,
                 land = request.Land, setbackDistancesM = request.SetbackDistancesM,
                 expectedRoomCounts = request.ExpectedRoomCounts,
+                applicableConstraints = request.ApplicableConstraints,
                 geometryJson = request.GeometryJson, geometryHash = computedHash,
             },
             (r, raw) => HasRequiredPlanResponseFields(raw)
@@ -237,6 +250,27 @@ internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlann
                      : r.Diagnostics.Any(d => d.Severity == DiagnosticSeverities.Critical)),
             token).ConfigureAwait(false);
         return new PlanCheckResult(wire.GeometryValid, wire.RequirementsMatch, wire.ValidatorVersion, wire.Diagnostics);
+    }
+
+    public async Task<PlanComparisonResultDto> CompareAlternativesAsync(
+        Guid projectId, Guid jobId, Guid landRevisionId, Guid requirementsRevisionId,
+        IReadOnlyList<GenerationCandidate> candidates, CancellationToken token)
+    {
+        var payload = new
+        {
+            jobId = jobId.ToString("D"),
+            projectId = projectId.ToString("D"),
+            landRevisionId = landRevisionId.ToString("D"),
+            requirementsRevisionId = requirementsRevisionId.ToString("D"),
+            alternatives = candidates.Select(c => new
+            {
+                alternativeId = c.Id.ToString("D"),
+                geometry = c.Geometry,
+            }).ToArray(),
+        };
+        var raw = await python.PostJsonVerifiedAsync<object, PlanComparisonResultDto>("internal/v1/plans/compare",
+            payload, (r, _) => r.JobId == jobId && r.ProjectId == projectId, token).ConfigureAwait(false);
+        return raw;
     }
 
     private static bool HasRequiredPlanResponseFields(JsonElement raw) =>

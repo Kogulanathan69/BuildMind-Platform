@@ -61,7 +61,8 @@ public sealed record GenerationWorkItem(
     Guid ActorId,
     long AuthorizationVersion,
     GenerationInputDto Input,
-    bool SyntheticReviewedSetbacks);
+    bool SyntheticReviewedSetbacks,
+    ApplicableRegulatoryConstraintsDto? ApplicableConstraints = null);
 
 public interface IGenerationJobQueue
 {
@@ -86,7 +87,56 @@ public sealed record LandCheckResult(bool Valid, string Code, double? AreaM2, in
 public sealed record PlanCheckRequest(
     Guid ProjectId, Guid LandRevisionId, MetricLandDto Land, IReadOnlyList<double>? SetbackDistancesM,
     IReadOnlyDictionary<string, int>? ExpectedRoomCounts, PlanGeometryDto Geometry,
-    string GeometryJson, string GeometryHash);
+    string GeometryJson, string GeometryHash,
+    ApplicableRegulatoryConstraintsDto? ApplicableConstraints = null);
+
+public sealed record ApplicableRegulatoryConstraintsDto(
+    string? JurisdictionId,
+    string? ConstraintSetVersion,
+    bool LegalStatusVerified = false,
+    double? MaxPlotCoveragePercent = null,
+    double? MaxFloorAreaRatio = null,
+    double? MaxBuildingHeightM = null,
+    double? AssumedFloorHeightM = null,
+    int? MaxFloors = null,
+    double? MinPlotAreaM2 = null,
+    double? MinStaircaseWidthM = null,
+    int? MinParkingSpaces = null,
+    IReadOnlyDictionary<string, double>? MinRoomAreasM2 = null,
+    bool RequireNaturalLightingWindow = false,
+    IReadOnlyList<string>? UnresolvedCategories = null);
+
+public sealed record ResolvedRegulatoryProfile(
+    ApplicableRegulatoryConstraintsDto? Constraints,
+    IReadOnlyList<double>? MappedEdgeSetbacksM,
+    string? RuleSetVersion);
+
+public interface IApplicableRegulatoryConstraintResolver
+{
+    Task<ResolvedRegulatoryProfile> ResolveAsync(Guid projectId, LandRevision land, GenerationPolicy? policy, CancellationToken cancellationToken);
+}
+
+public sealed record D06RoomBreakdownDto(string RoomType, int Count, double TotalAreaM2);
+
+public sealed record D06AlternativeComparisonDto(
+    Guid AlternativeId,
+    Guid CandidatePlanId,
+    string D05GeometryJsonSha256,
+    string D06ProjectionHash,
+    double SupportedAreaM2,
+    double TotalFloorAreaM2,
+    int RoomCount,
+    int WallCount,
+    int OpeningCount,
+    IReadOnlyList<D06RoomBreakdownDto> RoomBreakdown);
+
+public sealed record PlanComparisonResultDto(
+    string SchemaVersion,
+    Guid JobId,
+    Guid ProjectId,
+    Guid LandRevisionId,
+    Guid RequirementsRevisionId,
+    IReadOnlyList<D06AlternativeComparisonDto> Alternatives);
 
 public sealed record PlanCheckResult(
     bool GeometryValid, bool? RequirementsMatch, string ValidatorVersion, IReadOnlyList<DiagnosticDto> Diagnostics);
@@ -142,8 +192,17 @@ public interface IPlanningComputeClient
     /// <summary>Captain coordinate frame (CRS transformation, anchor, digest, physical edges). No persistence.</summary>
     Task<LandFrameResult> BuildLandFrameAsync(LandFrameInput input, CancellationToken cancellationToken);
     Task<FeasibilityResultDto> AssessFeasibilityAsync(GenerationInputDto input, bool syntheticReviewedSetbacks, CancellationToken cancellationToken);
+    Task<FeasibilityResultDto> AssessFeasibilityAsync(GenerationInputDto input, bool syntheticReviewedSetbacks,
+        ApplicableRegulatoryConstraintsDto? applicableConstraints, CancellationToken cancellationToken) =>
+        AssessFeasibilityAsync(input, syntheticReviewedSetbacks, cancellationToken);
     Task<GenerationResultDto> RunGenerationAsync(GenerationInputDto input, bool syntheticReviewedSetbacks, CancellationToken cancellationToken);
+    Task<GenerationResultDto> RunGenerationAsync(GenerationInputDto input, bool syntheticReviewedSetbacks,
+        ApplicableRegulatoryConstraintsDto? applicableConstraints, CancellationToken cancellationToken) =>
+        RunGenerationAsync(input, syntheticReviewedSetbacks, cancellationToken);
     Task<PlanCheckResult> ValidatePlanAsync(PlanCheckRequest request, CancellationToken cancellationToken);
+    Task<PlanComparisonResultDto> CompareAlternativesAsync(Guid projectId, Guid jobId, Guid landRevisionId,
+        Guid requirementsRevisionId, IReadOnlyList<GenerationCandidate> candidates, CancellationToken cancellationToken) =>
+        Task.FromResult(new PlanComparisonResultDto("captain-plan-comparison/1", jobId, projectId, landRevisionId, requirementsRevisionId, []));
 }
 
 /// <summary>Server-issued plan validation evidence (the only evidence a revision may cite).</summary>

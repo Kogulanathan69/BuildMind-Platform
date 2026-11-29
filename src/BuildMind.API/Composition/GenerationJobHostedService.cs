@@ -40,9 +40,16 @@ public sealed class GenerationJobHostedService(
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
+                var identity = scope.ServiceProvider.GetService<M5GenerationCurrentUser>();
+                if (identity is not null && item.SessionVersion is > 0)
+                    identity.Bind(item);
+                // Missing session under M5 cannot pass the locked authority check. No invented identity.
                 var service = scope.ServiceProvider.GetRequiredService<GenerationService>();
-                await service.ExecuteQueuedAsync(item, stoppingToken).ConfigureAwait(false);
-                status.Succeeded("generation-worker");
+                var result = await service.ExecuteQueuedAsync(item, stoppingToken).ConfigureAwait(false);
+                if (result.Status == PlanningStatus.Success)
+                    status.Succeeded("generation-worker");
+                else
+                    status.Failed("generation-worker", new InvalidOperationException("Generation did not succeed."));
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

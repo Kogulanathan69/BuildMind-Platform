@@ -214,8 +214,13 @@ internal sealed class MySqlGenerationJobStore(BuildMindDbContext context, Transa
         CancellationToken token) =>
         new ProtectedPlanningWriter(context, transactions).RunAsync(projectId, actorId, authorizationVersion, async inner =>
         {
+            var exact = await context.Set<GenerationJobRecord>().AsNoTracking().SingleOrDefaultAsync(j => j.Id == jobId
+                && j.ProjectId == projectId && j.RequestedBy == actorId && j.Status == nameof(GenerationJobStatus.Queued), inner).ConfigureAwait(false);
+            if (exact is null || (m5Authority is not null && !await m5Authority.IsReadyLockedAsync(projectId, actorId,
+                authorizationVersion, exact.RequirementsRevisionId, exact.LandRevisionId, inner).ConfigureAwait(false)))
+                return ProtectedWriteStatus.Conflict;
             var updated = await context.Set<GenerationJobRecord>()
-                .Where(j => j.Id == jobId && j.ProjectId == projectId && j.Status == nameof(GenerationJobStatus.Queued))
+                .Where(j => j.Id == jobId && j.ProjectId == projectId && j.RequestedBy == actorId && j.Status == nameof(GenerationJobStatus.Queued))
                 .ExecuteUpdateAsync(s => s.SetProperty(j => j.Status, nameof(GenerationJobStatus.Running)), inner)
                 .ConfigureAwait(false);
             return updated == 1 ? ProtectedWriteStatus.Written : ProtectedWriteStatus.Conflict;
@@ -225,10 +230,15 @@ internal sealed class MySqlGenerationJobStore(BuildMindDbContext context, Transa
         long authorizationVersion, CancellationToken token) =>
         new ProtectedPlanningWriter(context, transactions).RunAsync(completed.ProjectId, completed.RequestedBy, authorizationVersion, async inner =>
         {
+            if (m5Authority is not null && (completed.Status == GenerationJobStatus.Succeeded || candidates.Count != 0)
+                && !await m5Authority.IsReadyLockedAsync(completed.ProjectId, completed.RequestedBy, authorizationVersion,
+                    completed.RequirementsRevisionId, completed.LandRevisionId, inner).ConfigureAwait(false))
+                return ProtectedWriteStatus.Conflict;
             var diagnostics = PlanningJson.Write(completed.Diagnostics);
             var status = completed.Status.ToString();
             var updated = await context.Set<GenerationJobRecord>()
-                .Where(j => j.Id == completed.Id && j.ProjectId == completed.ProjectId
+                .Where(j => j.Id == completed.Id && j.ProjectId == completed.ProjectId && j.RequestedBy == completed.RequestedBy
+                    && j.LandRevisionId == completed.LandRevisionId && j.RequirementsRevisionId == completed.RequirementsRevisionId
                     && (j.Status == nameof(GenerationJobStatus.Running) || j.Status == nameof(GenerationJobStatus.Queued)))
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(j => j.Status, status)
@@ -252,6 +262,20 @@ internal sealed class MySqlGenerationJobStore(BuildMindDbContext context, Transa
             await context.SaveChangesAsync(inner).ConfigureAwait(false);
             return ProtectedWriteStatus.Written;
         }, token, currentUser?.TokenVersion);
+
+    // System terminal CAS, not a customer-authorized write. No client endpoint and no candidate/plan mutation.
+    public async Task<bool> TryAbandonAsync(GenerationJob exact, DateTimeOffset completedAtUtc, CancellationToken token)
+    {
+        if (exact.Status is not (GenerationJobStatus.Queued or GenerationJobStatus.Running)) return false;
+        var expected = exact.Status.ToString();
+        return await context.Set<GenerationJobRecord>().Where(j => j.Id == exact.Id && j.ProjectId == exact.ProjectId
+            && j.RequestedBy == exact.RequestedBy && j.RequirementsRevisionId == exact.RequirementsRevisionId
+            && j.LandRevisionId == exact.LandRevisionId && j.Status == expected)
+            .ExecuteUpdateAsync(s => s.SetProperty(j => j.Status, nameof(GenerationJobStatus.Failed))
+                .SetProperty(j => j.Outcome, GenerationOutcomes.Unavailable)
+                .SetProperty(j => j.ReasonCode, "GENERATION_AUTHORITY_OR_QUEUE_LOST")
+                .SetProperty(j => j.CompletedAtUtc, completedAtUtc), token).ConfigureAwait(false) == 1;
+    }
 
     public Task<int> MarkInterruptedJobsFailedAsync(string reasonCode, DateTimeOffset completedAtUtc, CancellationToken token) =>
         context.Set<GenerationJobRecord>()

@@ -20,6 +20,8 @@ namespace BuildMind.Application.Features.Planning;
 /// <summary>Trusted actor + fresh owner-scoped authorization snapshot (A1/A2/A8). Never a client value.</summary>
 public sealed class PlanningAccess(ICurrentUser user, IProjectAuthorizationPort authorization)
 {
+    // Captured only from the validated caller, never the HTTP request payload.
+    internal long? SessionVersion => user.IsAuthenticated ? user.SessionVersion : null;
     public async Task<(PlanningStatus Status, Guid Actor, long Version)> AuthorizeAsync(Guid projectId, CancellationToken token)
     {
         if (user.UserId is not { } actor || actor == Guid.Empty || !user.IsAuthenticated)
@@ -518,8 +520,16 @@ public sealed partial class GenerationService
 
         if (initialStatus == GenerationJobStatus.Queued)
         {
-            queue!.Enqueue(new GenerationWorkItem(projectId, startedJob.Id, actor, version, input,
-                mode == PlanningSchemas.EvidenceModeSynthetic, resolved?.Constraints));
+            try
+            {
+                queue!.Enqueue(new GenerationWorkItem(projectId, startedJob.Id, actor, version, input,
+                    mode == PlanningSchemas.EvidenceModeSynthetic, resolved?.Constraints, access.SessionVersion));
+            }
+            catch (InvalidOperationException)
+            {
+                await jobs.TryAbandonAsync(startedJob, PlanningClock.Now(time), CancellationToken.None).ConfigureAwait(false);
+                return new(PlanningStatus.DependencyUnavailable, Code: "GENERATION_QUEUE_UNAVAILABLE");
+            }
             return PlanningResult<GenerationJobView>.Ok(new(startedJob, []));
         }
 
@@ -554,13 +564,23 @@ public sealed partial class GenerationService
         ArgumentNullException.ThrowIfNull(work);
         var existing = await jobs.GetAsync(work.ProjectId, work.JobId, token).ConfigureAwait(false);
         if (existing is null) return new(PlanningStatus.NotFound);
+        if (existing.RequestedBy != work.ActorId || existing.ProjectId != work.ProjectId
+            || existing.Id != work.JobId || work.Input.ProjectId != existing.ProjectId
+            || work.Input.LandRevisionId != existing.LandRevisionId
+            || work.Input.RequirementsRevisionId != existing.RequirementsRevisionId
+            || work.Input.Seed != existing.Seed || work.SyntheticReviewedSetbacks != (existing.EvidenceMode == PlanningSchemas.EvidenceModeSynthetic))
+            return new(PlanningStatus.Conflict, Code: "QUEUED_INPUT_MISMATCH");
         if (existing.Status != GenerationJobStatus.Queued)
             return new(PlanningStatus.Conflict, new(existing, await jobs.GetCandidatesAsync(work.ProjectId, work.JobId, token).ConfigureAwait(false)));
 
         var claimed = await jobs.TryMarkRunningAsync(work.ProjectId, work.JobId, work.ActorId, work.AuthorizationVersion, token)
             .ConfigureAwait(false);
         if (claimed != ProtectedWriteStatus.Written)
+        {
+            // Exact Queued CAS: do not fail a job already claimed by another executor.
+            await jobs.TryAbandonAsync(existing, PlanningClock.Now(time), CancellationToken.None).ConfigureAwait(false);
             return new(PlanningStatus.Conflict);
+        }
 
         var running = existing with { Status = GenerationJobStatus.Running };
         return await ExecuteAndCompleteJobAsync(running, work.AuthorizationVersion, work.Input, work.SyntheticReviewedSetbacks,
@@ -589,7 +609,8 @@ public sealed partial class GenerationService
                 Status = GenerationJobStatus.Failed, Outcome = GenerationOutcomes.Unavailable,
                 ReasonCode = failure.Code, CompletedAtUtc = PlanningClock.Now(time),
             };
-            await jobs.TryCompleteAsync(failed, [], version, CancellationToken.None).ConfigureAwait(false);
+            if (await jobs.TryCompleteAsync(failed, [], version, CancellationToken.None).ConfigureAwait(false) != ProtectedWriteStatus.Written)
+                await jobs.TryAbandonAsync(running, PlanningClock.Now(time), CancellationToken.None).ConfigureAwait(false);
             return LandService.DependencyFailure<GenerationJobView>(failure);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -599,7 +620,8 @@ public sealed partial class GenerationService
                 Status = GenerationJobStatus.Failed, Outcome = GenerationOutcomes.Unavailable,
                 ReasonCode = "GENERATION_CANCELLED", CompletedAtUtc = PlanningClock.Now(time),
             };
-            await jobs.TryCompleteAsync(cancelled, [], version, CancellationToken.None).ConfigureAwait(false);
+            if (await jobs.TryCompleteAsync(cancelled, [], version, CancellationToken.None).ConfigureAwait(false) != ProtectedWriteStatus.Written)
+                await jobs.TryAbandonAsync(running, PlanningClock.Now(time), CancellationToken.None).ConfigureAwait(false);
             throw;
         }
         catch (Exception)
@@ -609,7 +631,8 @@ public sealed partial class GenerationService
                 Status = GenerationJobStatus.Failed, Outcome = GenerationOutcomes.Unavailable,
                 ReasonCode = "GENERATION_EXECUTION_FAILED", CompletedAtUtc = PlanningClock.Now(time),
             };
-            await jobs.TryCompleteAsync(failed, [], version, CancellationToken.None).ConfigureAwait(false);
+            if (await jobs.TryCompleteAsync(failed, [], version, CancellationToken.None).ConfigureAwait(false) != ProtectedWriteStatus.Written)
+                await jobs.TryAbandonAsync(running, PlanningClock.Now(time), CancellationToken.None).ConfigureAwait(false);
             throw;
         }
 
@@ -631,7 +654,10 @@ public sealed partial class GenerationService
             CompletedAtUtc = now, Diagnostics = result.Diagnostics,
         };
         if (await jobs.TryCompleteAsync(completed, candidates, version, token).ConfigureAwait(false) != ProtectedWriteStatus.Written)
-            return new(PlanningStatus.NotFound); // authorization changed during generation: nothing is published
+        {
+            await jobs.TryAbandonAsync(running, PlanningClock.Now(time), CancellationToken.None).ConfigureAwait(false);
+            return new(PlanningStatus.NotFound); // authorization or applicable inputs changed; no candidates published
+        }
 
         var view = new GenerationJobView(completed, candidates);
         return success

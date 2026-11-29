@@ -62,7 +62,8 @@ public sealed record GenerationWorkItem(
     long AuthorizationVersion,
     GenerationInputDto Input,
     bool SyntheticReviewedSetbacks,
-    ApplicableRegulatoryConstraintsDto? ApplicableConstraints = null);
+    ApplicableRegulatoryConstraintsDto? ApplicableConstraints = null,
+    long? SessionVersion = null);
 
 public interface IGenerationJobQueue
 {
@@ -178,6 +179,10 @@ public interface IGenerationJobStore
     /// <summary>Protected Running/Queued -> terminal transition plus candidate inserts in one transaction.</summary>
     Task<ProtectedWriteStatus> TryCompleteAsync(GenerationJob completed, IReadOnlyList<GenerationCandidate> candidates,
         long authorizationVersion, CancellationToken cancellationToken);
+
+    /// <summary>Internal worker-only terminal CAS: an exact nonterminal job may fail, never publish candidates.</summary>
+    Task<bool> TryAbandonAsync(GenerationJob exact, DateTimeOffset completedAtUtc, CancellationToken cancellationToken)
+        => Task.FromResult(false);
 
     /// <summary>Marks any jobs left Queued or Running from a prior process lifetime as Failed.</summary>
     Task<int> MarkInterruptedJobsFailedAsync(string reasonCode, DateTimeOffset completedAtUtc,

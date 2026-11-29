@@ -11,40 +11,17 @@
         "tags": [
           "Account security"
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "400": {
-            "description": "Observed live (400)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Observed live (429)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Observed live (422)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
           "204": {
             "description": "No Content"
           }
@@ -53,34 +30,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "currentPassword": {
-                    "type": "string"
-                  },
-                  "newPassword": {
-                    "type": "string"
-                  },
-                  "confirmPassword": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "confirmPassword",
-                  "currentPassword",
-                  "newPassword"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/users/me/security": {
@@ -141,9 +91,6 @@
           "Account security"
         ],
         "responses": {
-          "200": {
-            "description": "OK"
-          },
           "202": {
             "description": "Accepted"
           }
@@ -160,20 +107,17 @@
         "tags": [
           "Account security"
         ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "422": {
-            "description": "Observed live (422)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerificationCodeRequest"
               }
             }
           },
+          "required": true
+        },
+        "responses": {
           "204": {
             "description": "No Content"
           }
@@ -182,26 +126,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "code": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "code"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/users/me/security-events": {
@@ -318,16 +243,6 @@
                 }
               }
             }
-          },
-          "403": {
-            "description": "Observed live (403)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
           }
         },
         "security": [
@@ -375,16 +290,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DependencyReportDto"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Observed live (403)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -764,6 +669,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -819,26 +734,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "reason": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "reason"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/admin/accounts/{userId}/activate": {
@@ -856,6 +752,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -911,26 +817,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "reason": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "reason"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/admin/accounts/{userId}/roles": {
@@ -948,6 +835,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -991,30 +888,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "granted": {
-                    "type": "boolean"
-                  },
-                  "role": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "granted",
-                  "role"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/admin/accounts/{userId}/invitation": {
@@ -1172,6 +1046,16 @@
         "tags": [
           "Admin"
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteStaffRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -1220,38 +1104,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "email": {
-                    "type": "string",
-                    "format": "email"
-                  },
-                  "fullName": {
-                    "type": "string"
-                  },
-                  "modules": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  }
-                },
-                "required": [
-                  "email",
-                  "fullName",
-                  "modules"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/admin/staff/{userId}/modules": {
@@ -1269,6 +1122,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModulesRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -1334,33 +1197,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "modules": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "expectedScopeVersion": {
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "expectedScopeVersion",
-                  "modules"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/admin/proposals": {
@@ -1427,6 +1264,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -1530,26 +1377,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "expectedRowVersion": {
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "expectedRowVersion"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/admin/proposals/{proposalId}/reject": {
@@ -1567,16 +1395,6 @@
             }
           }
         ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1586,7 +1404,17 @@
             }
           },
           "required": true
-        }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
       }
     },
     "/api/v1/admin/tasks": {
@@ -1641,6 +1469,16 @@
         "tags": [
           "Admin"
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTaskRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -1715,40 +1553,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "assigneeId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "title": {
-                    "type": "string"
-                  },
-                  "module": {
-                    "type": "string"
-                  },
-                  "projectId": {
-                    "type": "string",
-                    "format": "uuid"
-                  }
-                },
-                "required": [
-                  "assigneeId",
-                  "module",
-                  "projectId",
-                  "title"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/admin/tasks/{taskId}": {
@@ -1902,16 +1707,6 @@
             }
           }
         ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1921,7 +1716,17 @@
             }
           },
           "required": true
-        }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
       }
     },
     "/api/v1/admin/policies": {
@@ -2001,16 +1806,6 @@
             }
           }
         ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2020,7 +1815,17 @@
             }
           },
           "required": true
-        }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
       }
     },
     "/api/v1/admin/monitoring/{kind}": {
@@ -2245,16 +2050,6 @@
         "responses": {
           "200": {
             "description": "OK"
-          },
-          "403": {
-            "description": "Observed live (403)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
           }
         },
         "security": [
@@ -2267,6 +2062,16 @@
         "tags": [
           "Admin"
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogueImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -2353,136 +2158,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "version": {
-                    "type": "string"
-                  },
-                  "provenance": {
-                    "type": "string"
-                  },
-                  "document": {
-                    "type": "object",
-                    "properties": {
-                      "version": {
-                        "type": "string"
-                      },
-                      "schemaVersion": {
-                        "type": "string"
-                      },
-                      "floorCountBounds": {
-                        "type": "object",
-                        "properties": {
-                          "minimum": {
-                            "type": "integer"
-                          },
-                          "maximum": {
-                            "type": "integer"
-                          }
-                        },
-                        "required": [
-                          "maximum",
-                          "minimum"
-                        ]
-                      },
-                      "rooms": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "bounds": {
-                              "type": "object",
-                              "properties": {
-                                "maximum": {
-                                  "type": "integer"
-                                },
-                                "minimum": {
-                                  "type": "integer"
-                                }
-                              },
-                              "required": [
-                                "maximum",
-                                "minimum"
-                              ]
-                            },
-                            "required": {
-                              "type": "boolean"
-                            },
-                            "roomType": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "bounds",
-                            "required",
-                            "roomType"
-                          ]
-                        }
-                      },
-                      "additionalSpaces": {
-                        "type": "array",
-                        "items": {}
-                      },
-                      "relationships": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "allowsSelfReference": {
-                              "type": "boolean"
-                            },
-                            "directed": {
-                              "type": "boolean"
-                            },
-                            "kind": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "allowsSelfReference",
-                            "directed",
-                            "kind"
-                          ]
-                        }
-                      },
-                      "designMethods": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      },
-                      "designMethodRequired": {
-                        "type": "boolean"
-                      }
-                    },
-                    "required": [
-                      "additionalSpaces",
-                      "designMethodRequired",
-                      "designMethods",
-                      "floorCountBounds",
-                      "relationships",
-                      "rooms",
-                      "schemaVersion",
-                      "version"
-                    ]
-                  }
-                },
-                "required": [
-                  "document",
-                  "provenance",
-                  "version"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/admin/catalogues/{version}": {
@@ -2699,6 +2375,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogueTransitionRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -2765,26 +2451,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "expectedRowVersion": {
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "expectedRowVersion"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/admin/catalogues/{version}/retire": {
@@ -2802,6 +2469,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogueTransitionRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -2869,26 +2546,51 @@
           {
             "Bearer": []
           }
+        ]
+      }
+    },
+    "/api/v1/admin/regulatory-constraints": {
+      "get": {
+        "tags": [
+          "Admin"
         ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "expectedRowVersion": {
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "expectedRowVersion"
-                ]
-              }
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/regulatory-constraints/{constraintKey}": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "parameters": [
+          {
+            "name": "constraintKey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           }
-        }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
       }
     },
     "/api/v1/admin/architects": {
@@ -2911,6 +2613,16 @@
         "tags": [
           "Admin"
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateArchitectRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -2973,35 +2685,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "userId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "displayName": {
-                    "type": "string"
-                  },
-                  "registrationNumber": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "displayName",
-                  "registrationNumber",
-                  "userId"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/admin/architects/{recipientId}/verification": {
@@ -3019,6 +2703,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerificationRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -3088,34 +2782,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "status": {
-                    "type": "string"
-                  },
-                  "reference": {
-                    "type": "string"
-                  },
-                  "expectedRowVersion": {
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "expectedRowVersion",
-                  "reference",
-                  "status"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/admin/architects/{recipientId}/listing": {
@@ -3133,6 +2800,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListingRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -3202,34 +2879,394 @@
           {
             "Bearer": []
           }
+        ]
+      }
+    },
+    "/api/v1/admin/regulations/documents": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/regulations/extractions": {
+      "post": {
+        "tags": [
+          "Admin"
         ],
         "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "isListed": {
-                    "type": "boolean"
-                  },
-                  "acceptingRequests": {
-                    "type": "boolean"
-                  },
-                  "expectedRowVersion": {
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "acceptingRequests",
-                  "expectedRowVersion",
-                  "isListed"
-                ]
+                "$ref": "#/components/schemas/StartExtractionHttpRequest"
               }
             }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created"
           }
-        }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      },
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/regulations/extractions/{jobId}": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/regulations/extractions/{jobId}/retry": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/regulations/extractions/{jobId}/review-package": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/regulations/rule-candidates": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jurisdiction",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/regulations/rule-candidates/{candidateId}": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "parameters": [
+          {
+            "name": "candidateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Admin"
+        ],
+        "parameters": [
+          {
+            "name": "candidateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectCandidateHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/regulations/rule-candidates/{candidateId}/verify": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "parameters": [
+          {
+            "name": "candidateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyCandidateHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/regulations/rule-candidates/{candidateId}/reject": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "parameters": [
+          {
+            "name": "candidateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectCandidateHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/regulations/rule-candidates/{candidateId}/publish-proposal": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "parameters": [
+          {
+            "name": "candidateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitPublicationHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
       }
     },
     "/api/v1/architects": {
@@ -3297,16 +3334,6 @@
         "responses": {
           "200": {
             "description": "OK"
-          },
-          "403": {
-            "description": "Observed live (403)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
           }
         },
         "security": [
@@ -3410,16 +3437,6 @@
         "responses": {
           "200": {
             "description": "OK"
-          },
-          "403": {
-            "description": "Observed live (403)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
           }
         },
         "security": [
@@ -3446,25 +3463,7 @@
         ],
         "responses": {
           "200": {
-            "description": "OK",
-            "content": {
-              "application/pdf": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Observed live (404)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
+            "description": "OK"
           }
         },
         "security": [
@@ -3489,6 +3488,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RespondRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -3557,30 +3566,35 @@
           {
             "Bearer": []
           }
+        ]
+      }
+    },
+    "/api/v1/architect/requests/{requestId}/complete": {
+      "post": {
+        "tags": [
+          "Architect portal"
         ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "decision": {
-                    "type": "string"
-                  },
-                  "note": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "decision",
-                  "note"
-                ]
-              }
+        "operationId": "CompleteArchitectRequest",
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           }
-        }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
       }
     },
     "/api/v1/architect/requests/{requestId}/feedback": {
@@ -3598,6 +3612,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -3660,30 +3684,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string"
-                  },
-                  "body": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "body",
-                  "kind"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/auth/register": {
@@ -3954,9 +3955,6 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "OK"
-          },
           "204": {
             "description": "No Content"
           }
@@ -3974,9 +3972,6 @@
           "Authentication"
         ],
         "responses": {
-          "200": {
-            "description": "OK"
-          },
           "204": {
             "description": "No Content"
           }
@@ -4265,9 +4260,6 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "OK"
-          },
           "204": {
             "description": "No Content"
           }
@@ -4332,16 +4324,6 @@
         "tags": [
           "Notifications"
         ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -4351,7 +4333,17 @@
             }
           },
           "required": true
-        }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
       }
     },
     "/api/v1/projects/{projectId}/plans/{planId}/versions": {
@@ -4506,6 +4498,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveVersionHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -4648,266 +4650,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "expectedBaseRevisionId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "geometry": {
-                    "type": "object",
-                    "properties": {
-                      "schemaVersion": {
-                        "type": "string"
-                      },
-                      "projectId": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "planId": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "landRevisionId": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "requirementsRevisionId": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "coordinateSystem": {
-                        "type": "object",
-                        "properties": {
-                          "type": {
-                            "type": "string"
-                          },
-                          "unit": {
-                            "type": "string"
-                          },
-                          "origin": {
-                            "type": "object",
-                            "properties": {
-                              "x": {
-                                "type": "integer"
-                              },
-                              "y": {
-                                "type": "integer"
-                              }
-                            },
-                            "required": [
-                              "x",
-                              "y"
-                            ]
-                          },
-                          "xDirection": {
-                            "type": "string"
-                          },
-                          "yDirection": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "origin",
-                          "type",
-                          "unit",
-                          "xDirection",
-                          "yDirection"
-                        ]
-                      },
-                      "floors": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "id": {
-                              "type": "string",
-                              "format": "uuid"
-                            },
-                            "level": {
-                              "type": "integer"
-                            },
-                            "rooms": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "id": {
-                                    "type": "string",
-                                    "format": "uuid"
-                                  },
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "polygon": {
-                                    "type": "array",
-                                    "items": {
-                                      "type": "object",
-                                      "properties": {
-                                        "x": {
-                                          "type": "number"
-                                        },
-                                        "y": {
-                                          "type": "number"
-                                        }
-                                      },
-                                      "required": [
-                                        "x",
-                                        "y"
-                                      ]
-                                    }
-                                  },
-                                  "type": {
-                                    "type": "string"
-                                  },
-                                  "wallIds": {
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string",
-                                      "format": "uuid"
-                                    }
-                                  }
-                                },
-                                "required": [
-                                  "id",
-                                  "name",
-                                  "polygon",
-                                  "type",
-                                  "wallIds"
-                                ]
-                              }
-                            },
-                            "walls": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "end": {
-                                    "type": "object",
-                                    "properties": {
-                                      "x": {
-                                        "type": "number"
-                                      },
-                                      "y": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "x",
-                                      "y"
-                                    ]
-                                  },
-                                  "id": {
-                                    "type": "string",
-                                    "format": "uuid"
-                                  },
-                                  "start": {
-                                    "type": "object",
-                                    "properties": {
-                                      "x": {
-                                        "type": "number"
-                                      },
-                                      "y": {
-                                        "type": "number"
-                                      }
-                                    },
-                                    "required": [
-                                      "x",
-                                      "y"
-                                    ]
-                                  },
-                                  "thickness": {
-                                    "type": "number"
-                                  }
-                                },
-                                "required": [
-                                  "end",
-                                  "id",
-                                  "start",
-                                  "thickness"
-                                ]
-                              }
-                            },
-                            "openings": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "id": {
-                                    "type": "string",
-                                    "format": "uuid"
-                                  },
-                                  "offset": {
-                                    "type": "number"
-                                  },
-                                  "type": {
-                                    "type": "string"
-                                  },
-                                  "wallId": {
-                                    "type": "string",
-                                    "format": "uuid"
-                                  },
-                                  "width": {
-                                    "oneOf": [
-                                      {
-                                        "type": "integer"
-                                      },
-                                      {
-                                        "type": "number"
-                                      }
-                                    ]
-                                  }
-                                },
-                                "required": [
-                                  "id",
-                                  "offset",
-                                  "type",
-                                  "wallId",
-                                  "width"
-                                ]
-                              }
-                            }
-                          },
-                          "required": [
-                            "id",
-                            "level",
-                            "openings",
-                            "rooms",
-                            "walls"
-                          ]
-                        }
-                      }
-                    },
-                    "required": [
-                      "coordinateSystem",
-                      "floors",
-                      "landRevisionId",
-                      "planId",
-                      "projectId",
-                      "requirementsRevisionId",
-                      "schemaVersion"
-                    ]
-                  },
-                  "changeSummary": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "changeSummary",
-                  "expectedBaseRevisionId",
-                  "geometry"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/projects/{projectId}/plans/{planId}/versions/{revisionId}": {
@@ -5326,6 +5069,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanEditRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -5696,92 +5449,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "baseRevisionId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "command": {
-                    "type": "object",
-                    "properties": {
-                      "commandId": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "commandType": {
-                        "type": "string"
-                      },
-                      "floorId": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "payload": {
-                        "type": "object",
-                        "properties": {
-                          "anchorX": {
-                            "type": "number"
-                          },
-                          "anchorY": {
-                            "type": "number"
-                          },
-                          "scaleX": {
-                            "type": "number"
-                          },
-                          "scaleY": {
-                            "type": "integer"
-                          }
-                        },
-                        "required": [
-                          "anchorX",
-                          "anchorY",
-                          "scaleX",
-                          "scaleY"
-                        ]
-                      },
-                      "targetId": {
-                        "type": "string",
-                        "format": "uuid"
-                      }
-                    },
-                    "required": [
-                      "commandId",
-                      "commandType",
-                      "floorId",
-                      "payload",
-                      "targetId"
-                    ]
-                  },
-                  "planId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "projectId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "schemaVersion": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "baseRevisionId",
-                  "command",
-                  "planId",
-                  "projectId",
-                  "schemaVersion"
-                ]
-              }
-            }
-          }
-        }
+        ]
       },
       "get": {
         "tags": [
@@ -5813,26 +5481,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EditCandidateListDto"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Observed live (404)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Observed live (401)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -5877,6 +5525,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyCandidateHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -5969,26 +5627,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "acknowledgedWarnings": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "acknowledgedWarnings"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/projects/{projectId}/plans/{planId}/candidates/{candidateId}/reject": {
@@ -6205,6 +5844,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectAlternativeHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -6327,36 +5976,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "jobId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "alternativeId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "changeSummary": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "alternativeId",
-                  "changeSummary",
-                  "jobId"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/projects/{projectId}/plans/{planId}": {
@@ -6802,6 +6422,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPlanHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -6902,35 +6532,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "revisionId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "expectedGeometryHash": {
-                    "type": "string"
-                  },
-                  "acknowledgedWarnings": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "acknowledgedWarnings",
-                  "expectedGeometryHash",
-                  "revisionId"
-                ]
-              }
-            }
-          }
-        }
+        ]
       },
       "get": {
         "tags": [
@@ -6962,26 +6564,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PlanConfirmationDto"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Observed live (404)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Observed live (401)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -7180,6 +6762,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutLandHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -7374,87 +6966,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "expectedCurrentLandRevisionId": {
-                    "type": "string",
-                    "nullable": true
-                  },
-                  "exterior": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "x": {
-                          "type": "integer"
-                        },
-                        "y": {
-                          "type": "integer"
-                        }
-                      },
-                      "required": [
-                        "x",
-                        "y"
-                      ]
-                    }
-                  },
-                  "georeference": {
-                    "type": "object",
-                    "properties": {
-                      "calculationCrs": {
-                        "nullable": true
-                      },
-                      "sourceCrs": {
-                        "type": "string"
-                      },
-                      "sourceExterior": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "x": {
-                              "type": "number"
-                            },
-                            "y": {
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "x",
-                            "y"
-                          ]
-                        }
-                      },
-                      "sourceUnit": {
-                        "nullable": true
-                      }
-                    },
-                    "required": [
-                      "calculationCrs",
-                      "sourceCrs",
-                      "sourceExterior",
-                      "sourceUnit"
-                    ]
-                  },
-                  "surveyId": {
-                    "type": "string",
-                    "format": "uuid"
-                  }
-                },
-                "required": [
-                  "expectedCurrentLandRevisionId"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/projects/{projectId}/generation-jobs": {
@@ -7473,6 +6985,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartGenerationHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -7989,40 +7511,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "expectedLandRevisionId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "expectedRequirementsRevisionId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "idempotencyKey": {
-                    "type": "string"
-                  },
-                  "seed": {
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "expectedLandRevisionId",
-                  "expectedRequirementsRevisionId",
-                  "idempotencyKey",
-                  "seed"
-                ]
-              }
-            }
-          }
-        }
+        ]
       },
       "get": {
         "tags": [
@@ -8046,26 +7535,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GenerationJobListDto"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Observed live (404)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Observed live (401)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -8617,6 +8086,15 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveCandidateHttpRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -8739,26 +8217,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "changeSummary": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "changeSummary"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/projects/{projectId}/surveys/{surveyId}/extraction": {
@@ -9048,6 +8507,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SurveyReviewHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -9186,59 +8655,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "decisions": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "action": {
-                          "type": "string"
-                        },
-                        "correctedUnit": {
-                          "type": "string"
-                        },
-                        "correctedValue": {
-                          "type": "integer"
-                        },
-                        "measurementIndex": {
-                          "type": "integer"
-                        }
-                      },
-                      "required": [
-                        "action",
-                        "measurementIndex"
-                      ]
-                    }
-                  },
-                  "expectedVersion": {
-                    "type": "integer"
-                  },
-                  "extractionId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "note": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "decisions",
-                  "expectedVersion",
-                  "extractionId"
-                ]
-              }
-            }
-          }
-        }
+        ]
       },
       "get": {
         "tags": [
@@ -9743,6 +9160,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GeoreferenceHttpInput"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -9973,53 +9400,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "sourceCrs": {
-                    "type": "string"
-                  },
-                  "sourceUnit": {
-                    "nullable": true
-                  },
-                  "calculationCrs": {
-                    "nullable": true
-                  },
-                  "sourceExterior": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "x": {
-                          "type": "number"
-                        },
-                        "y": {
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "x",
-                        "y"
-                      ]
-                    }
-                  }
-                },
-                "required": [
-                  "calculationCrs",
-                  "sourceCrs",
-                  "sourceExterior",
-                  "sourceUnit"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/projects/{projectId}/land/validate": {
@@ -10038,6 +9419,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutLandHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -10091,41 +9482,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "exterior": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "x": {
-                          "type": "integer"
-                        },
-                        "y": {
-                          "type": "integer"
-                        }
-                      },
-                      "required": [
-                        "x",
-                        "y"
-                      ]
-                    }
-                  }
-                },
-                "required": [
-                  "exterior"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/projects/{projectId}/land/confirm": {
@@ -10144,6 +9501,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutLandHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -10267,50 +9634,44 @@
           {
             "Bearer": []
           }
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/feasibility": {
+      "post": {
+        "tags": [
+          "Planning"
+        ],
+        "operationId": "AssessProjectFeasibility",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "expectedCurrentLandRevisionId": {
-                    "type": "string",
-                    "nullable": true
-                  },
-                  "exterior": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "x": {
-                          "type": "integer"
-                        },
-                        "y": {
-                          "type": "integer"
-                        }
-                      },
-                      "required": [
-                        "x",
-                        "y"
-                      ]
-                    }
-                  },
-                  "surveyId": {
-                    "type": "string",
-                    "format": "uuid"
-                  }
-                },
-                "required": [
-                  "expectedCurrentLandRevisionId",
-                  "exterior"
-                ]
+                "$ref": "#/components/schemas/AssessFeasibilityHttpRequest"
               }
             }
           }
-        }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
       }
     },
     "/api/v1/projects/{projectId}/generation-jobs/{jobId}/alternatives": {
@@ -10820,6 +10181,42 @@
         ]
       }
     },
+    "/api/v1/projects/{projectId}/generation-jobs/{jobId}/compare": {
+      "get": {
+        "tags": [
+          "Planning"
+        ],
+        "operationId": "CompareGenerationAlternatives",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/projects/{projectId}/generation-jobs/{jobId}/select": {
       "post": {
         "tags": [
@@ -10844,6 +10241,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectAlternativeHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -10966,27 +10373,45 @@
           {
             "Bearer": []
           }
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/plans/manual": {
+      "post": {
+        "tags": [
+          "Planning"
+        ],
+        "operationId": "CreateManualPlan",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "alternativeId": {
-                    "type": "string",
-                    "format": "uuid"
-                  }
-                },
-                "required": [
-                  "alternativeId"
-                ]
+                "$ref": "#/components/schemas/CreateManualPlanHttpRequest"
               }
             }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created"
           }
-        }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
       }
     },
     "/api/v1/projects/{projectId}/plans/{planId}/edits/validate": {
@@ -11013,6 +10438,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanEditRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -11325,92 +10760,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "schemaVersion": {
-                    "type": "string"
-                  },
-                  "projectId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "planId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "baseRevisionId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "command": {
-                    "type": "object",
-                    "properties": {
-                      "commandId": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "commandType": {
-                        "type": "string"
-                      },
-                      "floorId": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "targetId": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "payload": {
-                        "type": "object",
-                        "properties": {
-                          "scaleX": {
-                            "type": "number"
-                          },
-                          "scaleY": {
-                            "type": "integer"
-                          },
-                          "anchorX": {
-                            "type": "number"
-                          },
-                          "anchorY": {
-                            "type": "number"
-                          }
-                        },
-                        "required": [
-                          "anchorX",
-                          "anchorY",
-                          "scaleX",
-                          "scaleY"
-                        ]
-                      }
-                    },
-                    "required": [
-                      "commandId",
-                      "commandType",
-                      "floorId",
-                      "payload",
-                      "targetId"
-                    ]
-                  }
-                },
-                "required": [
-                  "baseRevisionId",
-                  "command",
-                  "planId",
-                  "projectId",
-                  "schemaVersion"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/projects/{projectId}/plans/{planId}/ai-edit/proposals": {
@@ -11437,6 +10787,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiProposalHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -11609,31 +10969,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "expectedBaseRevisionId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "instruction": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "expectedBaseRevisionId",
-                  "instruction"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/projects/{projectId}/plans/{planId}/confirm": {
@@ -11660,6 +10996,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPlanHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -11730,35 +11076,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "revisionId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "expectedGeometryHash": {
-                    "type": "string"
-                  },
-                  "acknowledgedWarnings": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "acknowledgedWarnings",
-                  "expectedGeometryHash",
-                  "revisionId"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/projects/{projectId}/reports": {
@@ -11874,6 +11192,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateReportHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -11972,46 +11300,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "confirmationId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "geometryHash": {
-                    "type": "string"
-                  },
-                  "planId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "planRevisionId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "reportId": {
-                    "type": "string",
-                    "format": "uuid"
-                  }
-                },
-                "required": [
-                  "confirmationId",
-                  "geometryHash",
-                  "planId",
-                  "planRevisionId",
-                  "reportId"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/projects/{projectId}/surveys": {
@@ -12040,23 +11329,127 @@
                 }
               }
             }
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/surveys/{surveyId}/file": {
+      "get": {
+        "tags": [
+          "Planning"
+        ],
+        "operationId": "DownloadSurveyFile",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           },
-          "404": {
-            "description": "Observed live (404)",
+          {
+            "name": "surveyId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/land/edges": {
+      "get": {
+        "tags": [
+          "Planning"
+        ],
+        "operationId": "ListLandEdges",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/LandEdgeListDto"
                 }
               }
             }
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/land/edges/{edgeId}/role": {
+      "put": {
+        "tags": [
+          "Planning"
+        ],
+        "operationId": "SetLandEdgeRole",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           },
-          "401": {
-            "description": "Observed live (401)",
+          {
+            "name": "edgeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EdgeRoleHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
             "content": {
-              "application/problem+json": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
+                  "$ref": "#/components/schemas/LandEdgeListDto"
                 }
               }
             }
@@ -12092,26 +11485,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LandRevisionListDto"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Observed live (404)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Observed live (401)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -12158,26 +11531,6 @@
                 }
               }
             }
-          },
-          "404": {
-            "description": "Observed live (404)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Observed live (400)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
           }
         },
         "security": [
@@ -12210,26 +11563,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RequirementRevisionListDto"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Observed live (404)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Observed live (401)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -12360,6 +11693,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevertPlanHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -12502,32 +11845,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "expectedBaseRevisionId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "targetRevisionId": {
-                    "type": "string",
-                    "format": "uuid"
-                  }
-                },
-                "required": [
-                  "expectedBaseRevisionId",
-                  "targetRevisionId"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/profile": {
@@ -12681,16 +11999,6 @@
                 }
               }
             }
-          },
-          "401": {
-            "description": "Observed live (401)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
           }
         },
         "security": [
@@ -12717,19 +12025,6 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "404": {
-            "description": "Observed live (404)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
           "204": {
             "description": "No Content"
           }
@@ -12932,16 +12227,6 @@
         "responses": {
           "200": {
             "description": "OK"
-          },
-          "404": {
-            "description": "Observed live (404)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
           }
         },
         "security": [
@@ -12970,6 +12255,120 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/UpdateProjectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/archive": {
+      "post": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "ArchiveProject",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectLifecycleRevisionHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/restore": {
+      "post": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "RestoreProject",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectLifecycleRevisionHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{projectId}/transfer-ownership": {
+      "post": {
+        "tags": [
+          "Projects"
+        ],
+        "operationId": "TransferProjectOwnership",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferProjectOwnershipHttpRequest"
               }
             }
           },
@@ -13044,29 +12443,6 @@
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "400": {
-            "description": "Observed live (400)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Observed live (429)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
           "204": {
             "description": "No Content"
           }
@@ -13079,6 +12455,16 @@
           "Regulations"
         ],
         "operationId": "RetrieveRegulationEvidence",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetrieveRegulationsHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -13195,39 +12581,35 @@
           {
             "Bearer": []
           }
+        ]
+      }
+    },
+    "/api/v1/regulations/assistant": {
+      "post": {
+        "tags": [
+          "Regulations"
         ],
+        "operationId": "AskRegulationAssistant",
         "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "documentIds": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "jurisdiction": {
-                    "type": "string"
-                  },
-                  "maxResults": {
-                    "type": "integer"
-                  },
-                  "query": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "maxResults",
-                  "query"
-                ]
+                "$ref": "#/components/schemas/AssistantQuestionHttpRequest"
               }
             }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
           }
-        }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
       }
     },
     "/api/v1/projects/{projectId}/reports/{reportId}": {
@@ -13332,25 +12714,7 @@
         ],
         "responses": {
           "200": {
-            "description": "OK",
-            "content": {
-              "application/pdf": {
-                "schema": {
-                  "type": "string",
-                  "format": "binary"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Observed live (404)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
+            "description": "OK"
           }
         },
         "security": [
@@ -13376,6 +12740,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateArchitectRequestHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -13485,45 +12859,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "acknowledgedPolicyVersion": {
-                    "type": "string"
-                  },
-                  "documentIds": {
-                    "type": "array",
-                    "items": {}
-                  },
-                  "explicitConsent": {
-                    "type": "boolean"
-                  },
-                  "recipientId": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "reportId": {
-                    "type": "string",
-                    "format": "uuid"
-                  }
-                },
-                "required": [
-                  "acknowledgedPolicyVersion",
-                  "documentIds",
-                  "explicitConsent",
-                  "recipientId",
-                  "reportId"
-                ]
-              }
-            }
-          }
-        }
+        ]
       },
       "get": {
         "tags": [
@@ -13657,16 +12993,6 @@
         "responses": {
           "200": {
             "description": "OK"
-          },
-          "404": {
-            "description": "Observed live (404)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
           }
         },
         "security": [
@@ -13700,6 +13026,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithdrawArchitectRequestHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -13787,26 +13123,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "expectedStateVersion": {
-                    "type": "integer"
-                  }
-                },
-                "required": [
-                  "expectedStateVersion"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/projects/{id}/design-method": {
@@ -13825,9 +13142,26 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutDesignMethodHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequirementRevisionDto"
+                }
+              }
+            }
           },
           "400": {
             "description": "Bad Request",
@@ -13884,17 +13218,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PutDesignMethodHttpRequest"
-              }
-            }
-          },
-          "required": true
-        }
+        ]
       }
     },
     "/api/v1/projects/{id}/requirements": {
@@ -13915,7 +13239,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequirementRevisionDto"
+                }
+              }
+            }
           },
           "204": {
             "description": "No Content"
@@ -13962,6 +13293,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutRequirementsHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -14116,86 +13457,63 @@
           {
             "Bearer": []
           }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/requirements/operations/{operationId}": {
+      "get": {
+        "tags": [
+          "Requirements"
         ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "additionalSpaces": {
-                    "type": "array",
-                    "items": {}
-                  },
-                  "catalogueVersion": {
-                    "type": "string"
-                  },
-                  "designMethod": {
-                    "type": "string",
-                    "nullable": true
-                  },
-                  "expectedRevisionId": {
-                    "nullable": true
-                  },
-                  "floorCount": {
-                    "type": "integer"
-                  },
-                  "groundFloorRooms": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "count": {
-                          "type": "integer"
-                        },
-                        "roomType": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "count",
-                        "roomType"
-                      ]
-                    }
-                  },
-                  "relationships": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string"
-                        },
-                        "sourceRoomType": {
-                          "type": "string"
-                        },
-                        "targetRoomType": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "sourceRoomType",
-                        "targetRoomType"
-                      ]
-                    }
-                  }
-                },
-                "required": [
-                  "additionalSpaces",
-                  "catalogueVersion",
-                  "designMethod",
-                  "expectedRevisionId",
-                  "floorCount",
-                  "groundFloorRooms",
-                  "relationships"
-                ]
+        "operationId": "ObserveRequirementMutation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "operationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
       }
     },
     "/api/v1/projects/{id}/requirements/spaces": {
@@ -14216,7 +13534,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequirementRevisionDto"
+                }
+              }
+            }
           },
           "204": {
             "description": "No Content"
@@ -14263,9 +13588,26 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutAdditionalSpacesHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequirementRevisionDto"
+                }
+              }
+            }
           },
           "400": {
             "description": "Bad Request",
@@ -14322,17 +13664,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PutAdditionalSpacesHttpRequest"
-              }
-            }
-          },
-          "required": true
-        }
+        ]
       }
     },
     "/api/v1/projects/{id}/requirements/relationships": {
@@ -14353,7 +13685,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequirementRevisionDto"
+                }
+              }
+            }
           },
           "204": {
             "description": "No Content"
@@ -14400,9 +13739,26 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutRoomRelationshipsHttpRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequirementRevisionDto"
+                }
+              }
+            }
           },
           "400": {
             "description": "Bad Request",
@@ -14459,17 +13815,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PutRoomRelationshipsHttpRequest"
-              }
-            }
-          },
-          "required": true
-        }
+        ]
       }
     },
     "/api/v1/projects/{id}/requirements/summary": {
@@ -14490,7 +13836,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequirementRevisionDto"
+                }
+              }
+            }
           },
           "204": {
             "description": "No Content"
@@ -14791,11 +14144,38 @@
         ]
       }
     },
+    "/api/v1/staff/regulatory-constraints": {
+      "get": {
+        "tags": [
+          "Staff"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/staff/proposals": {
       "post": {
         "tags": [
           "Staff"
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -14890,53 +14270,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "baseVersion": {
-                    "type": "integer"
-                  },
-                  "changeType": {
-                    "type": "string"
-                  },
-                  "module": {
-                    "type": "string"
-                  },
-                  "payload": {
-                    "type": "object",
-                    "properties": {
-                      "days": {
-                        "type": "integer"
-                      }
-                    },
-                    "required": [
-                      "days"
-                    ]
-                  },
-                  "targetKey": {
-                    "type": "string"
-                  },
-                  "targetType": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "changeType",
-                  "module",
-                  "payload",
-                  "targetKey",
-                  "targetType"
-                ]
-              }
-            }
-          }
-        }
+        ]
       },
       "get": {
         "tags": [
@@ -14994,16 +14328,6 @@
             }
           }
         ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -15013,7 +14337,17 @@
             }
           },
           "required": true
-        }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
       }
     },
     "/api/v1/staff/tasks": {
@@ -15107,6 +14441,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveTaskRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -15188,34 +14532,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "status": {
-                    "type": "string"
-                  },
-                  "expectedVersion": {
-                    "type": "integer"
-                  },
-                  "note": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "expectedVersion",
-                  "note",
-                  "status"
-                ]
-              }
-            }
-          }
-        }
+        ]
       }
     },
     "/api/v1/staff/tasks/{taskId}/notes": {
@@ -15233,19 +14550,6 @@
             }
           }
         ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "201": {
-            "description": "Created"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -15255,7 +14559,17 @@
             }
           },
           "required": true
-        }
+        },
+        "responses": {
+          "201": {
+            "description": "Created"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
       }
     },
     "/api/v1/staff/tasks/{taskId}/project-review": {
@@ -15273,6 +14587,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurposeRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -15353,26 +14677,90 @@
           {
             "Bearer": []
           }
+        ]
+      }
+    },
+    "/api/v1/staff/regulations/rule-candidates": {
+      "get": {
+        "tags": [
+          "Staff"
         ],
-        "requestBody": {
-          "required": true,
-          "x-buildmind-schema-source": "observed-live",
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "purpose": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "purpose"
-                ]
-              }
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "jurisdiction",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
             }
           }
-        }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/staff/regulations/rule-candidates/{candidateId}": {
+      "get": {
+        "tags": [
+          "Staff"
+        ],
+        "parameters": [
+          {
+            "name": "candidateId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ]
       }
     },
     "/api/v1/projects/{id}/surveys": {
@@ -15391,6 +14779,25 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "required": [
+                  "file"
+                ],
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -15429,26 +14836,7 @@
           {
             "Bearer": []
           }
-        ],
-        "requestBody": {
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "required": [
-                  "file"
-                ],
-                "type": "object",
-                "properties": {
-                  "file": {
-                    "type": "string",
-                    "format": "binary"
-                  }
-                }
-              }
-            }
-          },
-          "required": true
-        }
+        ]
       }
     },
     "/api/v1/projects/{id}/surveys/{surveyId}": {
@@ -15474,378 +14862,6 @@
               "type": "string"
             }
           }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/regulatory-constraints": {
-      "get": {
-        "tags": [
-          "Admin"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/admin/regulatory-constraints/{constraintKey}": {
-      "get": {
-        "tags": [
-          "Admin"
-        ],
-        "parameters": [
-          {
-            "name": "constraintKey",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/architect/requests/{requestId}/complete": {
-      "post": {
-        "tags": [
-          "Architect portal"
-        ],
-        "operationId": "CompleteArchitectRequest",
-        "parameters": [
-          {
-            "name": "requestId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/projects/{projectId}/feasibility": {
-      "post": {
-        "tags": [
-          "Planning"
-        ],
-        "operationId": "AssessProjectFeasibility",
-        "parameters": [
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AssessFeasibilityHttpRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/projects/{projectId}/plans/manual": {
-      "post": {
-        "tags": [
-          "Planning"
-        ],
-        "operationId": "CreateManualPlan",
-        "parameters": [
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateManualPlanHttpRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Created"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/projects/{projectId}/surveys/{surveyId}/file": {
-      "get": {
-        "tags": [
-          "Planning"
-        ],
-        "operationId": "DownloadSurveyFile",
-        "parameters": [
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "surveyId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/projects/{projectId}/land/edges": {
-      "get": {
-        "tags": [
-          "Planning"
-        ],
-        "operationId": "ListLandEdges",
-        "parameters": [
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LandEdgeListDto"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/projects/{projectId}/land/edges/{edgeId}/role": {
-      "put": {
-        "tags": [
-          "Planning"
-        ],
-        "operationId": "SetLandEdgeRole",
-        "parameters": [
-          {
-            "name": "projectId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "edgeId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EdgeRoleHttpRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LandEdgeListDto"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/regulations/assistant": {
-      "post": {
-        "tags": [
-          "Regulations"
-        ],
-        "operationId": "AskRegulationAssistant",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AssistantQuestionHttpRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/projects/{id}/requirements/operations/{operationId}": {
-      "get": {
-        "tags": [
-          "Requirements"
-        ],
-        "operationId": "ObserveRequirementMutation",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "operationId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Service Unavailable",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "Bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/staff/regulatory-constraints": {
-      "get": {
-        "tags": [
-          "Staff"
         ],
         "responses": {
           "200": {
@@ -16192,6 +15208,17 @@
           "createdAtUtc": {
             "type": "string",
             "format": "date-time"
+          },
+          "perimeterM": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "location": {
+            "$ref": "#/components/schemas/LandLocationDto"
+          },
+          "reportedArea": {
+            "$ref": "#/components/schemas/ReportedLandAreaDto"
           }
         },
         "additionalProperties": false
@@ -16556,43 +15583,30 @@
       },
       "ProblemDetails": {
         "type": "object",
-        "additionalProperties": true,
-        "required": [
-          "status",
-          "code"
-        ],
         "properties": {
           "type": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "status": {
-            "type": "integer"
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
           },
           "detail": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "instance": {
-            "type": "string"
-          },
-          "code": {
-            "type": "string"
-          },
-          "traceId": {
-            "type": "string"
-          },
-          "errors": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
+            "type": "string",
+            "nullable": true
           }
-        }
+        },
+        "additionalProperties": {}
       },
       "AdditionalSpaceInput": {
         "type": "object",
@@ -18272,6 +17286,144 @@
           "expectedStateVersion": {
             "type": "integer",
             "format": "int64",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "CorrectCandidateHttpRequest": {
+        "type": "object",
+        "properties": {
+          "comparator": {
+            "type": "string",
+            "nullable": true
+          },
+          "normalizedValue": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "normalizedUnit": {
+            "type": "string",
+            "nullable": true
+          },
+          "jurisdictionId": {
+            "type": "string",
+            "nullable": true
+          },
+          "zone": {
+            "type": "string",
+            "nullable": true
+          },
+          "conditionsJson": {
+            "type": "string",
+            "nullable": true
+          },
+          "exceptionsJson": {
+            "type": "string",
+            "nullable": true
+          },
+          "reviewNote": {
+            "type": "string",
+            "nullable": true
+          },
+          "expectedRowVersion": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProjectLifecycleRevisionHttpRequest": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "RejectCandidateHttpRequest": {
+        "type": "object",
+        "properties": {
+          "expectedRowVersion": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "StartExtractionHttpRequest": {
+        "type": "object",
+        "properties": {
+          "documentId": {
+            "type": "string",
+            "nullable": true
+          },
+          "maxCandidates": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "SubmitPublicationHttpRequest": {
+        "type": "object",
+        "properties": {
+          "constraintKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "ruleSetVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "note": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TransferProjectOwnershipHttpRequest": {
+        "type": "object",
+        "properties": {
+          "newOwnerId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "VerifyCandidateHttpRequest": {
+        "type": "object",
+        "properties": {
+          "expectedRowVersion": {
+            "type": "integer",
+            "format": "int64",
+            "nullable": true
+          },
+          "reviewReference": {
+            "type": "string",
+            "nullable": true
+          },
+          "note": {
+            "type": "string",
             "nullable": true
           }
         },

@@ -173,3 +173,110 @@ def test_generation_and_plan_validation_enforce_identical_far_and_coverage_limit
     }))
     assert val_blocked["geometryValid"] is False
     assert any(d["code"] == "PLOT_COVERAGE_EXCEEDED" and d["severity"] == "CRITICAL" for d in val_blocked["diagnostics"])
+
+
+def test_extended_rules_and_d06_compare_endpoint():
+    # Height, parking, staircase width, min plot area, min room area, natural light checks.
+    bad_feas = evaluate_plan_compliance(
+        land_area_m2=100.0,
+        floors=[
+            {
+                "level": 0,
+                "rooms": [
+                    {"type": "bedroom", "polygon": [{"x": 0, "y": 0}, {"x": 2, "y": 0}, {"x": 2, "y": 2}, {"x": 0, "y": 2}, {"x": 0, "y": 0}], "wallIds": ["w1"]},
+                    {"type": "staircase", "polygon": [{"x": 2, "y": 0}, {"x": 2.7, "y": 0}, {"x": 2.7, "y": 2.5}, {"x": 2, "y": 2.5}, {"x": 2, "y": 0}], "wallIds": ["w2"]},
+                ],
+                "openings": [],
+            },
+            {
+                "level": 1,
+                "rooms": [],
+                "openings": [],
+            },
+        ],
+        constraints=ApplicableRegulatoryConstraints(
+            jurisdictionId="Synthetic Council",
+            maxBuildingHeightM=5.0,
+            assumedFloorHeightM=3.0,
+            minPlotAreaM2=150.0,
+            minParkingSpaces=1,
+            minStaircaseWidthM=0.9,
+            minRoomAreasM2={"bedroom": 6.0},
+            requireNaturalLightingWindow=True,
+        ),
+    )
+    assert set(bad_feas.blocking_codes) >= {
+        "MIN_PLOT_AREA_NOT_MET",
+        "BUILDING_HEIGHT_EXCEEDED",
+        "PARKING_REQUIREMENT_UNMET",
+        "ROOM_MIN_DIMENSION_VIOLATION",
+        "STAIRCASE_WIDTH_INSUFFICIENT",
+        "NATURAL_LIGHTING_VENTILATION_INSUFFICIENT",
+    }
+
+    # Test D06 /internal/v1/plans/compare FastAPI route on real generated alternatives.
+    from fastapi.testclient import TestClient
+    from app.internal.auth import AUTH_HEADER, InternalAuth
+    from app.main import create_app
+
+    token = "test-token-value-for-regulations-m6-123456"
+    app = create_app(InternalAuth.from_tokens([token]))
+    client = TestClient(app)
+    pid, lid, rid = str(uuid4()), str(uuid4()), str(uuid4())
+    land = _parcel(16.0, 14.0)
+    gen_resp = client.post(
+        "/internal/v1/generation/run",
+        headers={AUTH_HEADER: token},
+        json={
+            "schemaVersion": "captain-generation-run/1",
+            "input": {
+                "schemaVersion": "m6-generation-input/0.1-draft",
+                "projectId": pid,
+                "landRevisionId": lid,
+                "requirementsRevisionId": rid,
+                "land": land,
+                "roomProgram": {
+                    "level": 0,
+                    "catalogueVersion": "synthetic-fixture-v1",
+                    "rooms": [
+                        {"slotId": str(uuid4()), "roomType": "livingRoom", "dimensions": {"minWidthM": 4.0, "minDepthM": 3.0}},
+                        {"slotId": str(uuid4()), "roomType": "kitchen", "dimensions": {"minWidthM": 2.5, "minDepthM": 2.5}},
+                        {"slotId": str(uuid4()), "roomType": "bedroom", "dimensions": {"minWidthM": 3.0, "minDepthM": 3.0}},
+                        {"slotId": str(uuid4()), "roomType": "bathroom", "dimensions": {"minWidthM": 2.0, "minDepthM": 2.0}},
+                    ],
+                },
+                "adjacencyPreferences": [],
+                "regulatoryEvidence": _evidence(),
+                "seed": 7,
+            },
+            "syntheticReviewedSetbacks": True,
+            "applicableConstraints": {
+                "jurisdictionId": "Synthetic North Council",
+                "maxFloorAreaRatio": 1.5,
+            },
+        },
+    )
+    assert gen_resp.status_code == 200
+    gen_data = gen_resp.json()
+    assert gen_data["outcome"] == "SUCCESS"
+    assert len(gen_data["alternatives"]) == 3
+
+    cmp_resp = client.post(
+        "/internal/v1/plans/compare",
+        headers={AUTH_HEADER: token},
+        json={
+            "jobId": str(uuid4()),
+            "projectId": pid,
+            "landRevisionId": lid,
+            "requirementsRevisionId": rid,
+            "alternatives": gen_data["alternatives"],
+        },
+    )
+    assert cmp_resp.status_code == 200
+    cmp_data = cmp_resp.json()
+    assert cmp_data["schemaVersion"] == "captain-plan-comparison/1"
+    assert len(cmp_data["alternatives"]) == 3
+    for alt in cmp_data["alternatives"]:
+        assert alt["roomCount"] == 4
+        assert alt["supportedAreaM2"] > 0
+        assert alt["d06ProjectionHash"].startswith("sha256:")

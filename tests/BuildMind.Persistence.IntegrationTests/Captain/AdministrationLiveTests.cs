@@ -356,6 +356,107 @@ public sealed class AdministrationLiveTests
         }
     }
 
+    [Fact]
+    public async Task A11_regulation_extraction_retry_list_and_retire_lifecycle()
+    {
+        await using var db = await SchemaAsync();
+        var admin = await AdminAsync(db);
+        var staff = await StaffAsync(db, admin, AdminModules.RegulatoryConstraints);
+
+        var package = new ExtractionJobPackage(
+            ExternalJobId: "ext-" + Guid.NewGuid().ToString("N")[..16],
+            DocumentId: new string('b', 64),
+            DocumentName: "synthetic_south.pdf",
+            Synthetic: true,
+            PendingReviewCount: 1,
+            QuarantinedCount: 0,
+            ConflictCount: 0,
+            DuplicateCount: 0,
+            SummaryJson: """{"pendingReviewCount":1}""",
+            Candidates:
+            [
+                new ExtractedRuleCandidate(
+                    RuleId: "CAND-SYN-02",
+                    Category: "REG-06",
+                    RuleType: "MAX_BUILDING_HEIGHT",
+                    Description: "Max height synthetic rule",
+                    Constraint: new ExtractedConstraintSpec("<=", 12.0, "m"),
+                    OriginalMeasurement: new ExtractedMeasurement(12.0, "metres"),
+                    JurisdictionId: "Synthetic South Council",
+                    JurisdictionStatus: "DOCUMENT_SUPPORTED",
+                    Zone: "Residential",
+                    Authority: "Synthetic South Council",
+                    BuildingType: "residential",
+                    ConditionsJson: "[]",
+                    ExceptionsJson: "[]",
+                    ConflictIdsJson: "[]",
+                    Source: new ExtractedRuleSource(new string('b', 64), "synthetic_south.pdf", new string('b', 64),
+                        2, "2", "Clause 8", null, null, null, 0, 20, "Max height 12 metres."),
+                    ExtractionMethod: "synthetic-parser",
+                    Synthetic: true,
+                    RequiresManualReview: true,
+                    Warnings: []),
+            ]);
+
+        await using var c = Context(db);
+        var adminStore = new MySqlAdministrationStore(c, Transactions(c), [new RegulatoryConstraintProposalApplier()], TimeProvider.System);
+        var regStore = new RegulationRuleCandidateStore(c, Transactions(c), new StubExtractionClient(package), adminStore, TimeProvider.System);
+
+        var started = await regStore.StartExtractionAsync(staff, package.DocumentId, 20, default);
+        Assert.Equal(RegulationReviewStatus.Success, started.Status);
+        var jobs = await regStore.ListExtractionJobsAsync(1, 20, default);
+        var job = Assert.Single(jobs);
+        var retried = await regStore.RetryExtractionJobAsync(staff, job.Id, 20, default);
+        Assert.Equal(RegulationReviewStatus.Success, retried.Status);
+        Assert.Equal(job.Id, retried.Value.Job.Id);
+
+        var cand = Assert.Single(await regStore.ListJobCandidatesAsync(job.Id, default));
+        await regStore.VerifyCandidateAsync(staff, cand.Id, cand.RowVersion, "SYN-REV-2", "ok", default);
+        var prop = await regStore.SubmitPublicationProposalAsync(staff, cand.Id, "syn-south-ht", "v1", null, default);
+        await adminStore.ReviewProposalAsync(admin, prop.Value, true, 1, null, default);
+
+        var retireProp = await adminStore.SubmitProposalAsync(staff, AdminModules.RegulatoryConstraints,
+            new SubmitProposalCommand("REGULATORY_CONSTRAINTS", "syn-south-ht", "DELETE", 1, null), default);
+        Assert.Equal(AdminStatus.Success, retireProp.Status);
+        var retiredReview = await adminStore.ReviewProposalAsync(admin, retireProp.Value!.ProposalId, true, 1, "Retired synthetic table", default);
+        Assert.Equal(ProposalStatuses.Applied, retiredReview.Value!.Status);
+
+        var set = await new MySqlRegulatoryConstraintReader(c).GetAsync("syn-south-ht", default);
+        Assert.NotNull(set);
+        Assert.Equal("RETIRED", set!.Status);
+        Assert.Equal(2L, set.Version);
+    }
+
+    [Fact]
+    public async Task A12_project_lifecycle_archive_restore_and_ownership_transfer_in_mysql()
+    {
+        await using var db = await SchemaAsync();
+        var (owner, projectId) = await SeedAsync(db);
+        var (newOwner, _) = await SeedAsync(db);
+
+        await using (var c = Context(db))
+        {
+            var writer = new MySqlProjectLifecycleWriter(c, Transactions(c));
+            var archived = await writer.TransitionAsync(projectId, owner, 1, "Archived", null, DateTimeOffset.UtcNow, default);
+            Assert.Equal(BuildMind.Application.Features.Projects.Services.ProjectOperationStatus.Success, archived.Status);
+            Assert.Equal("Archived", archived.Value!.Status);
+            Assert.Equal(2L, archived.Value.Revision);
+            Assert.Equal(2L, archived.Value.AuthorizationVersion);
+
+            var stale = await writer.TransitionAsync(projectId, owner, 1, "Created", null, DateTimeOffset.UtcNow, default);
+            Assert.Equal(BuildMind.Application.Features.Projects.Services.ProjectOperationStatus.RevisionConflict, stale.Status);
+
+            var transferred = await writer.TransitionAsync(projectId, owner, 2, "Archived", newOwner, DateTimeOffset.UtcNow, default);
+            Assert.Equal(BuildMind.Application.Features.Projects.Services.ProjectOperationStatus.Success, transferred.Status);
+            Assert.Equal(newOwner, transferred.Value!.OwnerId);
+            Assert.Equal(3L, transferred.Value.Revision);
+            Assert.Equal(3L, transferred.Value.AuthorizationVersion);
+
+            var oldOwnerDenied = await writer.TransitionAsync(projectId, owner, 3, "Created", null, DateTimeOffset.UtcNow, default);
+            Assert.Equal(BuildMind.Application.Features.Projects.Services.ProjectOperationStatus.NotFound, oldOwnerDenied.Status);
+        }
+    }
+
     private sealed class StubExtractionClient(ExtractionJobPackage package) : IRegulationExtractionClient
     {
         public Task<ExtractionJobPackage> StartExtractionAsync(string documentId, int maxCandidates, CancellationToken token) =>

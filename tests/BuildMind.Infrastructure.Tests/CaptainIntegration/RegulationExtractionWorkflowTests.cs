@@ -81,4 +81,25 @@ public sealed class RegulationExtractionWorkflowTests
         });
         Assert.Equal("CONSTRAINT_DOCUMENT_INVALID", applier.Validate("CREATE", "syn-bad", invalidCoverage));
     }
+
+    [Fact]
+    public void RegulatoryConstraintProposalApplier_accepts_retire_and_extended_constraints()
+    {
+        var applier = new RegulatoryConstraintProposalApplier();
+        var payload = JsonSerializer.Serialize(new
+        {
+            jurisdiction = "Synthetic South Council",
+            ruleSetVersion = "syn-ext-v1",
+            provenance = "Synthetic Gazette p.4",
+            minPlotAreaM2 = 150.0,
+            minStaircaseWidthM = 0.9,
+            minParkingSpaces = 1,
+            minRoomAreasM2 = new Dictionary<string, double> { ["bedroom"] = 9.0 },
+            requireNaturalLightingWindow = true,
+            synthetic = true,
+        });
+
+        Assert.Null(applier.Validate("CREATE", "syn-south-ext", payload));
+        Assert.Null(applier.Validate("DELETE", "syn-south-ext", "null"));
+    }
 }

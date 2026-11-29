@@ -63,3 +63,13 @@ def test_http_extraction_routes_execute_and_return_review_package():
     fetched = client.get(f"/internal/v1/regulations/extraction/jobs/{pkg['jobId']}", headers=headers)
     assert fetched.status_code == 200
     assert fetched.json()["jobId"] == pkg["jobId"]
+
+    docs_resp = client.get("/internal/v1/regulations/documents", headers=headers)
+    assert docs_resp.status_code == 200
+    docs_json = docs_resp.json()
+    assert docs_json["synthetic"] is True
+    doc_ids = {d["documentId"] for d in docs_json["documents"]}
+    assert NORTH in doc_ids and SOUTH in doc_ids
+
+    app_unloaded = create_app(None, InternalAuth.from_tokens([TEST_TOKEN]))
+    assert TestClient(app_unloaded).get("/internal/v1/regulations/documents", headers=headers).status_code == 503

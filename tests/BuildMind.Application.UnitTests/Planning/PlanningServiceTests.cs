@@ -166,6 +166,27 @@ public sealed class PlanningServiceTests
     }
 
     [Fact]
+    public void Apply_resolved_setbacks_updates_per_edge_distances_without_mutating_unmatched_lengths()
+    {
+        var ev = GenerationService.SyntheticEvidence(Land(), Policy());
+        var updated = GenerationService.ApplyResolvedSetbacks(ev, [4.5, 1.5, 3.0, 1.5]);
+        Assert.Equal([4.5, 1.5, 3.0, 1.5], updated.Constraints.Select(c => c.DistanceM).ToArray());
+
+        var unchanged = GenerationService.ApplyResolvedSetbacks(ev, [1.0, 2.0]);
+        Assert.Same(ev, unchanged);
+    }
+
+    [Fact]
+    public async Task Compare_alternatives_requires_succeeded_job_and_returns_projection()
+    {
+        var harness = new Harness();
+        var generated = await harness.Service.StartAsync(Project, harness.Command("key-cmp-0001"), default);
+        var compared = await harness.Service.CompareAlternativesAsync(Project, generated.Value!.Job.Id, default);
+        Assert.Equal(PlanningStatus.Success, compared.Status);
+        Assert.Equal(generated.Value.Job.Id, compared.Value!.JobId);
+    }
+
+    [Fact]
     public async Task Manual_plan_creation_requires_valid_geometry_and_persists_server_validated_revision()
     {
         var harness = new Harness();

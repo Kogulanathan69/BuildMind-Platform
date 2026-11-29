@@ -22,6 +22,7 @@ from .engine import EngineSettings, RetrievalEngine, Step6Engine
 from .mapping import to_search_response, to_sources
 from .strict_json import MAX_BODY_BYTES, RequestRejected, read_json_object
 from .workload import WorkLimiter
+from regulation_extraction.routes import register_extraction_routes
 
 SERVICE_NAME = "buildmind-rag"
 CONSTRAINTS_VARIABLE = "BUILDMIND_RAG_CONSTRAINTS"
@@ -115,6 +116,8 @@ def create_app(
         if constraints is None:
             return _problem(503, "CONSTRAINTS_UNAVAILABLE")
         return await limiter.run(constraints.lookup, request)
+
+    register_extraction_routes(app, lambda: engine, limiter)
 
     return app
 

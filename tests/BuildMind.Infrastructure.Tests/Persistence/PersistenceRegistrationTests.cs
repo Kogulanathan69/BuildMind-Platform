@@ -66,7 +66,9 @@ public sealed class PersistenceRegistrationTests
         ("20261127153155_AddLandMetadataAndConstraints", [], []),
         ("20261128180803_AddRegulatoryConstraintsAndProjectIdempotency", ["project_idempotency_keys", "regulatory_constraint_sets"],
             ["fk_project_idempotency_keys_projects_project_id", "fk_project_idempotency_keys_users_owner_id", "fk_regulatory_constraint_sets_users_approved_by"]),
-        ("20261129060950_AddM5ReconciledRequirementConfirmation", ["requirement_confirmations"], ["fk_requirement_confirmations_confirmed_actor_id", "fk_requirement_confirmations_project_id_revision_id", "fk_requirement_confirmations_revoked_actor_id"]),
+        ("20261129075518_AddRegulationRuleCandidates", ["regulation_extraction_jobs", "regulation_rule_candidates"],
+            ["fk_regulation_extraction_jobs_users_requested_by", "fk_regulation_rule_candidates_job", "fk_regulation_rule_candidates_users_reviewed_by"]),
+        ("20261129094444_AddM5ReconciledRequirementConfirmation", ["requirement_confirmations"], ["fk_requirement_confirmations_confirmed_actor_id", "fk_requirement_confirmations_project_id_revision_id", "fk_requirement_confirmations_revoked_actor_id"]),
     ];
 
     internal static readonly string[] ApprovedTables =

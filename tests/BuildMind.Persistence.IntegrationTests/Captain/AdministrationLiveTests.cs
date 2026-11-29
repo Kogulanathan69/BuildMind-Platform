@@ -1,3 +1,4 @@
+using BuildMind.Application.Abstractions.Regulations;
 using BuildMind.Application.Features.Administration;
 using BuildMind.Infrastructure.CaptainIntegration;
 using BuildMind.Infrastructure.Persistence;
@@ -253,5 +254,114 @@ public sealed class AdministrationLiveTests
         Assert.Equal(3, all.Total);
         var search = await Store(c).ListAccountsAsync(PageRequest.Normalize(1, 10, customer.ToString("N")[..12], null, null), false, default);
         Assert.Equal(customer, Assert.Single(search.Items).UserId);
+    }
+
+    [Fact]
+    public async Task A10_regulation_rule_candidate_review_and_publication_proposal_lifecycle()
+    {
+        await using var db = await SchemaAsync();
+        var admin = await AdminAsync(db);
+        var staff = await StaffAsync(db, admin, AdminModules.RegulatoryConstraints);
+
+        var package = new ExtractionJobPackage(
+            ExternalJobId: "ext-" + Guid.NewGuid().ToString("N")[..16],
+            DocumentId: new string('a', 64),
+            DocumentName: "synthetic_uda.pdf",
+            Synthetic: true,
+            PendingReviewCount: 1,
+            QuarantinedCount: 0,
+            ConflictCount: 0,
+            DuplicateCount: 0,
+            SummaryJson: """{"pendingReviewCount":1}""",
+            Candidates:
+            [
+                new ExtractedRuleCandidate(
+                    RuleId: "CAND-SYN-01",
+                    Category: "REG-04",
+                    RuleType: "MAX_PLOT_COVERAGE",
+                    Description: "Maximum plot coverage synthetic test rule",
+                    Constraint: new ExtractedConstraintSpec("<=", 65.0, "percent"),
+                    OriginalMeasurement: new ExtractedMeasurement(65.0, "%"),
+                    JurisdictionId: null,
+                    JurisdictionStatus: "UNRESOLVED",
+                    Zone: "Residential",
+                    Authority: "Synthetic North Council",
+                    BuildingType: "residential",
+                    ConditionsJson: "[]",
+                    ExceptionsJson: "[]",
+                    ConflictIdsJson: "[]",
+                    Source: new ExtractedRuleSource(
+                        new string('a', 64), "synthetic_uda.pdf", new string('a', 64),
+                        1, "1", "Clause 12", null, null, null, 10, 48, "Max coverage 65%."),
+                    ExtractionMethod: "synthetic-parser",
+                    Synthetic: true,
+                    RequiresManualReview: true,
+                    Warnings: []),
+            ]);
+
+        Guid candidateId;
+        await using (var c = Context(db))
+        {
+            var adminStore = new MySqlAdministrationStore(c, Transactions(c), [new RegulatoryConstraintProposalApplier()], TimeProvider.System);
+            var regStore = new RegulationRuleCandidateStore(c, Transactions(c), new StubExtractionClient(package), adminStore, TimeProvider.System);
+
+            var started = await regStore.StartExtractionAsync(staff, package.DocumentId, 20, default);
+            Assert.Equal(RegulationReviewStatus.Success, started.Status);
+            var candidate = Assert.Single(started.Value.Candidates);
+            Assert.Equal("PENDING_REVIEW", candidate.ReviewStatus);
+            Assert.False(candidate.LegalStatusVerified);
+            Assert.False(candidate.Active);
+            candidateId = candidate.Id;
+
+            // Cannot verify while jurisdiction is unresolved, nor submit proposal before EXPERT_VERIFIED.
+            Assert.Equal("REGULATION_JURISDICTION_UNRESOLVED",
+                (await regStore.VerifyCandidateAsync(staff, candidateId, 1, "REV-1", null, default)).Code);
+            Assert.Equal("REGULATION_REVIEW_REQUIRED",
+                (await regStore.SubmitPublicationProposalAsync(staff, candidateId, "syn-north-cov", "syn-v1", null, default)).Code);
+
+            // Staff corrects jurisdiction & normalized value -> NEEDS_CORRECTION (RowVersion becomes 2).
+            var corrected = await regStore.CorrectCandidateAsync(
+                staff, candidateId,
+                new CorrectRuleCandidateCommand("<=", 60.0, "percent", "Synthetic North Council", "Residential", null, null, "Adjusted from synthetic table", 1),
+                default);
+            Assert.Equal(RegulationReviewStatus.Success, corrected.Status);
+            Assert.Equal("NEEDS_CORRECTION", corrected.Value!.ReviewStatus);
+            Assert.Equal(2L, corrected.Value.RowVersion);
+            Assert.Equal(2L, corrected.Value.Version);
+            Assert.False(corrected.Value.LegalStatusVerified);
+            Assert.False(corrected.Value.Active);
+
+            // Expert verifies -> EXPERT_VERIFIED (still inactive until published via Admin proposal).
+            var verified = await regStore.VerifyCandidateAsync(staff, candidateId, 2, "SYN-REV-2026-01", "Verified against synthetic doc", default);
+            Assert.Equal(RegulationReviewStatus.Success, verified.Status);
+            Assert.Equal("EXPERT_VERIFIED", verified.Value!.ReviewStatus);
+            Assert.False(verified.Value.Active);
+
+            // Submit publication proposal -> Admin approves -> creates published RegulatoryConstraintSetRecord.
+            var proposal = await regStore.SubmitPublicationProposalAsync(staff, candidateId, "syn-north-cov", "syn-v1", "Publish synthetic coverage rule", default);
+            Assert.Equal(RegulationReviewStatus.Success, proposal.Status);
+
+            var approved = await adminStore.ReviewProposalAsync(admin, proposal.Value, true, 1, "Approved synthetic rule set", default);
+            Assert.Equal(AdminStatus.Success, approved.Status);
+            Assert.Equal(ProposalStatuses.Applied, approved.Value!.Status);
+        }
+
+        await using (var verify = Context(db))
+        {
+            var published = await verify.Set<RegulatoryConstraintSetRecord>().AsNoTracking()
+                .SingleAsync(r => r.ConstraintKey == "syn-north-cov");
+            Assert.Equal("Synthetic North Council", published.Jurisdiction);
+            Assert.Equal("syn-v1", published.RuleSetVersion);
+            Assert.Contains("\"maxPlotCoveragePercent\":60", published.DocumentJson);
+        }
+    }
+
+    private sealed class StubExtractionClient(ExtractionJobPackage package) : IRegulationExtractionClient
+    {
+        public Task<ExtractionJobPackage> StartExtractionAsync(string documentId, int maxCandidates, CancellationToken token) =>
+            Task.FromResult(package);
+
+        public Task<ExtractionJobPackage?> GetExtractionJobAsync(string externalJobId, CancellationToken cancellationToken) =>
+            Task.FromResult(externalJobId == package.ExternalJobId ? package : null);
     }
 }

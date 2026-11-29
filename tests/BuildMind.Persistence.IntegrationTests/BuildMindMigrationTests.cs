@@ -75,7 +75,10 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         ("20261128180803_AddRegulatoryConstraintsAndProjectIdempotency", ["project_idempotency_keys", "regulatory_constraint_sets"],
             ["fk_project_idempotency_keys_projects_project_id=RESTRICT", "fk_project_idempotency_keys_users_owner_id=RESTRICT",
              "fk_regulatory_constraint_sets_users_approved_by=RESTRICT"]),
-        ("20261129060950_AddM5ReconciledRequirementConfirmation", ["requirement_confirmations"], ["fk_requirement_confirmations_confirmed_actor_id=RESTRICT", "fk_requirement_confirmations_project_id_revision_id=RESTRICT", "fk_requirement_confirmations_revoked_actor_id=RESTRICT"]),
+        ("20261129075518_AddRegulationRuleCandidates", ["regulation_extraction_jobs", "regulation_rule_candidates"],
+            ["fk_regulation_extraction_jobs_users_requested_by=RESTRICT", "fk_regulation_rule_candidates_job=RESTRICT",
+             "fk_regulation_rule_candidates_users_reviewed_by=RESTRICT"]),
+        ("20261129094444_AddM5ReconciledRequirementConfirmation", ["requirement_confirmations"], ["fk_requirement_confirmations_confirmed_actor_id=RESTRICT", "fk_requirement_confirmations_project_id_revision_id=RESTRICT", "fk_requirement_confirmations_revoked_actor_id=RESTRICT"]),
     ];
 
     private static readonly string[] ExpectedMigrations =
@@ -304,11 +307,11 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
 
         Assert.Equal(previous, ExpectedMigrations[16]);
         Assert.Equal(latest, ExpectedMigrations[17]);
-        Assert.Equal(22, ExpectedMigrations.Length);
+        Assert.Equal(23, ExpectedMigrations.Length);
 
         await migrator.MigrateAsync(latest);
 
-        var postReceiptTables = new[] { "project_idempotency_keys", "regulatory_constraint_sets", "requirement_confirmations" };
+        var postReceiptTables = new[] { "project_idempotency_keys", "regulatory_constraint_sets", "requirement_confirmations", "regulation_extraction_jobs", "regulation_rule_candidates" };
         var expectedTablesAtLatest = Tables.Where(t => !postReceiptTables.Contains(t)).ToArray();
 
         Assert.Equal(ExpectedMigrations[..18],
@@ -430,7 +433,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
     public async Task M07_land_metadata_migration_upgrades_rolls_back_and_reapplies()
     {
         const string previous = "20261126173737_AddRequirementMutationReceipts";
-        const string latest = "20261128180803_AddRegulatoryConstraintsAndProjectIdempotency";
+        const string latest = "20261129075518_AddRegulationRuleCandidates";
 
         await using var database = await DisposableMySqlDatabase.CreateAsync();
         await using var context = CreateContext(database.ConnectionString);

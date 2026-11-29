@@ -144,13 +144,29 @@ internal sealed partial class RegulatoryConstraintProposalApplier : IProposalApp
             if (doc is null
                 || string.IsNullOrWhiteSpace(doc.Jurisdiction) || doc.Jurisdiction.Length > 200
                 || string.IsNullOrWhiteSpace(doc.RuleSetVersion) || doc.RuleSetVersion.Length > 128
-                || string.IsNullOrWhiteSpace(doc.Provenance) || doc.Provenance.Length > 200
-                || doc.Setbacks is null)
+                || string.IsNullOrWhiteSpace(doc.Provenance) || doc.Provenance.Length > 200)
                 return null;
-            var distances = new[] { doc.Setbacks.FrontM, doc.Setbacks.RearM, doc.Setbacks.SideM, doc.Setbacks.DefaultM };
-            if (distances.All(d => d is null))
+            var hasSetback = doc.Setbacks is not null && new[] { doc.Setbacks.FrontM, doc.Setbacks.RearM, doc.Setbacks.SideM, doc.Setbacks.DefaultM }.Any(d => d is not null);
+            var hasRules = doc.Rules is { Count: > 0 }
+                || doc.MaxPlotCoveragePercent is not null
+                || doc.MaxFloorAreaRatio is not null
+                || doc.MaxBuildingHeightM is not null
+                || doc.MaxFloors is not null;
+            if (!hasSetback && !hasRules)
                 return null;
-            if (distances.Any(d => d is { } v && (!double.IsFinite(v) || v < 0 || v >= 100)))
+            if (doc.Setbacks is not null)
+            {
+                var distances = new[] { doc.Setbacks.FrontM, doc.Setbacks.RearM, doc.Setbacks.SideM, doc.Setbacks.DefaultM };
+                if (distances.Any(d => d is { } v && (!double.IsFinite(v) || v < 0 || v >= 100)))
+                    return null;
+            }
+            if (doc.MaxPlotCoveragePercent is { } cov && (!double.IsFinite(cov) || cov <= 0 || cov > 100))
+                return null;
+            if (doc.MaxFloorAreaRatio is { } far && (!double.IsFinite(far) || far <= 0 || far > 100))
+                return null;
+            if (doc.MaxBuildingHeightM is { } ht && (!double.IsFinite(ht) || ht <= 0 || ht > 1000))
+                return null;
+            if (doc.MaxFloors is { } fl && (fl < 1 || fl > 20))
                 return null;
             return doc;
         }
@@ -164,7 +180,13 @@ internal sealed partial class RegulatoryConstraintProposalApplier : IProposalApp
         string? Jurisdiction,
         string? RuleSetVersion,
         string? Provenance,
-        SetbackDocument? Setbacks,
+        SetbackDocument? Setbacks = null,
+        double? MaxPlotCoveragePercent = null,
+        double? MaxFloorAreaRatio = null,
+        double? MaxBuildingHeightM = null,
+        int? MaxFloors = null,
+        IReadOnlyList<JsonElement>? Rules = null,
+        bool Synthetic = false,
         string? Notes = null);
 
     private sealed record SetbackDocument(double? FrontM, double? RearM, double? SideM, double? DefaultM);

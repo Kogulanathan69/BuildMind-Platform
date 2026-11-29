@@ -95,6 +95,8 @@ public static class ApiServiceCollectionExtensions
             provider => provider.GetRequiredService<RagServiceClient>());
         services.AddTransient<BuildMind.Application.Abstractions.Regulations.IRegulatoryConstraintSource>(
             provider => provider.GetRequiredService<RagServiceClient>());
+        services.AddTransient<BuildMind.Application.Abstractions.Regulations.IRegulationExtractionClient>(
+            provider => provider.GetRequiredService<RagServiceClient>());
 
         // BE-M4-D04: do not advertise the server implementation. This only affects Kestrel; a reverse proxy
         // or load balancer in front of the API may add its own headers and must be configured separately.

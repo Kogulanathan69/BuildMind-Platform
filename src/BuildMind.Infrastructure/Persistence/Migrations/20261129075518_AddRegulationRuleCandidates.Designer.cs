@@ -11,8 +11,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace BuildMind.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(BuildMindDbContext))]
-    [Migration("20261129060950_AddM5ReconciledRequirementConfirmation")]
-    partial class AddM5ReconciledRequirementConfirmation
+    [Migration("20261129075518_AddRegulationRuleCandidates")]
+    partial class AddRegulationRuleCandidates
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -495,6 +495,274 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ux_principal_roles_user_id_role");
 
                     b.ToTable("principal_roles", (string)null);
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Administration.RegulationExtractionJobRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("id");
+
+                    b.Property<int>("CandidateCount")
+                        .HasColumnType("int")
+                        .HasColumnName("candidate_count");
+
+                    b.Property<int>("ConflictCount")
+                        .HasColumnType("int")
+                        .HasColumnName("conflict_count");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("DocumentId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("document_id");
+
+                    b.Property<string>("DocumentName")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("varchar(260)")
+                        .HasColumnName("document_name");
+
+                    b.Property<int>("DuplicateCount")
+                        .HasColumnType("int")
+                        .HasColumnName("duplicate_count");
+
+                    b.Property<string>("ExternalJobId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("external_job_id");
+
+                    b.Property<int>("QuarantinedCount")
+                        .HasColumnType("int")
+                        .HasColumnName("quarantined_count");
+
+                    b.Property<Guid>("RequestedBy")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("requested_by");
+
+                    b.Property<string>("SummaryJson")
+                        .IsRequired()
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("summary_json");
+
+                    b.Property<bool>("Synthetic")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("synthetic");
+
+                    b.HasKey("Id")
+                        .HasName("pk_regulation_extraction_jobs");
+
+                    b.HasIndex("DocumentId")
+                        .HasDatabaseName("ix_regulation_extraction_jobs_document_id");
+
+                    b.HasIndex("ExternalJobId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_regulation_extraction_jobs_external_id");
+
+                    b.HasIndex("RequestedBy")
+                        .HasDatabaseName("ix_regulation_extraction_jobs_requested_by");
+
+                    b.ToTable("regulation_extraction_jobs", (string)null);
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Administration.RegulationRuleCandidateRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("active");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("category");
+
+                    b.Property<string>("Comparator")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("comparator");
+
+                    b.Property<string>("ConditionsJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("conditions_json");
+
+                    b.Property<string>("ConflictIdsJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("conflict_ids_json");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("varchar(1000)")
+                        .HasColumnName("description");
+
+                    b.Property<string>("ExceptionsJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("exceptions_json");
+
+                    b.Property<string>("ExtractionMethod")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("extraction_method");
+
+                    b.Property<Guid>("JobId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("job_id");
+
+                    b.Property<string>("JurisdictionId")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("jurisdiction_id");
+
+                    b.Property<string>("JurisdictionStatus")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("jurisdiction_status");
+
+                    b.Property<bool>("LegalStatusVerified")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("legal_status_verified");
+
+                    b.Property<string>("NormalizedUnit")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("normalized_unit");
+
+                    b.Property<double>("NormalizedValue")
+                        .HasColumnType("double")
+                        .HasColumnName("normalized_value");
+
+                    b.Property<string>("OriginalUnit")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)")
+                        .HasColumnName("original_unit");
+
+                    b.Property<double>("OriginalValue")
+                        .HasColumnType("double")
+                        .HasColumnName("original_value");
+
+                    b.Property<string>("ReviewNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("review_note");
+
+                    b.Property<string>("ReviewReference")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("review_reference");
+
+                    b.Property<string>("ReviewStatus")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("review_status");
+
+                    b.Property<DateTime?>("ReviewedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("reviewed_at_utc");
+
+                    b.Property<Guid?>("ReviewedBy")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("reviewed_by");
+
+                    b.Property<long>("RowVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("row_version");
+
+                    b.Property<string>("RuleKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("rule_key");
+
+                    b.Property<string>("RuleType")
+                        .IsRequired()
+                        .HasMaxLength(48)
+                        .HasColumnType("varchar(48)")
+                        .HasColumnName("rule_type");
+
+                    b.Property<string>("SourceClause")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)")
+                        .HasColumnName("source_clause");
+
+                    b.Property<string>("SourceDocumentId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("source_document_id");
+
+                    b.Property<string>("SourceDocumentName")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("varchar(260)")
+                        .HasColumnName("source_document_name");
+
+                    b.Property<int?>("SourceEndChar")
+                        .HasColumnType("int")
+                        .HasColumnName("source_end_char");
+
+                    b.Property<string>("SourceExcerpt")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("source_excerpt");
+
+                    b.Property<int?>("SourcePdfPage")
+                        .HasColumnType("int")
+                        .HasColumnName("source_pdf_page");
+
+                    b.Property<int?>("SourceStartChar")
+                        .HasColumnType("int")
+                        .HasColumnName("source_start_char");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.Property<string>("Zone")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)")
+                        .HasColumnName("zone");
+
+                    b.HasKey("Id")
+                        .HasName("pk_regulation_rule_candidates");
+
+                    b.HasIndex("JobId")
+                        .HasDatabaseName("ix_regulation_rule_candidates_job_id");
+
+                    b.HasIndex("ReviewedBy")
+                        .HasDatabaseName("ix_regulation_rule_candidates_reviewed_by");
+
+                    b.HasIndex("JobId", "RuleKey")
+                        .IsUnique()
+                        .HasDatabaseName("ux_regulation_rule_candidates_job_rule");
+
+                    b.HasIndex("ReviewStatus", "JurisdictionId")
+                        .HasDatabaseName("ix_regulation_rule_candidates_status_jur");
+
+                    b.ToTable("regulation_rule_candidates", (string)null);
                 });
 
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Administration.RegulatoryConstraintSetRecord", b =>
@@ -1302,80 +1570,6 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_land_revisions_reported_area", "(\r\n    reported_area_original_value IS NULL\r\n    AND reported_area_unit IS NULL\r\n    AND reported_area_m2 IS NULL\r\n    AND reported_area_source_file_id IS NULL\r\n    AND reported_area_source_page_number IS NULL\r\n    AND reported_area_source_reference_text IS NULL\r\n    AND reported_area_review_status IS NULL\r\n)\r\nOR\r\n(\r\n    reported_area_original_value IS NOT NULL\r\n    AND reported_area_original_value > 0\r\n    AND reported_area_unit IS NOT NULL\r\n    AND reported_area_unit IN ('M2', 'FT2', 'Unknown')\r\n    AND reported_area_source_file_id IS NOT NULL\r\n    AND reported_area_review_status IS NOT NULL\r\n    AND reported_area_review_status IN\r\n        ('Unreviewed', 'ManualReviewRequired', 'ManuallyReviewed')\r\n    AND (\r\n        (\r\n            reported_area_unit = 'Unknown'\r\n            AND reported_area_m2 IS NULL\r\n        )\r\n        OR\r\n        (\r\n            reported_area_unit IN ('M2', 'FT2')\r\n            AND reported_area_m2 IS NOT NULL\r\n            AND reported_area_m2 > 0\r\n        )\r\n    )\r\n    AND (\r\n        reported_area_source_page_number IS NULL\r\n        OR reported_area_source_page_number > 0\r\n    )\r\n)");
 
                             t.HasCheckConstraint("ck_land_revisions_revision_number", "revision_number > 0");
-                        });
-                });
-
-            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.M5RequirementConfirmationRecord", b =>
-                {
-                    b.Property<Guid>("ProjectId")
-                        .HasColumnType("char(36)")
-                        .HasColumnName("project_id");
-
-                    b.Property<Guid>("RevisionId")
-                        .HasColumnType("char(36)")
-                        .HasColumnName("revision_id");
-
-                    b.Property<Guid>("ConfirmationId")
-                        .HasColumnType("char(36)")
-                        .HasColumnName("confirmation_id");
-
-                    b.Property<Guid>("ConfirmedActorId")
-                        .HasColumnType("char(36)")
-                        .HasColumnName("confirmed_actor_id");
-
-                    b.Property<DateTime>("ConfirmedAtUtc")
-                        .HasColumnType("datetime(6)")
-                        .HasColumnName("confirmed_at_utc");
-
-                    b.Property<long>("ConfirmedAuthVersion")
-                        .HasColumnType("bigint")
-                        .HasColumnName("confirmed_auth_version");
-
-                    b.Property<long>("RevisionNumber")
-                        .HasColumnType("bigint")
-                        .HasColumnName("revision_number");
-
-                    b.Property<Guid?>("RevokeOperationId")
-                        .HasColumnType("char(36)")
-                        .HasColumnName("revoke_operation_id");
-
-                    b.Property<Guid?>("RevokedActorId")
-                        .HasColumnType("char(36)")
-                        .HasColumnName("revoked_actor_id");
-
-                    b.Property<DateTime?>("RevokedAtUtc")
-                        .HasColumnType("datetime(6)")
-                        .HasColumnName("revoked_at_utc");
-
-                    b.Property<string>("SnapshotSha256")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("varchar(64)")
-                        .HasColumnName("snapshot_sha256");
-
-                    b.HasKey("ProjectId", "RevisionId")
-                        .HasName("pk_requirement_confirmations");
-
-                    b.HasIndex("ConfirmationId")
-                        .IsUnique()
-                        .HasDatabaseName("ux_requirement_confirmations_confirmation_id");
-
-                    b.HasIndex("ConfirmedActorId")
-                        .HasDatabaseName("ix_requirement_confirmations_confirmed_actor_id");
-
-                    b.HasIndex("RevokeOperationId")
-                        .IsUnique()
-                        .HasDatabaseName("ux_requirement_confirmations_revoke_operation_id");
-
-                    b.HasIndex("RevokedActorId")
-                        .HasDatabaseName("ix_requirement_confirmations_revoked_actor_id");
-
-                    b.HasIndex("ProjectId", "RevisionId")
-                        .HasDatabaseName("ix_requirement_confirmations_project_id_revision_id");
-
-                    b.ToTable("requirement_confirmations", null, t =>
-                        {
-                            t.HasCheckConstraint("ck_requirement_confirmations_state", "revision_number > 0 AND confirmed_auth_version > 0 AND CHAR_LENGTH(snapshot_sha256) = 64 AND ((revoked_at_utc IS NULL AND revoked_actor_id IS NULL AND revoke_operation_id IS NULL) OR (revoked_at_utc >= confirmed_at_utc AND revoked_actor_id IS NOT NULL AND revoke_operation_id IS NOT NULL AND revoked_at_utc IS NOT NULL))");
                         });
                 });
 
@@ -2925,6 +3119,32 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_principal_roles_users_user_id");
                 });
 
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Administration.RegulationExtractionJobRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("RequestedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_regulation_extraction_jobs_users_requested_by");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Administration.RegulationRuleCandidateRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.Administration.RegulationExtractionJobRecord", null)
+                        .WithMany()
+                        .HasForeignKey("JobId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_regulation_rule_candidates_job");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ReviewedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_regulation_rule_candidates_users_reviewed_by");
+                });
+
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Administration.RegulatoryConstraintSetRecord", b =>
                 {
                     b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
@@ -3104,30 +3324,6 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_land_revisions_projects_project_id");
-                });
-
-            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.M5RequirementConfirmationRecord", b =>
-                {
-                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
-                        .WithMany()
-                        .HasForeignKey("ConfirmedActorId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("fk_requirement_confirmations_confirmed_actor_id");
-
-                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
-                        .WithMany()
-                        .HasForeignKey("RevokedActorId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .HasConstraintName("fk_requirement_confirmations_revoked_actor_id");
-
-                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.RequirementRevisionRecord", null)
-                        .WithMany()
-                        .HasForeignKey("ProjectId", "RevisionId")
-                        .HasPrincipalKey("ProjectId", "Id")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("fk_requirement_confirmations_project_id_revision_id");
                 });
 
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PasswordResetRecord", b =>

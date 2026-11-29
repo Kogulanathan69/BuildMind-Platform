@@ -44,6 +44,7 @@ from app.plans.generation.contracts import (
     RoomDimensions,
     Seed,
 )
+from app.regulations import ApplicableRegulatoryConstraints, REGULATION_DIAGNOSTIC_MESSAGES, evaluate_plan_compliance
 
 RESULT_SCHEMA = "m6-generation-result/0.1-draft"
 ALGORITHM_VERSION = "captain-generation-adapter/1+d04"
@@ -75,6 +76,7 @@ EXTENDED_ROOM_TYPES = Literal[
 ]
 
 _MESSAGES = {
+    **REGULATION_DIAGNOSTIC_MESSAGES,
     "REGULATORY_EVIDENCE_MISSING": "Regulatory setback evidence is missing; generation needs review.",
     "REGULATORY_EVIDENCE_UNVERIFIED": "Regulatory setback evidence is unverified; generation needs review.",
     "REGULATORY_EVIDENCE_CONFLICTING": "Regulatory setback evidence conflicts; generation needs review.",
@@ -136,6 +138,7 @@ class ExtendedGenerationRunRequest(ContractModel):
     schemaVersion: Literal["captain-generation-run/2"]
     input: ExtendedGenerationInput
     syntheticReviewedSetbacks: StrictBool
+    applicableConstraints: ApplicableRegulatoryConstraints | None = None
 
 
 def _diagnostic(code: str, severity: str = "CRITICAL", message: str | None = None) -> Diagnostic:
@@ -359,6 +362,16 @@ def _run_extended_generation(run: ExtendedGenerationRunRequest) -> dict:
     if footprint.is_empty or footprint.area <= 0:
         return _failure(request, "INFEASIBLE", "EMPTY_BUILDABLE_REGION")
 
+    if run.applicableConstraints is not None:
+        if run.applicableConstraints.unresolvedCategories or not run.applicableConstraints.jurisdictionId:
+            return _failure(
+                request,
+                "NEEDS_REVIEW",
+                "REGULATION_REVIEW_REQUIRED" if run.applicableConstraints.unresolvedCategories else "REGULATION_JURISDICTION_UNRESOLVED",
+            )
+        if run.applicableConstraints.maxFloors is not None and request.floorCount > run.applicableConstraints.maxFloors:
+            return _failure(request, "INFEASIBLE", "FLOOR_COUNT_EXCEEDED")
+
     by_level: dict[int, list[ExtendedRoomSlot]] = {}
     for slot in request.roomProgram.rooms:
         by_level.setdefault(slot.floorLevel, []).append(slot)
@@ -387,6 +400,7 @@ def _run_extended_generation(run: ExtendedGenerationRunRequest) -> dict:
     scores: dict[tuple[int, int], object] = {}
     any_upper_failed = False
     any_access_failed = False
+    compliance_failure_code: str | None = None
 
     for rooms in _variants(seed_rooms, footprint.bounds):
         rooms = canonical_rooms(rooms)
@@ -444,6 +458,16 @@ def _run_extended_generation(run: ExtendedGenerationRunRequest) -> dict:
         if not access_ok:
             any_access_failed = True
             continue
+
+        if run.applicableConstraints is not None:
+            comp = evaluate_plan_compliance(
+                land_area_m2=float(parcel.polygon.area),
+                floors=floor_dicts,
+                constraints=run.applicableConstraints,
+            )
+            if comp.blocking_codes:
+                compliance_failure_code = compliance_failure_code or comp.blocking_codes[0]
+                continue
 
         topology_walls = []
         for i in range(len(rooms)):
@@ -535,6 +559,8 @@ def _run_extended_generation(run: ExtendedGenerationRunRequest) -> dict:
             warning = _diagnostic("SYNTHETIC_REGULATORY_EVIDENCE", "WARNING")
             return _envelope(request, "SUCCESS", None, [warning], candidates)
 
+    if not valid_ground_nodes and compliance_failure_code is not None:
+        return _failure(request, "INFEASIBLE", compliance_failure_code)
     if not valid_ground_nodes and any_upper_failed:
         return _failure(request, "INFEASIBLE", "UPPER_FLOOR_LAYOUT_UNSATISFIABLE")
     if not valid_ground_nodes and any_access_failed:

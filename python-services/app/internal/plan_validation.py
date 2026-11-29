@@ -23,6 +23,7 @@ from app.geometry.footprint.contracts import ContractModel, MetricLand, NonNilUU
 from app.geometry.footprint.parcel import ConfirmedMetricParcel, ParcelError, validate_confirmed_parcel
 from app.geometry.footprint.setbacks import FootprintError, build_footprint
 from app.plan_editor.schemas.geometry import PlanGeometry
+from app.regulations import ApplicableRegulatoryConstraints, REGULATION_DIAGNOSTIC_MESSAGES, evaluate_plan_compliance
 
 SCHEMA = "captain-plan-validation/1"
 VALIDATOR_VERSION = "captain-plan-validation/1"
@@ -30,6 +31,7 @@ OVERLAP_TOLERANCE_M2 = 1e-6
 COVER_TOLERANCE_M = 1e-6
 
 _MESSAGES = {
+    **REGULATION_DIAGNOSTIC_MESSAGES,
     "PLAN_SCHEMA_INVALID": "The plan geometry violates the draft schema.",
     "LAND_INVALID": "The confirmed land boundary failed validation.",
     "COORDINATE_FRAME_MISMATCH": "Plan and land coordinate systems differ.",
@@ -66,6 +68,7 @@ class PlanValidationRequest(ContractModel):
     land: MetricLand
     setbackDistancesM: list[Distance] | None = Field(default=None, max_length=128)
     expectedRoomCounts: dict[str, Annotated[int, Field(ge=0, le=100)]] | None = None
+    applicableConstraints: ApplicableRegulatoryConstraints | None = None
     geometry: dict
 
 
@@ -190,5 +193,14 @@ def _validate_plan(request: PlanValidationRequest) -> dict:
         requirements_match = actual == expected
         if not requirements_match:
             codes.append("ROOM_COUNTS_MISMATCH")
+
+    if request.applicableConstraints is not None:
+        compliance = evaluate_plan_compliance(
+            land_area_m2=float(parcel.polygon.area),
+            floors=[f.model_dump(mode="json") for f in geometry.floors],
+            constraints=request.applicableConstraints,
+        )
+        codes.extend(compliance.review_codes)
+        codes.extend(compliance.blocking_codes)
 
     return _result(not any(c not in WARNING_CODES for c in codes), requirements_match, codes, geometry_hash)

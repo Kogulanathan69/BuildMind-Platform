@@ -15,7 +15,7 @@ internal sealed class UserSessionStore(BuildMindDbContext context, TransactionRu
         context.Set<UserRecord>()
             .AsNoTracking()
             .Where(u => u.Id == userId)
-            .Select(u => new UserSecurityState(u.IsActive, u.TokenVersion))
+            .Select(u => new UserSecurityState(u.IsActive, u.TokenVersion, u.EmailVerifiedAtUtc))
             .SingleOrDefaultAsync(cancellationToken);
 
     public Task<bool> RevokeAllSessionsAsync(
@@ -250,10 +250,17 @@ internal static class SessionSql
     {
         if (context.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Account lock requires an active transaction.");
-        var accounts = await context.Database.SqlQuery<UserSecurityState>(
+        var accounts = await context.Database.SqlQuery<LockedAccountRow>(
             $"SELECT is_active AS IsActive, token_version AS TokenVersion FROM users WHERE id = {userId} FOR UPDATE")
             .ToListAsync(token);
-        return accounts.SingleOrDefault();
+        var account = accounts.SingleOrDefault();
+        return account is null ? null : new UserSecurityState(account.IsActive, account.TokenVersion);
+    }
+
+    private sealed class LockedAccountRow
+    {
+        public bool IsActive { get; set; }
+        public long TokenVersion { get; set; }
     }
 
     public static Task<int> RevokeUserRefreshTokensAsync(

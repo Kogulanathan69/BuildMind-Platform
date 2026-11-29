@@ -45,7 +45,37 @@ public static class M1AuthenticationExtensions
             .Get<RefreshTokenOptions>() ?? new RefreshTokenOptions();
         refreshTokenOptions.Validate();
 
-        builder.Services.AddM1Authentication(options, refreshTokenOptions);
+        var otpOptions = builder.Configuration
+            .GetSection(EmailOtpOptions.SectionName)
+            .Get<EmailOtpOptions>() ?? new EmailOtpOptions();
+
+        builder.Services.AddM1Authentication(options, refreshTokenOptions, otpOptions);
+
+        if (otpOptions.Enabled)
+        {
+            var smtp = builder.Configuration
+                .GetSection(EmailOtpSmtpOptions.SectionName)
+                .Get<EmailOtpSmtpOptions>()
+                ?? throw new InvalidOperationException("OTP SMTP configuration is required.");
+            var secret = builder.Configuration["Authentication:EmailOtp:HmacKey"];
+            if (string.IsNullOrWhiteSpace(secret))
+                throw new InvalidOperationException("OTP HMAC key is required.");
+            var key = new EmailOtpKey(secret);
+            var otpBytes = key.Export();
+            var jwtBytes = options.GetSigningKey();
+            try
+            {
+                if (System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(otpBytes, jwtBytes))
+                    throw new InvalidOperationException("OTP and JWT keys must be distinct.");
+            }
+            finally
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(otpBytes);
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(jwtBytes);
+            }
+            builder.Services.AddEmailOtp(key, smtp);
+            builder.Services.AddSingleton<IApiEndpointModule, EmailOtpEndpointModule>();
+        }
 
         builder.Services
             .AddAuthentication(

@@ -153,6 +153,320 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.M5ArchitectRequestRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("request_id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid>("RecipientId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("recipient_id");
+
+                    b.Property<Guid?>("ReportId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("report_id");
+
+                    b.Property<Guid>("RequestedBy")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("requested_by");
+
+                    b.Property<string>("StatePayload")
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("state_payload");
+
+                    b.Property<string>("StateSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("state_sha256");
+
+                    b.Property<long>("StateVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(1L)
+                        .HasColumnName("state_version");
+
+                    b.HasKey("ProjectId", "RequestId")
+                        .HasName("pk_architect_requests");
+
+                    b.HasIndex("RequestedBy")
+                        .HasDatabaseName("ix_architect_requests_requested_by");
+
+                    b.HasIndex("ProjectId", "ReportId")
+                        .HasDatabaseName("ix_architect_requests_project_id_report_id");
+
+                    b.ToTable("architect_requests", (string)null);
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.M5ReportRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<Guid>("ReportId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("report_id");
+
+                    b.Property<Guid>("ConfirmationId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("confirmation_id");
+
+                    b.Property<long?>("ContentLength")
+                        .HasColumnType("bigint")
+                        .HasColumnName("content_length");
+
+                    b.Property<string>("ContentSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("content_sha256");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("created_by");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("plan_id");
+
+                    b.Property<DateTime?>("PublishedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("published_at_utc");
+
+                    b.Property<string>("StatePayload")
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("state_payload");
+
+                    b.Property<string>("StateSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("state_sha256");
+
+                    b.Property<long>("StateVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(1L)
+                        .HasColumnName("state_version");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("status");
+
+                    b.HasKey("ProjectId", "ReportId")
+                        .HasName("pk_preliminary_reports");
+
+                    b.HasIndex("CreatedBy")
+                        .HasDatabaseName("ix_preliminary_reports_created_by");
+
+                    b.HasIndex("ProjectId", "PlanId", "ConfirmationId")
+                        .HasDatabaseName("ix_preliminary_reports_project_id_plan_id_confirmation_id");
+
+                    b.ToTable("preliminary_reports", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_preliminary_reports_state", "(status = 'Pending' AND content_sha256 IS NULL AND content_length IS NULL AND published_at_utc IS NULL) OR (status = 'Published' AND content_sha256 IS NOT NULL AND CHAR_LENGTH(content_sha256) = 64 AND content_length > 0 AND content_length IS NOT NULL AND published_at_utc IS NOT NULL AND published_at_utc >= created_at_utc) OR (status = 'Failed' AND content_sha256 IS NULL AND content_length IS NULL AND published_at_utc IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.M5RequirementConfirmationRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<Guid>("RevisionId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("revision_id");
+
+                    b.Property<Guid>("ConfirmationId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("confirmation_id");
+
+                    b.Property<Guid>("ConfirmedActorId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("confirmed_actor_id");
+
+                    b.Property<DateTime>("ConfirmedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("confirmed_at_utc");
+
+                    b.Property<long>("ConfirmedAuthVersion")
+                        .HasColumnType("bigint")
+                        .HasColumnName("confirmed_auth_version");
+
+                    b.Property<long>("RevisionNumber")
+                        .HasColumnType("bigint")
+                        .HasColumnName("revision_number");
+
+                    b.Property<Guid?>("RevokeOperationId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("revoke_operation_id");
+
+                    b.Property<Guid?>("RevokedActorId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("revoked_actor_id");
+
+                    b.Property<DateTime?>("RevokedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("revoked_at_utc");
+
+                    b.Property<string>("SnapshotSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("snapshot_sha256");
+
+                    b.HasKey("ProjectId", "RevisionId")
+                        .HasName("pk_requirement_confirmations");
+
+                    b.HasIndex("ConfirmationId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_requirement_confirmations_confirmation_id");
+
+                    b.HasIndex("ConfirmedActorId")
+                        .HasDatabaseName("ix_requirement_confirmations_confirmed_actor_id");
+
+                    b.HasIndex("RevokeOperationId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_requirement_confirmations_revoke_operation_id");
+
+                    b.HasIndex("RevokedActorId")
+                        .HasDatabaseName("ix_requirement_confirmations_revoked_actor_id");
+
+                    b.HasIndex("ProjectId", "RevisionId")
+                        .HasDatabaseName("ix_requirement_confirmations_project_id_revision_id");
+
+                    b.ToTable("requirement_confirmations", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_requirement_confirmations_state", "revision_number > 0 AND confirmed_auth_version > 0 AND CHAR_LENGTH(snapshot_sha256) = 64 AND ((revoked_at_utc IS NULL AND revoked_actor_id IS NULL AND revoke_operation_id IS NULL) OR (revoked_at_utc >= confirmed_at_utc AND revoked_actor_id IS NOT NULL AND revoke_operation_id IS NOT NULL AND revoked_at_utc IS NOT NULL))");
+                        });
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.M5RequirementMutationReceiptRecord", b =>
+                {
+                    b.Property<string>("OperationKey")
+                        .HasMaxLength(32)
+                        .HasColumnType("char(32)")
+                        .HasColumnName("operation_key");
+
+                    b.Property<string>("ActorKey")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("char(32)")
+                        .HasColumnName("actor_key");
+
+                    b.Property<long>("AuthorizationVersion")
+                        .HasColumnType("bigint")
+                        .HasColumnName("authorization_version");
+
+                    b.Property<string>("Fingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("char(64)")
+                        .HasColumnName("fingerprint");
+
+                    b.Property<string>("FingerprintProfile")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("varchar(128)")
+                        .HasColumnName("fingerprint_profile");
+
+                    b.Property<string>("ProjectKey")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("char(32)")
+                        .HasColumnName("project_key");
+
+                    b.Property<string>("RevisionKey")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("char(32)")
+                        .HasColumnName("revision_key");
+
+                    b.HasKey("OperationKey")
+                        .HasName("pk_m5_requirement_mutation_receipts");
+
+                    b.HasIndex("ProjectKey")
+                        .HasDatabaseName("ix_m5_requirement_receipt_project");
+
+                    b.ToTable("m5_requirement_mutation_receipts", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_m5_requirement_receipt_version", "authorization_version > 0");
+                        });
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.M5ShareConsentRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<Guid>("ConsentId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("consent_id");
+
+                    b.Property<string>("DocumentsJson")
+                        .IsRequired()
+                        .HasColumnType("json")
+                        .HasColumnName("documents_json");
+
+                    b.Property<DateTime>("GrantedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("granted_at_utc");
+
+                    b.Property<Guid>("GrantedBy")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("granted_by");
+
+                    b.Property<string>("PolicyVersion")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("policy_version");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("request_id");
+
+                    b.Property<DateTime?>("WithdrawnAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("withdrawn_at_utc");
+
+                    b.Property<Guid?>("WithdrawnBy")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("withdrawn_by");
+
+                    b.HasKey("ProjectId", "ConsentId")
+                        .HasName("pk_share_consents");
+
+                    b.HasIndex("GrantedBy")
+                        .HasDatabaseName("ix_share_consents_granted_by");
+
+                    b.HasIndex("WithdrawnBy")
+                        .HasDatabaseName("ix_share_consents_withdrawn_by");
+
+                    b.HasIndex("ProjectId", "RequestId")
+                        .HasDatabaseName("ix_share_consents_project_id_request_id");
+
+                    b.ToTable("share_consents", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_share_consents_state", "(withdrawn_at_utc IS NULL AND withdrawn_by IS NULL) OR (withdrawn_at_utc IS NOT NULL AND withdrawn_by IS NOT NULL AND withdrawn_at_utc >= granted_at_utc)");
+                        });
+                });
+
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PasswordResetRecord", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -883,6 +1197,86 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_land_revisions_projects_project_id");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.M5ArchitectRequestRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("RequestedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_architect_requests_requested_by");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.M5ReportRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "ReportId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_architect_requests_project_id_report_id");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.M5ReportRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_preliminary_reports_created_by");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.PlanEditor.FinalPlanConfirmationRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "PlanId", "ConfirmationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_preliminary_reports_project_id_plan_id_confirmation_id");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.M5RequirementConfirmationRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ConfirmedActorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_requirement_confirmations_confirmed_actor_id");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("RevokedActorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_requirement_confirmations_revoked_actor_id");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.RequirementRevisionRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "RevisionId")
+                        .HasPrincipalKey("ProjectId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_requirement_confirmations_project_id_revision_id");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.M5ShareConsentRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("GrantedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_share_consents_granted_by");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("WithdrawnBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_share_consents_withdrawn_by");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.M5ArchitectRequestRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId", "RequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_share_consents_project_id_request_id");
                 });
 
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PasswordResetRecord", b =>

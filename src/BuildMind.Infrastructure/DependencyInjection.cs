@@ -1,4 +1,6 @@
 using BuildMind.Infrastructure.Persistence;
+using BuildMind.Infrastructure.Persistence.Repositories.Requirements;
+using BuildMind.Application.Abstractions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -17,6 +19,18 @@ namespace BuildMind.Infrastructure;
 /// </remarks>
 public static class DependencyInjection
 {
+    /// <summary>Registers the authenticated confirmation storage adapter, without mapping HTTP endpoints.</summary>
+    public static IServiceCollection AddM5CanonicalConfirmationPersistence(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        if (!services.Any(descriptor => descriptor.ServiceType == typeof(ICurrentUser)))
+        {
+            throw new InvalidOperationException("M5 confirmation persistence requires a trusted current-user service.");
+        }
+        services.TryAddScoped<M5CanonicalConfirmationRepository>();
+        return services;
+    }
+
     public static IServiceCollection AddInfrastructure(
         this IServiceCollection services,
         IConfiguration configuration)

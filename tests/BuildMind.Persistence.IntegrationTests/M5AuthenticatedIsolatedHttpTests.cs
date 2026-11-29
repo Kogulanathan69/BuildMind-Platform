@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using BuildMind.Infrastructure.Persistence.Repositories.PlanEditor;
 using System.Data;
 using System.Text.Json.Serialization;
@@ -269,6 +270,146 @@ public sealed class M5AuthenticatedIsolatedHttpTests
             var repo=new M5D07ArchitectRepository(new M5WorkflowStore(c,Runner(c),u,a,true,requireSessionVersion:true),f.Clock);
             var r=await repo.ListAsync(project,ct);return Results.Ok(r.Select(x=>new ArchitectRequestDto(x)).ToArray());});
         await app.StartAsync();return new Host(app,key);
+    }
+    private static async Task<Host> StartCanonical(Fixture f, bool documentation = false)
+    {
+        var b = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = documentation ? "Development" : "Testing", Args = [] });
+        b.WebHost.ConfigureKestrel(k => { k.Listen(IPAddress.Loopback, 0); k.AddServerHeader = false; });
+        b.Logging.ClearProviders();
+        var key = new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32));
+        b.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o => { o.MapInboundClaims=false; o.IncludeErrorDetails=false; o.TokenValidationParameters=new(){ValidateIssuer=true,ValidIssuer="m5-isolated",ValidateAudience=true,ValidAudience="m5-tests",ValidateIssuerSigningKey=true,IssuerSigningKey=key,ValidateLifetime=true,ClockSkew=TimeSpan.Zero}; });
+        b.Services.AddAuthorization(); b.Services.AddHttpContextAccessor(); b.Services.AddScoped<ICurrentUser,HttpContextCurrentUser>();
+        b.Services.AddScoped<BuildMindDbContext>(_ => f.Context()); b.Services.AddScoped<IProjectRepository,ProjectRepository>();
+        b.Services.AddScoped<TransactionRunner>(s => Runner(s.GetRequiredService<BuildMindDbContext>()));
+        b.Services.AddSingleton<TimeProvider>(f.Clock);
+        b.Services.AddScoped<IUserSecurityStateReader>(s => new UserSessionStore(s.GetRequiredService<BuildMindDbContext>(), Runner(s.GetRequiredService<BuildMindDbContext>())));
+        b.Services.AddDashboardFeature();
+        var path = Path.Combine(f.Directory, "canonical-test-catalogue.json");
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { ApprovalReference="SYNTHETIC-TEST-ONLY", Projects=new[] {new {ProjectId=f.Project, Identity="test-only", Version="catalogue-test", SchemaVersion="requirements-v1", FloorCountBounds=new {Minimum=1,Maximum=3}, Rooms=new[] {new {RoomType="bedroom", Bounds=new {Minimum=1,Maximum=4}, Required=true}}, AdditionalSpaces=Array.Empty<object>(), Relationships=Array.Empty<object>(), DesignMethods=new[]{"manual"}, DesignMethodRequired=false}}});
+        await File.WriteAllBytesAsync(path, bytes);
+        var catalogue = M5ApprovedCatalogueProvider.Load(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?> {
+            ["M5:ProductionComposition:CataloguePath"]=path, ["M5:ProductionComposition:CatalogueSha256"]=Convert.ToHexString(SHA256.HashData(bytes)) }).Build());
+        b.Services.AddSingleton(catalogue); b.Services.AddSingleton<IRequirementCatalogueProvider>(catalogue);
+        b.Services.AddScoped<M5CanonicalAtomicRequirementsWriter>(); b.Services.AddScoped<IM5C01AuthoritativeAtomicPort,M5CatalogueBoundAtomicPort>();
+        if (!documentation) b.Services.AddIsolatedAtomicRequirementsFeature<M5CanonicalRequirementsApplicationService>(b.Environment);
+        else
+        {
+            b.Services.AddScoped<M5CanonicalRequirementsApplicationService>();
+            b.Services.AddScoped<IRequirementsApplicationService>(s => s.GetRequiredService<M5CanonicalRequirementsApplicationService>());
+            b.Services.AddScoped<IRequirementsSectionApplicationService>(s => s.GetRequiredService<M5CanonicalRequirementsApplicationService>());
+            b.Services.AddSingleton<IApiEndpointModule,RequirementsEndpointModule>(); b.Services.AddSingleton<IApiEndpointModule,RequirementsSectionsEndpointModule>();
+        }
+        b.AddBuildMindDevelopmentSwagger(bearerAuthenticationEnabled:true);
+        b.Services.AddProblemDetails(o => o.CustomizeProblemDetails=ProblemDetailsDefaults.Apply); b.Services.AddExceptionHandler<GlobalExceptionHandler>();
+        var app=b.Build();
+        try
+        {
+            app.UseMiddleware<SecurityHeadersMiddleware>(); app.UseExceptionHandler(); app.UseStatusCodePages(); app.UseBuildMindDevelopmentSwagger();
+            app.UseAuthentication(); app.UseMiddleware<ActiveSessionMiddleware>(); app.UseAuthorization();
+            app.MapBuildMindApiV1();
+            await app.StartAsync(); return new Host(app,key);
+        }
+        catch { await app.DisposeAsync(); throw; }
+    }
+    private static async Task AssertCanonicalReceipts(Fixture f, int expected)
+    {
+        await using var c = f.Context();
+        Assert.Equal(expected, await c.Set<M5RequirementMutationReceiptRecord>().CountAsync(x => x.ProjectKey == f.Project.ToString("N")));
+        var isolated = await c.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM m5_isolated_requirement_receipts").ToListAsync();
+        Assert.Equal(0L, isolated.Single());
+    }
+    [Fact] public async Task CanonicalHTTP_01_real_signed_jwt_dashboard_and_cross_owner_requirements()
+    {
+        await using var f=await Fixture.CreateAsync();await using var h=await StartCanonical(f);using var anonymous=h.Client();using var bad=h.Client(f.Owner,true);using var owner=h.Client(f.Owner);using var other=h.Client(f.Other);
+        await Status(anonymous.GetAsync(Requirements(f)),401);await Status(bad.GetAsync(Requirements(f)),401);await Status(other.GetAsync(Requirements(f)),404);await Status(owner.GetAsync(Requirements(f)),200);
+        using var a=JsonDocument.Parse(await owner.GetStringAsync("/api/v1/dashboard/summary"));using var b=JsonDocument.Parse(await other.GetStringAsync("/api/v1/dashboard/summary"));Assert.Equal(1,a.RootElement.GetProperty("totalProjects").GetInt32());Assert.Equal(0,b.RootElement.GetProperty("totalProjects").GetInt32());
+    }
+    [Fact] public async Task CanonicalHTTP_02_full_and_section_mutations_use_atomic_port_and_stale_base_rejected()
+    {
+        await using var f=await Fixture.CreateAsync();await using var h=await StartCanonical(f);using var owner=h.Client(f.Owner);using var other=h.Client(f.Other);var route=Requirements(f);var first=f.Pending.InputSnapshot.Requirements.Id;
+        var body=new{expectedRevisionId=first,catalogueVersion="catalogue-test",floorCount=1,groundFloorRooms=new[]{new{roomType="bedroom",count=2}},additionalSpaces=Array.Empty<object>(),relationships=Array.Empty<object>(),designMethod=(string?)null};
+        await Status(other.PutAsJsonAsync(route,body),404);await Status(owner.PutAsJsonAsync(route,body),200);await Status(owner.PutAsJsonAsync(route,body),409);
+        using var current=JsonDocument.Parse(await owner.GetStringAsync(route));var second=current.RootElement.GetProperty("revisionId").GetGuid();Assert.NotEqual(first,second);
+        await Status(owner.PutAsJsonAsync($"/api/v1/projects/{f.Project}/design-method",new{expectedRevisionId=second,catalogueVersion="catalogue-test",designMethod="manual"}),200);
+        using var summary=JsonDocument.Parse(await owner.GetStringAsync(route+"/summary"));Assert.Equal("manual",summary.RootElement.GetProperty("designMethod").GetString());Assert.Equal(3,summary.RootElement.GetProperty("revisionNumber").GetInt64());
+        await AssertCanonicalReceipts(f, 2);
+    }
+    [Fact]
+    public async Task CanonicalHTTP_07_real_session_revocation_rejects_read_write_and_dashboard()
+    {
+        await using var f=await Fixture.CreateAsync();await using var h=await StartCanonical(f);
+        using var old=h.Client(f.Owner);var route=Requirements(f);
+        await Status(old.GetAsync(route),200);
+        await using(var c=f.Context())
+        {
+            var count=await c.Set<UserRecord>().Where(x=>x.Id==f.Owner).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.TokenVersion,2L));
+            Assert.Equal(1,count);
+        }
+        var initial=f.Pending.InputSnapshot.Requirements.Id;
+        await Status(old.GetAsync(route),401);
+        await Status(old.GetAsync("/api/v1/dashboard/summary"),401);
+        await Status(old.PutAsJsonAsync(route,new{expectedRevisionId=initial,catalogueVersion="catalogue-test",floorCount=1,groundFloorRooms=new[]{new{roomType="bedroom",count=2}},additionalSpaces=Array.Empty<object>(),relationships=Array.Empty<object>(),designMethod=(string?)null}),401);
+        using var fresh=h.Client(f.Owner,sessionVersion:2);
+        using var current=JsonDocument.Parse(await fresh.GetStringAsync(route));
+        Assert.Equal(initial,current.RootElement.GetProperty("revisionId").GetGuid());
+        Assert.Equal(1L,current.RootElement.GetProperty("revisionNumber").GetInt64());
+        await AssertCanonicalReceipts(f, 0);
+    }
+    [Fact]
+    public async Task CanonicalHTTP_08_missing_zero_expired_or_unknown_session_is_denied()
+    {
+        await using var f=await Fixture.CreateAsync();await using var h=await StartCanonical(f);
+        using var missing=h.Client(f.Owner,sessionVersion:null);using var zero=h.Client(f.Owner,sessionVersion:0);
+        using var expired=h.Client(f.Owner,expired:true);using var unknown=h.Client(Guid.NewGuid());
+        foreach(var c in new[]{missing,zero,expired,unknown}) await Status(c.GetAsync(Requirements(f)),401);
+    }
+    [Fact]
+    public async Task CanonicalHTTP_09_section_roundtrip_preserves_room_counts_and_rejects_stale_update()
+    {
+        await using var f=await Fixture.CreateAsync();await using var h=await StartCanonical(f);using var owner=h.Client(f.Owner);using var other=h.Client(f.Other);
+        var route=Requirements(f);var first=f.Pending.InputSnapshot.Requirements.Id;
+        var spaces=new{expectedRevisionId=first,catalogueVersion="catalogue-test",additionalSpaces=Array.Empty<object>()};
+        await Status(other.PutAsJsonAsync(route+"/spaces",spaces),404);
+        await Status(owner.PutAsJsonAsync(route+"/spaces",spaces),200);
+        await Status(owner.PutAsJsonAsync(route+"/spaces",spaces),409);
+        using var after=JsonDocument.Parse(await owner.GetStringAsync(route+"/spaces"));
+        var second=after.RootElement.GetProperty("revisionId").GetGuid();
+        await Status(owner.PutAsJsonAsync(route+"/relationships",new{expectedRevisionId=second,catalogueVersion="catalogue-test",relationships=Array.Empty<object>()}),200);
+        using var summary=JsonDocument.Parse(await owner.GetStringAsync(route+"/summary"));
+        Assert.Equal(3L,summary.RootElement.GetProperty("revisionNumber").GetInt64());
+        Assert.Equal(1,summary.RootElement.GetProperty("groundFloorRooms")[0].GetProperty("count").GetInt32());
+        Assert.Equal(0,summary.RootElement.GetProperty("additionalSpaces").GetArrayLength());
+        Assert.Equal(0,summary.RootElement.GetProperty("relationships").GetArrayLength());
+        await AssertCanonicalReceipts(f, 2);
+    }
+    [Fact]
+    public async Task CanonicalHTTP_10_invalid_transport_does_not_change_persisted_revision()
+    {
+        await using var f=await Fixture.CreateAsync();await using var h=await StartCanonical(f);using var owner=h.Client(f.Owner);
+        var route=Requirements(f);var first=f.Pending.InputSnapshot.Requirements.Id;
+        using(var malformed=new StringContent("{",System.Text.Encoding.UTF8,"application/json")) await Status(owner.PutAsync(route,malformed),400);
+        using(var incomplete=new StringContent("{}",System.Text.Encoding.UTF8,"application/json")) await Status(owner.PutAsync(route,incomplete),400);
+        using(var text=new StringContent("{}",System.Text.Encoding.UTF8,"text/plain")) await Status(owner.PutAsync(route,text),415);
+        using var current=JsonDocument.Parse(await owner.GetStringAsync(route));Assert.Equal(first,current.RootElement.GetProperty("revisionId").GetGuid());
+        await AssertCanonicalReceipts(f, 0);
+    }
+    [Fact]
+    public async Task CanonicalHTTP_11_development_document_has_nine_protected_operations_and_typed_bodies()
+    {
+        await using var f=await Fixture.CreateAsync();await using var h=await StartCanonical(f,documentation:true);using var client=h.Client();
+        using var document=JsonDocument.Parse(await client.GetStringAsync(SwaggerConfiguration.DocumentPath));
+        var paths=document.RootElement.GetProperty("paths");
+        const string root="/api/v1/projects/{id}/requirements";
+        var operations=new (string Path,string Verb,bool Body)[]{("/api/v1/dashboard/summary","get",false),(root,"get",false),(root,"put",true),(root+"/spaces","get",false),(root+"/spaces","put",true),(root+"/relationships","get",false),(root+"/relationships","put",true),(root+"/summary","get",false),("/api/v1/projects/{id}/design-method","put",true)};
+        foreach(var item in operations)
+        {
+            var operation=paths.GetProperty(item.Path).GetProperty(item.Verb);
+            Assert.Contains(operation.GetProperty("security").EnumerateArray(), x=>x.TryGetProperty("Bearer",out _));
+            Assert.True(operation.GetProperty("responses").TryGetProperty("200",out _));
+            if(item.Body) Assert.True(operation.GetProperty("requestBody").GetProperty("content").TryGetProperty("application/json",out _));
+        }
+        Assert.DoesNotContain(paths.EnumerateObject(),x=>x.Name.Contains("/_m5-test/",StringComparison.Ordinal));
+        Assert.Equal("bearer",document.RootElement.GetProperty("components").GetProperty("securitySchemes").GetProperty("Bearer").GetProperty("scheme").GetString());
     }
     private static string Requirements(Fixture f)=>$"/api/v1/projects/{f.Project}/requirements";
     private static string TestRoute(Fixture f)=>$"/api/v1/_m5-test/projects/{f.Project}";

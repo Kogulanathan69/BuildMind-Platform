@@ -20,6 +20,8 @@ namespace BuildMind.Persistence.IntegrationTests;
 /// <c>refresh_tokens</c>, <c>password_reset_tokens</c>;</item>
 /// <item><c>AddPlanRevisionHistory</c> (M4 STEP 22): plans and immutable revision snapshots.</item>
 /// <item><c>AddAtomicPlanMutationPersistence</c>: candidates, confirmations and mutation receipts.</item>
+/// <item><c>AddLandRevisionPersistence</c>: immutable land revisions.</item>
+/// <item><c>AddM5CanonicalWorkflowPersistence</c>: requirement confirmations, preliminary reports, architect requests and share consents.</item>
 /// </list>
 /// Every step must apply, roll back only its own changes, and reapply. These tests FAIL (never skip) when no
 /// migration exists.
@@ -33,7 +35,9 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
     private const string AddPlanRevisionHistory = "20261122080431_AddPlanRevisionHistory";
     private const string AddAtomicPlanMutationPersistence = "20261125053527_AddAtomicPlanMutationPersistence";
     private const string AddLandRevisionPersistence = "20261127114628_AddLandRevisionPersistence";
-    private static readonly string[] ExpectedMigrations = [InitialFeatureSchema, AddProjectAuthorizationVersion, AddSessionSecurity, AddPlanRevisionHistory, AddAtomicPlanMutationPersistence, AddLandRevisionPersistence];
+    private const string AddM5CanonicalWorkflowPersistence = "20261127184311_AddM5CanonicalWorkflowPersistence";
+    private const string AddM5CanonicalRepositories = "20261128175251_AddM5CanonicalRepositories";
+    private static readonly string[] ExpectedMigrations = [InitialFeatureSchema, AddProjectAuthorizationVersion, AddSessionSecurity, AddPlanRevisionHistory, AddAtomicPlanMutationPersistence, AddLandRevisionPersistence, AddM5CanonicalWorkflowPersistence, AddM5CanonicalRepositories];
 
     private static readonly string[] InitialTables = ["project_requirement_heads", "projects", "requirement_revisions", "users"];
 
@@ -46,8 +50,14 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
     private static readonly string[] PreLandTables =
         ["atomic_plan_mutation_receipts", "final_plan_confirmations", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
 
-    private static readonly string[] Tables =
+    private static readonly string[] PreM5Tables =
         ["atomic_plan_mutation_receipts", "final_plan_confirmations", "land_revisions", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users"];
+
+    private static readonly string[] PreM5RepositoriesTables =
+        ["architect_requests", "atomic_plan_mutation_receipts", "final_plan_confirmations", "land_revisions", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "preliminary_reports", "project_requirement_heads", "projects", "refresh_tokens", "requirement_confirmations", "requirement_revisions", "share_consents", "users"];
+
+    private static readonly string[] Tables =
+        ["architect_requests", "atomic_plan_mutation_receipts", "final_plan_confirmations", "land_revisions", "m5_requirement_mutation_receipts", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "preliminary_reports", "project_requirement_heads", "projects", "refresh_tokens", "requirement_confirmations", "requirement_revisions", "share_consents", "users"];
 
     [Fact]
     public async Task M01_migrations_exist_in_order_and_match_the_model()
@@ -82,6 +92,8 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         Assert.Equal(
             new[]
             {
+                "fk_architect_requests_project_id_report_id=RESTRICT",
+                "fk_architect_requests_requested_by=RESTRICT",
                 "fk_atomic_receipts_plans=RESTRICT",
                 "fk_final_confirmations_plans=RESTRICT",
                 "fk_final_confirmations_revision=RESTRICT",
@@ -92,11 +104,19 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
                 "fk_plan_revisions_plans=RESTRICT",
                 "fk_plans_plan_revisions_head=RESTRICT",
                 "fk_plans_projects=RESTRICT",
+                "fk_preliminary_reports_created_by=RESTRICT",
+                "fk_preliminary_reports_project_id_plan_id_confirmation_id=RESTRICT",
                 "fk_project_requirement_heads_projects_project_id=RESTRICT",
                 "fk_project_requirement_heads_requirement_revisions_current=RESTRICT",
                 "fk_projects_users_owner_id=RESTRICT",
                 "fk_refresh_tokens_users_user_id=RESTRICT",
+                "fk_requirement_confirmations_confirmed_actor_id=RESTRICT",
+                "fk_requirement_confirmations_project_id_revision_id=RESTRICT",
+                "fk_requirement_confirmations_revoked_actor_id=RESTRICT",
                 "fk_requirement_revisions_projects_project_id=RESTRICT",
+                "fk_share_consents_granted_by=RESTRICT",
+                "fk_share_consents_project_id_request_id=RESTRICT",
+                "fk_share_consents_withdrawn_by=RESTRICT",
             },
             deleteRules.Where(rule =>
                 !rule.StartsWith("fk_plan_revisions_parent=", StringComparison.Ordinal) &&
@@ -115,6 +135,37 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         Assert.Contains("plan_revisions.ix_plan_revisions_parent=1", indexes);
         Assert.Contains("plan_revisions.ux_plan_revisions_version=0", indexes);
         Assert.Contains("land_revisions.ux_land_revisions_project_id_revision_number=0", indexes);
+        Assert.Contains("architect_requests.ix_architect_requests_project_id_report_id=1", indexes);
+        Assert.Contains("architect_requests.ix_architect_requests_requested_by=1", indexes);
+        Assert.Contains("preliminary_reports.ix_preliminary_reports_created_by=1", indexes);
+        Assert.Contains("preliminary_reports.ix_preliminary_reports_project_id_plan_id_confirmation_id=1", indexes);
+        Assert.Contains("requirement_confirmations.ix_requirement_confirmations_confirmed_actor_id=1", indexes);
+        Assert.Contains("requirement_confirmations.ix_requirement_confirmations_project_id_revision_id=1", indexes);
+        Assert.Contains("requirement_confirmations.ix_requirement_confirmations_revoked_actor_id=1", indexes);
+        Assert.Contains("requirement_confirmations.ux_requirement_confirmations_confirmation_id=0", indexes);
+        Assert.Contains("requirement_confirmations.ux_requirement_confirmations_revoke_operation_id=0", indexes);
+        Assert.Contains("share_consents.ix_share_consents_granted_by=1", indexes);
+        Assert.Contains("share_consents.ix_share_consents_project_id_request_id=1", indexes);
+        Assert.Contains("share_consents.ix_share_consents_withdrawn_by=1", indexes);
+
+        var m5Checks = await ListAsync(database,
+            "SELECT CONSTRAINT_NAME FROM information_schema.table_constraints WHERE constraint_schema = DATABASE() AND constraint_type = 'CHECK' AND table_name IN ('requirement_confirmations', 'preliminary_reports', 'architect_requests', 'share_consents') ORDER BY constraint_name;");
+
+        Assert.Equal(new[]
+        {
+            "ck_preliminary_reports_state",
+            "ck_requirement_confirmations_state",
+            "ck_share_consents_state",
+        }, m5Checks);
+
+        Assert.Equal("json", await ColumnTypeAsync(database, "share_consents", "documents_json"));
+        Assert.Equal("mediumtext", await ColumnTypeAsync(database, "preliminary_reports", "state_payload"));
+        Assert.Equal("mediumtext", await ColumnTypeAsync(database, "architect_requests", "state_payload"));
+        Assert.Equal("bigint", await ColumnTypeAsync(database, "preliminary_reports", "state_version"));
+        Assert.Equal("bigint", await ColumnTypeAsync(database, "architect_requests", "state_version"));
+        Assert.Contains("m5_requirement_mutation_receipts.ix_m5_requirement_receipt_project=1", indexes);
+        Assert.Equal("datetime(6)", await ColumnTypeAsync(database, "requirement_confirmations", "confirmed_at_utc"));
+        Assert.Equal("datetime(6)", await ColumnTypeAsync(database, "preliminary_reports", "published_at_utc"));
         Assert.Equal("mediumtext", await ColumnTypeAsync(database, "plan_revisions", "geometry_json"));
         Assert.Equal("varbinary(32)", await ColumnTypeAsync(database, "plan_revisions", "geometry_hash"));
         Assert.Equal("varbinary(32)", await ColumnTypeAsync(database, "plan_revisions", "validation_geometry_hash"));
@@ -165,21 +216,53 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
 
         await migrator.MigrateAsync(AddPlanRevisionHistory);
         Assert.Equal(PlanHistoryTables, await FeatureTablesAsync(database));
-        Assert.Equal(ExpectedMigrations[..^2], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(ExpectedMigrations[..4], await context.Database.GetAppliedMigrationsAsync());
         Assert.Null(await ColumnTypeAsync(database, "plan_revisions", "validation_issue_codes_json"));
         Assert.Equal(new[] { userId }, await ListAsync(database, "SELECT id FROM users;"));
 
         await migrator.MigrateAsync(AddAtomicPlanMutationPersistence);
         Assert.Equal(PreLandTables, await FeatureTablesAsync(database));
-        Assert.Equal(ExpectedMigrations[..^1], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(ExpectedMigrations[..5], await context.Database.GetAppliedMigrationsAsync());
 
         await migrator.MigrateAsync(AddLandRevisionPersistence);
+        Assert.Equal(PreM5Tables, await FeatureTablesAsync(database));
+        Assert.Equal(ExpectedMigrations[..6], await context.Database.GetAppliedMigrationsAsync());
+
+        await migrator.MigrateAsync(AddM5CanonicalWorkflowPersistence);
+        Assert.Equal(PreM5RepositoriesTables, await FeatureTablesAsync(database));
+        Assert.Equal(ExpectedMigrations[..7], await context.Database.GetAppliedMigrationsAsync());
+        await migrator.MigrateAsync(AddM5CanonicalRepositories);
+        Assert.Equal(Tables, await FeatureTablesAsync(database));
+        Assert.Equal(ExpectedMigrations, await context.Database.GetAppliedMigrationsAsync());
+        await migrator.MigrateAsync(AddM5CanonicalWorkflowPersistence);
+        Assert.Equal(PreM5RepositoriesTables, await FeatureTablesAsync(database));
+        Assert.Equal(ExpectedMigrations[..7], await context.Database.GetAppliedMigrationsAsync());
+        await migrator.MigrateAsync(AddM5CanonicalRepositories);
         Assert.Equal(Tables, await FeatureTablesAsync(database));
         Assert.Equal(ExpectedMigrations, await context.Database.GetAppliedMigrationsAsync());
 
+        await migrator.MigrateAsync(AddLandRevisionPersistence);
+        Assert.Equal(PreM5Tables, await FeatureTablesAsync(database));
+        Assert.Equal(ExpectedMigrations[..6], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(new[] { userId }, await ListAsync(database, "SELECT id FROM users;"));
+
+        await migrator.MigrateAsync(AddM5CanonicalWorkflowPersistence);
+        Assert.Equal(PreM5RepositoriesTables, await FeatureTablesAsync(database));
+        Assert.Equal(ExpectedMigrations[..7], await context.Database.GetAppliedMigrationsAsync());
+        await migrator.MigrateAsync(AddM5CanonicalRepositories);
+        Assert.Equal(Tables, await FeatureTablesAsync(database));
+        Assert.Equal(ExpectedMigrations, await context.Database.GetAppliedMigrationsAsync());
+        await migrator.MigrateAsync(AddM5CanonicalWorkflowPersistence);
+        Assert.Equal(PreM5RepositoriesTables, await FeatureTablesAsync(database));
+        Assert.Equal(ExpectedMigrations[..7], await context.Database.GetAppliedMigrationsAsync());
+        await migrator.MigrateAsync(AddM5CanonicalRepositories);
+        Assert.Equal(Tables, await FeatureTablesAsync(database));
+        Assert.Equal(ExpectedMigrations, await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(new[] { userId }, await ListAsync(database, "SELECT id FROM users;"));
+
         await migrator.MigrateAsync(AddSessionSecurity);
         Assert.Equal(SessionSecurityTables, await FeatureTablesAsync(database));
-        Assert.Equal(ExpectedMigrations[..^3], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(ExpectedMigrations[..3], await context.Database.GetAppliedMigrationsAsync());
         Assert.Equal(new[] { userId }, await ListAsync(database, "SELECT id FROM users;"));
 
         await migrator.MigrateAsync(AddPlanRevisionHistory);
@@ -238,7 +321,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         await ExecuteAsync(database,
             $"INSERT INTO users (id, email, normalized_email, password_hash, is_active, created_at_utc) VALUES ('{userId}', 'upgrade@example.invalid', 'UPGRADE@EXAMPLE.INVALID', 'synthetic-hash', 1, UTC_TIMESTAMP(6));");
 
-        var script = migrator.GenerateScript(InitialFeatureSchema, AddLandRevisionPersistence);
+        var script = migrator.GenerateScript(InitialFeatureSchema, AddM5CanonicalRepositories);
         Assert.DoesNotContain("CREATE TABLE `users`", script, StringComparison.Ordinal);
         Assert.DoesNotContain("IF NOT EXISTS(SELECT", script, StringComparison.Ordinal);
 

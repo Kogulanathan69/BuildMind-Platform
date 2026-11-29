@@ -34,7 +34,13 @@ builder.AddM3RevisionHistoryApi(m1AuthEnabled);
 if (m1AuthEnabled)
 {
     builder.Services.AddDashboardFeature();
+    // Authenticated storage only; M5 requirements/workflow routes remain gated.
+    builder.Services.AddM5CanonicalConfirmationPersistence();
 }
+
+// STEP 197: opt-in canonical composition; startup fails closed if real policy authorities are missing.
+// This does not map M5 endpoints or override the M1 environment restriction.
+builder.Services.AddM5ProductionComposition(builder.Configuration, m1AuthEnabled);
 
 // M7 public regulation evidence retrieval: OFF unless Regulations:Retrieval:Enabled (lead contract approval pending).
 // Fails closed: when enabled it requires authentication and the internal RAG service.
@@ -47,6 +53,8 @@ builder.AddBuildMindDevelopmentSwagger(bearerAuthenticationEnabled: m1AuthEnable
 builder.Services.AddBuildMindRateLimiting(builder.Configuration);
 
 var app = builder.Build();
+// Enabled canonical composition must resolve successfully before the server starts.
+await app.Services.VerifyM5ProductionCompositionAsync(builder.Configuration);
 
 // D04: safe response headers first, so they are also applied to error responses.
 app.UseMiddleware<SecurityHeadersMiddleware>();

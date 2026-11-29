@@ -1,3 +1,7 @@
+using BuildMind.Application.Abstractions;
+using BuildMind.API.Security;
+using BuildMind.Infrastructure;
+using BuildMind.Infrastructure.Persistence.Repositories.Requirements;
 using BuildMind.Application;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -22,6 +26,38 @@ public sealed class ServiceRegistrationTests
         });
 
         Assert.NotNull(provider);
+    }
+
+    [Fact]
+    public void Canonical_confirmation_requires_explicit_trusted_user_registration()
+    {
+        var services = new ServiceCollection()
+            .AddApplication()
+            .AddInfrastructure(new ConfigurationBuilder().Build());
+        Assert.DoesNotContain(services, d => d.ServiceType == typeof(M5CanonicalConfirmationRepository));
+        Assert.Throws<InvalidOperationException>(() => services.AddM5CanonicalConfirmationPersistence());
+        Assert.DoesNotContain(services, d => d.ServiceType == typeof(M5CanonicalConfirmationRepository));
+    }
+
+    [Fact]
+    public void Canonical_confirmation_is_scoped_and_composes_with_http_current_user()
+    {
+        var services = new ServiceCollection()
+            .AddApplication()
+            .AddInfrastructure(new ConfigurationBuilder().Build());
+        services.AddHttpContextAccessor();
+        services.AddScoped<ICurrentUser, HttpContextCurrentUser>();
+        services.AddM5CanonicalConfirmationPersistence();
+        services.AddM5CanonicalConfirmationPersistence();
+        var descriptor = Assert.Single(services, d => d.ServiceType == typeof(M5CanonicalConfirmationRepository));
+        Assert.Equal(ServiceLifetime.Scoped, descriptor.Lifetime);
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true,
+        });
+        using var scope = provider.CreateScope();
+        Assert.False(scope.ServiceProvider.GetRequiredService<ICurrentUser>().IsAuthenticated);
     }
 
     [Fact]

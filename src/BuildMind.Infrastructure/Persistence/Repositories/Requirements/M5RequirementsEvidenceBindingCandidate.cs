@@ -10,7 +10,7 @@ namespace BuildMind.Infrastructure.Persistence.Repositories.Requirements;
 /// customer confirmation, readiness, authorization or current applicability.
 /// No DI or production integration is implied.
 /// </summary>
-internal sealed record M5RequirementsEvidenceBindingCandidate(
+public sealed record M5RequirementsEvidenceBindingCandidate(
     Guid ProjectId,
     Guid PlanId,
     Guid CandidateId,
@@ -23,12 +23,12 @@ internal sealed record M5RequirementsEvidenceBindingCandidate(
     string GeometrySha256,
     string SnapshotSha256);
 
-internal static class M5RequirementsEvidenceBinding
+public static class M5RequirementsEvidenceBinding
 {
-    internal const string FormatVersion =
+    public const string FormatVersion =
         "buildmind-m5-snapshot-candidate-v1";
 
-    internal static M5RequirementsEvidenceBindingCandidate Capture(
+    public static M5RequirementsEvidenceBindingCandidate Capture(
         RequirementRevision snapshot,
         Guid projectId,
         Guid planId,
@@ -101,7 +101,7 @@ internal static class M5RequirementsEvidenceBinding
     /// Compares independently constructed expected and claimed bindings.
     /// This is not signature verification or an authority decision.
     /// </summary>
-    internal static bool MatchesInputs(
+    public static bool MatchesInputs(
         M5RequirementsEvidenceBindingCandidate? expected,
         M5RequirementsEvidenceBindingCandidate? claimed)
         => expected is not null &&
@@ -114,7 +114,7 @@ internal static class M5RequirementsEvidenceBinding
     /// Compute from the authoritative rehydrated snapshot.
     /// Requires joint agreement before interoperability use.
     /// </summary>
-    internal static string ComputeSnapshotDigest(
+    public static string ComputeSnapshotDigest(
         RequirementRevision snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);

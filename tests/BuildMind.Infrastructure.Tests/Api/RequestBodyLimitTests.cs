@@ -194,6 +194,11 @@ public sealed class RequestBodyLimitTests
         HttpContent content = chunked ? new StreamContent(new MemoryStream(bytes)) : new ByteArrayContent(bytes);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = content };
+        // Avoid racing a fixed-length body upload against an early Kestrel rejection.
+        if (!chunked && path == BodyRoute)
+        {
+            request.Headers.ExpectContinue = true;
+        }
         if (chunked)
         {
             request.Headers.TransferEncodingChunked = true;

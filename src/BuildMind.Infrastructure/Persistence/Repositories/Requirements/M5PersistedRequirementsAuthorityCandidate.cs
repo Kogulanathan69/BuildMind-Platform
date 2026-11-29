@@ -141,7 +141,7 @@ internal sealed class M5PersistedConfirmationCandidate(BuildMindDbContext contex
 
 // Remaining authorities must come from trusted server repositories in the same transaction.
 // The adapter replaces any externally supplied confirmation and requirements snapshot with persisted values.
-internal interface IM5PersistedAuthorityDependenciesCandidate
+public interface IM5PersistedAuthorityDependenciesCandidate
 {
     Task<M5AuthorityObservation?> ReadAsync(BuildMindDbContext context, ProjectAuthorizationSnapshot scope,
         M5AuthorityRequest request, RequirementRevision revision, M5ConfirmationObservation? confirmation, CancellationToken token);

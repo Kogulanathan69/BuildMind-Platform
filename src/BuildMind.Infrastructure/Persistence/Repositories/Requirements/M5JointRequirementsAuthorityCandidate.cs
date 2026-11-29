@@ -5,7 +5,7 @@ using BuildMind.Infrastructure.Persistence;
 
 namespace BuildMind.Infrastructure.Persistence.Repositories.Requirements;
 
-internal enum M5ConsumingOperation
+public enum M5ConsumingOperation
 {
     CandidateCreate,
     CandidateApply,
@@ -13,7 +13,7 @@ internal enum M5ConsumingOperation
     FinalPlanConfirmation
 }
 
-internal sealed record M5AuthorityRequest(
+public sealed record M5AuthorityRequest(
     Guid OperationId,
     M5ConsumingOperation Operation,
     Guid RequirementsRevisionId,
@@ -28,7 +28,7 @@ internal sealed record M5AuthorityRequest(
 /// A confirmation observation from an authorized workflow.
 /// Creating this record does not certify that confirmation occurred.
 /// </summary>
-internal sealed record M5ConfirmationObservation(
+public sealed record M5ConfirmationObservation(
     Guid ConfirmationId,
     Guid ProjectId,
     Guid RequirementsRevisionId,
@@ -40,7 +40,7 @@ internal sealed record M5ConfirmationObservation(
 /// Must originate from an approved validation authority.
 /// These fields alone do not establish trust.
 /// </summary>
-internal sealed record M5TrustedValidationObservation(
+public sealed record M5TrustedValidationObservation(
     Guid ValidationId,
     string ValidatorIdentity,
     string ValidatorSource,
@@ -54,7 +54,7 @@ internal sealed record M5TrustedValidationObservation(
     bool Passed,
     DateTimeOffset ValidatedAtUtc);
 
-internal enum M5ConfirmationRequirement
+public enum M5ConfirmationRequirement
 {
     Unspecified,
     Required,
@@ -65,14 +65,14 @@ internal enum M5ConfirmationRequirement
 /// Explicit decision from the trusted workflow authority, not a caller flag.
 /// This candidate does not define or approve any actual workflow policy.
 /// </summary>
-internal sealed record M5ConfirmationPolicyObservation(
+public sealed record M5ConfirmationPolicyObservation(
     Guid OperationId,
     M5ConsumingOperation Operation,
     Guid RequirementsRevisionId,
     string PolicyVersion,
     M5ConfirmationRequirement Requirement);
 
-internal sealed record M5AuthorityObservation(
+public sealed record M5AuthorityObservation(
     long AuthorizationVersion,
     string CatalogueIdentity,
     RequirementReadinessContext? ReadinessContext,

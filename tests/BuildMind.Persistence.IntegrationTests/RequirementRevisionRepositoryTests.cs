@@ -40,7 +40,19 @@ public sealed class RequirementRevisionRepositoryTests(ITestOutputHelper output)
         output.WriteLine("Tables: " + string.Join(", ", tables));
         output.WriteLine("FK/unique: " + string.Join(", ", constraints));
 
-        Assert.Equal(new[] { "atomic_plan_mutation_receipts", "final_plan_confirmations", "land_revisions", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "project_requirement_heads", "projects", "refresh_tokens", "requirement_revisions", "users" }, tables);
+        Assert.Equal(new[] { "architect_requests", "atomic_plan_mutation_receipts", "final_plan_confirmations", "land_revisions", "m5_requirement_mutation_receipts", "password_reset_tokens", "plan_edit_candidates", "plan_revisions", "plans", "preliminary_reports", "project_requirement_heads", "projects", "refresh_tokens", "requirement_confirmations", "requirement_revisions", "share_consents", "users" }, tables);
+        Assert.Contains("fk_architect_requests_project_id_report_id", constraints);
+        Assert.Contains("fk_architect_requests_requested_by", constraints);
+        Assert.Contains("fk_preliminary_reports_created_by", constraints);
+        Assert.Contains("fk_preliminary_reports_project_id_plan_id_confirmation_id", constraints);
+        Assert.Contains("fk_requirement_confirmations_confirmed_actor_id", constraints);
+        Assert.Contains("fk_requirement_confirmations_project_id_revision_id", constraints);
+        Assert.Contains("fk_requirement_confirmations_revoked_actor_id", constraints);
+        Assert.Contains("fk_share_consents_granted_by", constraints);
+        Assert.Contains("fk_share_consents_project_id_request_id", constraints);
+        Assert.Contains("fk_share_consents_withdrawn_by", constraints);
+        Assert.Contains("ux_requirement_confirmations_confirmation_id", constraints);
+        Assert.Contains("ux_requirement_confirmations_revoke_operation_id", constraints);
         Assert.Contains("fk_atomic_receipts_plans", constraints);
         Assert.Contains("fk_final_confirmations_plans", constraints);
         Assert.Contains("fk_final_confirmations_revision", constraints);

@@ -250,6 +250,15 @@ internal sealed class MySqlGenerationJobStore(BuildMindDbContext context, Transa
             return ProtectedWriteStatus.Written;
         }, token, currentUser?.TokenVersion);
 
+    public Task<int> MarkInterruptedJobsFailedAsync(string reasonCode, DateTimeOffset completedAtUtc, CancellationToken token) =>
+        context.Set<GenerationJobRecord>()
+            .Where(j => j.Status == nameof(GenerationJobStatus.Queued) || j.Status == nameof(GenerationJobStatus.Running))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.Status, nameof(GenerationJobStatus.Failed))
+                .SetProperty(j => j.Outcome, GenerationOutcomes.Unavailable)
+                .SetProperty(j => j.ReasonCode, reasonCode)
+                .SetProperty(j => j.CompletedAtUtc, completedAtUtc), token);
+
     private static GenerationJob ToModel(GenerationJobRecord row) => new(row.Id, row.ProjectId, row.RequestedBy, row.IdempotencyKey,
         row.LandRevisionId, row.RequirementsRevisionId, Enum.Parse<GenerationJobStatus>(row.Status), row.Outcome, row.ReasonCode,
         row.AlgorithmVersion, row.EvidenceMode, row.Seed, row.CreatedAtUtc, row.CompletedAtUtc,

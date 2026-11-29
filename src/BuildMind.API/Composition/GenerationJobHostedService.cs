@@ -34,6 +34,7 @@ public sealed class GenerationJobHostedService(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         status.Registered("generation-worker");
+        await RecoverInterruptedJobsAsync(stoppingToken).ConfigureAwait(false);
         await foreach (var item in queue.ReadAllAsync(stoppingToken).ConfigureAwait(false))
         {
             try
@@ -52,6 +53,29 @@ public sealed class GenerationJobHostedService(
                 logger.LogError("Async generation job {JobId} failed ({Type})", item.JobId, exception.GetType().Name);
                 status.Failed("generation-worker", exception);
             }
+        }
+    }
+
+    private async Task RecoverInterruptedJobsAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var jobs = scope.ServiceProvider.GetService<IGenerationJobStore>();
+            if (jobs is null)
+                return;
+            var time = scope.ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
+            var recovered = await jobs.MarkInterruptedJobsFailedAsync("WORKER_INTERRUPTED", time.GetUtcNow(), stoppingToken)
+                .ConfigureAwait(false);
+            if (recovered > 0)
+                logger.LogWarning("Marked {Count} interrupted async generation job(s) as failed on worker startup.", recovered);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning("Async generation job startup recovery failed ({Type}).", exception.GetType().Name);
         }
     }
 }

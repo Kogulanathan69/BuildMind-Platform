@@ -133,19 +133,51 @@ def _rect_polygon(rect: tuple[float, float, float, float]) -> list[CoordinatePoi
     ]
 
 
+def _geometric_touching_neighbors(
+    floor: Floor,
+    target_room: Room,
+    old_rect: tuple[float, float, float, float],
+    new_rect: tuple[float, float, float, float],
+) -> list[Room]:
+    ox0, oy0, ox1, oy1 = old_rect
+    nx0, ny0, nx1, ny1 = new_rect
+    moved_left = abs(nx0 - ox0) > _EDGE_TOLERANCE_M
+    moved_right = abs(nx1 - ox1) > _EDGE_TOLERANCE_M
+    moved_bottom = abs(ny0 - oy0) > _EDGE_TOLERANCE_M
+    moved_top = abs(ny1 - oy1) > _EDGE_TOLERANCE_M
+    neighbors: list[Room] = []
+    for candidate in floor.rooms:
+        if candidate.id == target_room.id:
+            continue
+        c_rect = _room_rect(candidate)
+        if c_rect is None:
+            continue
+        ax0, ay0, ax1, ay1 = c_rect
+        y_overlap = min(ay1, oy1) - max(ay0, oy0) > _EDGE_TOLERANCE_M
+        x_overlap = min(ax1, ox1) - max(ax0, ox0) > _EDGE_TOLERANCE_M
+        touches = (
+            (moved_left and abs(ax1 - ox0) <= _EDGE_TOLERANCE_M and y_overlap)
+            or (moved_right and abs(ax0 - ox1) <= _EDGE_TOLERANCE_M and y_overlap)
+            or (moved_bottom and abs(ay1 - oy0) <= _EDGE_TOLERANCE_M and x_overlap)
+            or (moved_top and abs(ay0 - oy1) <= _EDGE_TOLERANCE_M and x_overlap)
+        )
+        if touches:
+            neighbors.append(candidate)
+    return neighbors
+
+
 def _apply_neighbor_adjustment(
     floor: Floor,
     target_room: Room,
     old_rect: tuple[float, float, float, float],
     new_rect: tuple[float, float, float, float],
-    shared_walls: set[UUID],
+    neighbors: list[Room],
 ) -> list[UUID]:
     nx0, ny0, nx1, ny1 = new_rect
     ox0, oy0, ox1, oy1 = old_rect
     if nx1 - nx0 < MIN_ADJUSTED_ROOM_EXTENT_M or ny1 - ny0 < MIN_ADJUSTED_ROOM_EXTENT_M:
         raise EditOperationError("UNSUPPORTED_TOPOLOGY", "Adjusted room would be smaller than minimum extent.", target_room.id)
 
-    neighbors = [r for r in floor.rooms if r.id != target_room.id and (set(r.wallIds) & shared_walls)]
     adjusted_rects: dict[UUID, tuple[float, float, float, float]] = {target_room.id: new_rect}
     for neighbor in neighbors:
         n_rect = _room_rect(neighbor)
@@ -261,7 +293,15 @@ def _move_room(floor: Floor, target_id: UUID, payload: MoveRoomPayload) -> list[
         if old_rect is None:
             raise EditOperationError("UNSUPPORTED_TOPOLOGY", "Non-rectangular shared-wall move is unsupported.", target_id)
         new_rect = (old_rect[0] + payload.deltaX, old_rect[1] + payload.deltaY, old_rect[2] + payload.deltaX, old_rect[3] + payload.deltaY)
-        return _apply_neighbor_adjustment(floor, room, old_rect, new_rect, shared)
+        neighbors = [r for r in floor.rooms if r.id != room.id and (set(r.wallIds) & shared)]
+        return _apply_neighbor_adjustment(floor, room, old_rect, new_rect, neighbors)
+    if payload.neighborPolicy == "adjustAdjacent":
+        old_rect = _room_rect(room)
+        if old_rect is not None:
+            new_rect = (old_rect[0] + payload.deltaX, old_rect[1] + payload.deltaY, old_rect[2] + payload.deltaX, old_rect[3] + payload.deltaY)
+            neighbors = _geometric_touching_neighbors(floor, room, old_rect, new_rect)
+            if neighbors:
+                return _apply_neighbor_adjustment(floor, room, old_rect, new_rect, neighbors)
     moved = room.model_copy(
         update={"polygon": [_translate_point(point, payload.deltaX, payload.deltaY) for point in room.polygon]}
     )
@@ -305,7 +345,17 @@ def _resize_room(floor: Floor, target_id: UUID, payload: ResizeRoomPayload) -> l
         xs = [anchor_x + (old_rect[0] - anchor_x) * payload.scaleX, anchor_x + (old_rect[2] - anchor_x) * payload.scaleX]
         ys = [anchor_y + (old_rect[1] - anchor_y) * payload.scaleY, anchor_y + (old_rect[3] - anchor_y) * payload.scaleY]
         new_rect = (min(xs), min(ys), max(xs), max(ys))
-        return _apply_neighbor_adjustment(floor, room, old_rect, new_rect, shared)
+        neighbors = [r for r in floor.rooms if r.id != room.id and (set(r.wallIds) & shared)]
+        return _apply_neighbor_adjustment(floor, room, old_rect, new_rect, neighbors)
+    if payload.neighborPolicy == "adjustAdjacent":
+        old_rect = _room_rect(room)
+        if old_rect is not None:
+            xs = [anchor_x + (old_rect[0] - anchor_x) * payload.scaleX, anchor_x + (old_rect[2] - anchor_x) * payload.scaleX]
+            ys = [anchor_y + (old_rect[1] - anchor_y) * payload.scaleY, anchor_y + (old_rect[3] - anchor_y) * payload.scaleY]
+            new_rect = (min(xs), min(ys), max(xs), max(ys))
+            neighbors = _geometric_touching_neighbors(floor, room, old_rect, new_rect)
+            if neighbors:
+                return _apply_neighbor_adjustment(floor, room, old_rect, new_rect, neighbors)
     resized = room.model_copy(
         update={
             "polygon": [

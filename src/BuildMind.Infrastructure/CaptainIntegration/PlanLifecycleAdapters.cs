@@ -249,7 +249,7 @@ internal sealed class LedgerValidationEvidenceSource(
         PlanCheckResult check;
         try
         {
-            var counts = requirement.Content.GroundFloorRooms.Where(r => r.Count > 0).ToDictionary(r => r.RoomType, r => r.Count, StringComparer.Ordinal);
+            var counts = PlanSaveService.ResolveExpectedRoomCounts(requirement, policy);
             check = await compute.ValidatePlanAsync(new PlanCheckRequest(projectId, land.Id, land.Land,
                 synthetic ? Enumerable.Repeat(policy!.SyntheticSetbackM!.Value, land.EdgeCount).ToArray() : null, counts, geometry,
                 snapshot.GeometryJson, exactGeometryHash), token).ConfigureAwait(false);

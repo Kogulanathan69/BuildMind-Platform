@@ -554,6 +554,26 @@ public sealed partial class GenerationService
             await jobs.TryCompleteAsync(failed, [], version, CancellationToken.None).ConfigureAwait(false);
             return LandService.DependencyFailure<GenerationJobView>(failure);
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            var cancelled = running with
+            {
+                Status = GenerationJobStatus.Failed, Outcome = GenerationOutcomes.Unavailable,
+                ReasonCode = "GENERATION_CANCELLED", CompletedAtUtc = PlanningClock.Now(time),
+            };
+            await jobs.TryCompleteAsync(cancelled, [], version, CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception)
+        {
+            var failed = running with
+            {
+                Status = GenerationJobStatus.Failed, Outcome = GenerationOutcomes.Unavailable,
+                ReasonCode = "GENERATION_EXECUTION_FAILED", CompletedAtUtc = PlanningClock.Now(time),
+            };
+            await jobs.TryCompleteAsync(failed, [], version, CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
 
         var success = result.Outcome == GenerationOutcomes.Success;
         var now = PlanningClock.Now(time);
@@ -962,29 +982,32 @@ public sealed class PlanSaveService(
         };
     }
 
+    /// <summary>Computes expected room counts consistently across generation, save, manual creation, and edit validation.</summary>
+    public static Dictionary<string, int> ResolveExpectedRoomCounts(RequirementRevision requirement, GenerationPolicy? policy)
+    {
+        if (policy is not null && GenerationService.BuildRoomProgram(requirement, policy).Program is { } program)
+        {
+            var counts = program.Rooms.Where(r => r.RoomType != GenerationRoomTypes.Staircase)
+                .GroupBy(r => r.RoomType, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+            var stairCount = requirement.Content.GroundFloorRooms
+                .Where(r => r.RoomType == GenerationRoomTypes.Staircase)
+                .Sum(r => r.Count);
+            if (stairCount > 0)
+                counts[GenerationRoomTypes.Staircase] = stairCount;
+            return counts;
+        }
+        return requirement.Content.GroundFloorRooms.Where(r => r.Count > 0)
+            .ToDictionary(r => r.RoomType, r => r.Count, StringComparer.Ordinal);
+    }
+
     internal static async Task<PlanningResult<PlanCheckResult>> ValidateAsync(IPlanningComputeClient compute, LandRevision land,
         RequirementRevision requirement, PlanGeometryDto geometry, string geometryJson, string geometryHash,
         double? setbackM, CancellationToken token, GenerationPolicy? policy = null)
     {
         try
         {
-            Dictionary<string, int> counts;
-            if (policy is not null && GenerationService.BuildRoomProgram(requirement, policy).Program is { } program)
-            {
-                counts = program.Rooms.Where(r => r.RoomType != GenerationRoomTypes.Staircase)
-                    .GroupBy(r => r.RoomType, StringComparer.Ordinal)
-                    .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-                var stairCount = requirement.Content.GroundFloorRooms
-                    .Where(r => r.RoomType == GenerationRoomTypes.Staircase)
-                    .Sum(r => r.Count);
-                if (stairCount > 0)
-                    counts[GenerationRoomTypes.Staircase] = stairCount;
-            }
-            else
-            {
-                counts = requirement.Content.GroundFloorRooms.Where(r => r.Count > 0)
-                    .ToDictionary(r => r.RoomType, r => r.Count, StringComparer.Ordinal);
-            }
+            var counts = ResolveExpectedRoomCounts(requirement, policy);
             var setbacks = setbackM is { } distance ? Enumerable.Repeat(distance, land.EdgeCount).ToArray() : null;
             return PlanningResult<PlanCheckResult>.Ok(await compute.ValidatePlanAsync(
                 new PlanCheckRequest(land.ProjectId, land.Id, land.Land, setbacks, counts, geometry, geometryJson, geometryHash), token).ConfigureAwait(false));

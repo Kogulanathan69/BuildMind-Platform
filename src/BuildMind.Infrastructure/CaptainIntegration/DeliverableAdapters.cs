@@ -69,7 +69,7 @@ internal sealed class PrivateReportArtifactStore(IConfiguration configuration)
 internal sealed class CaptainReportBoundary(
     BuildMindDbContext context, TransactionRunner transactions, IProjectAuthorizationPort authorization,
     IPlanRevisionStore revisions, IRequirementRevisionRepository requirements, PrivateReportArtifactStore artifacts, TimeProvider time,
-    ICurrentUser? currentUser = null)
+    ICurrentUser? currentUser = null, M5RuntimeAuthority? m5Authority = null)
     : IReportGenerationBoundaryCandidate, IReportReadBoundaryCandidate
 {
     public const string SnapshotSchema = "captain-report-snapshot/1";
@@ -113,6 +113,10 @@ internal sealed class CaptainReportBoundary(
         }
         var status = await new ProtectedPlanningWriter(context, transactions).RunAsync(request.ProjectId, actor, version, async inner =>
         {
+            if (m5Authority is not null && !await m5Authority.IsReadyLockedAsync(request.ProjectId, actor, version, revision.RequirementsRevisionId, revision.LandRevisionId, inner))
+                return ProtectedWriteStatus.Denied;
+            if (m5Authority is not null && !await context.Set<PlanRecord>().AsNoTracking().AnyAsync(p => p.ProjectId == request.ProjectId && p.PlanId == request.PlanId && p.HeadRevisionId == request.PlanRevisionId, inner))
+                return ProtectedWriteStatus.Denied;
             if (await context.Set<ReportRecord>().AnyAsync(r => r.Id == request.ReportId, inner).ConfigureAwait(false))
                 return ProtectedWriteStatus.Conflict;
             context.Add(new ReportRecord
@@ -151,6 +155,10 @@ internal sealed class CaptainReportBoundary(
         var ready = pending.Complete(1, artifact, now);
         var status = await new ProtectedPlanningWriter(context, transactions).RunAsync(pending.ProjectId, actor, version, async inner =>
         {
+            if (m5Authority is not null && !await m5Authority.IsReadyLockedAsync(pending.ProjectId, actor, version, pending.InputSnapshot.Requirements.Id, pending.InputSnapshot.Plan.LandRevisionId, inner))
+                return ProtectedWriteStatus.Denied;
+            if (m5Authority is not null && !await context.Set<PlanRecord>().AsNoTracking().AnyAsync(p => p.ProjectId == pending.ProjectId && p.PlanId == pending.InputSnapshot.Plan.PlanId && p.HeadRevisionId == pending.InputSnapshot.Plan.RevisionId, inner))
+                return ProtectedWriteStatus.Denied;
             var moved = await context.Set<ReportRecord>()
                 .Where(r => r.Id == pending.Id && r.ProjectId == pending.ProjectId && r.StateVersion == 1 && r.Status == nameof(ReportStatus.Pending))
                 .ExecuteUpdateAsync(s => s
@@ -247,7 +255,7 @@ internal sealed class CaptainReportBoundary(
 internal sealed class CaptainArchitectBoundary(
     BuildMindDbContext context, TransactionRunner transactions, IProjectAuthorizationPort authorization,
     CaptainReportBoundary reports, PrivateReportArtifactStore artifacts, IConfiguration configuration,
-    ICurrentUser? currentUser = null)
+    ICurrentUser? currentUser = null, M5RuntimeAuthority? m5Authority = null)
     : IArchitectWorkflowBoundaryCandidate
 {
     public const string RecipientsFileKey = "CaptainIntegration:ArchitectRecipientsFile";
@@ -275,6 +283,13 @@ internal sealed class CaptainArchitectBoundary(
         var consent = proposed.Consent;
         var status = await new ProtectedPlanningWriter(context, transactions).RunAsync(proposed.ProjectId, actor, version, async inner =>
         {
+            if (m5Authority is not null && !await m5Authority.IsReadyLockedAsync(proposed.ProjectId, actor, version, report.InputSnapshot.Requirements.Id, report.InputSnapshot.Plan.LandRevisionId, inner))
+                return ProtectedWriteStatus.Conflict;
+            if (m5Authority is not null && (!string.Equals(configuration[PolicyVersionKey], consent.PolicyVersion, StringComparison.Ordinal)
+                || !await MySqlArchitectPortalStore.IsEligibleAsync(context, consent.RecipientId, inner)
+                || !await context.Set<PlanRecord>().AsNoTracking().AnyAsync(p => p.ProjectId == proposed.ProjectId && p.PlanId == report.InputSnapshot.Plan.PlanId && p.HeadRevisionId == report.InputSnapshot.Plan.RevisionId, inner)
+                || !await context.Set<ReportRecord>().AsNoTracking().AnyAsync(r => r.ProjectId == proposed.ProjectId && r.Id == reportId && r.Status == nameof(ReportStatus.Ready) && r.ArtifactId == artifact.ArtifactId && r.StateVersion == report.StateVersion, inner)))
+                return ProtectedWriteStatus.Conflict;
             // The report must still belong to the plan's current (only) confirmation inside the locked transaction.
             var confirmationCurrent = await context.Set<PlanConfirmationRecord>().AnyAsync(c => c.ProjectId == proposed.ProjectId
                 && c.ConfirmationId == report.InputSnapshot.Confirmation.ConfirmationId, inner).ConfigureAwait(false);

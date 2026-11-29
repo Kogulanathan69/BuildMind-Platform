@@ -1,5 +1,6 @@
 using System.Text.Json;
 using BuildMind.Application.Abstractions;
+using BuildMind.Infrastructure.CaptainIntegration;
 using BuildMind.Application.Features.Generation.Contracts;
 using BuildMind.Application.Features.PlanEditor.Contracts;
 using BuildMind.Application.Features.PlanEditor.Versioning;
@@ -155,7 +156,7 @@ internal sealed class MySqlLandRevisionStore(BuildMindDbContext context, Transac
     }
 }
 
-internal sealed class MySqlGenerationJobStore(BuildMindDbContext context, TransactionRunner transactions, ICurrentUser? currentUser = null) : IGenerationJobStore
+internal sealed class MySqlGenerationJobStore(BuildMindDbContext context, TransactionRunner transactions, ICurrentUser? currentUser = null, M5RuntimeAuthority? m5Authority = null) : IGenerationJobStore
 {
     public async Task<GenerationJob?> FindByKeyAsync(Guid projectId, Guid actorId, string idempotencyKey, CancellationToken token)
     {
@@ -191,6 +192,8 @@ internal sealed class MySqlGenerationJobStore(BuildMindDbContext context, Transa
     public Task<ProtectedWriteStatus> TryStartAsync(GenerationJob running, long authorizationVersion, CancellationToken token) =>
         new ProtectedPlanningWriter(context, transactions).RunAsync(running.ProjectId, running.RequestedBy, authorizationVersion, async inner =>
         {
+            if (m5Authority is not null && !await m5Authority.IsReadyLockedAsync(running.ProjectId, running.RequestedBy, authorizationVersion, running.RequirementsRevisionId, running.LandRevisionId, inner))
+                return ProtectedWriteStatus.Conflict;
             if (await context.Set<GenerationJobRecord>().AnyAsync(j => j.ProjectId == running.ProjectId
                     && j.RequestedBy == running.RequestedBy && j.IdempotencyKey == running.IdempotencyKey, inner).ConfigureAwait(false))
                 return ProtectedWriteStatus.Conflict;
@@ -265,7 +268,7 @@ internal sealed class MySqlGenerationJobStore(BuildMindDbContext context, Transa
         PlanningJson.Read<DiagnosticDto[]>(row.DiagnosticsJson), row.EvidencePackId);
 }
 
-internal sealed class MySqlPlanCreationStore(BuildMindDbContext context, TransactionRunner transactions, ICurrentUser? currentUser = null) : IPlanCreationStore
+internal sealed class MySqlPlanCreationStore(BuildMindDbContext context, TransactionRunner transactions, ICurrentUser? currentUser = null, M5RuntimeAuthority? m5Authority = null) : IPlanCreationStore
 {
     public Task<ProtectedWriteStatus> TryCreateAsync(PlanRevisionSnapshot firstRevision, IssuedValidationEvidence evidence,
         long authorizationVersion, CancellationToken token)
@@ -277,6 +280,8 @@ internal sealed class MySqlPlanCreationStore(BuildMindDbContext context, Transac
         return new ProtectedPlanningWriter(context, transactions).RunAsync(firstRevision.ProjectId, firstRevision.CreatedBy,
             authorizationVersion, async inner =>
             {
+                if (m5Authority is not null && !await m5Authority.IsReadyLockedAsync(firstRevision.ProjectId, firstRevision.CreatedBy, authorizationVersion, firstRevision.RequirementsRevisionId, firstRevision.LandRevisionId, inner))
+                    return ProtectedWriteStatus.Conflict;
                 if (await context.Set<PlanRecord>().AnyAsync(p => p.ProjectId == firstRevision.ProjectId
                         && p.PlanId == firstRevision.PlanId, inner).ConfigureAwait(false))
                     return ProtectedWriteStatus.Conflict;

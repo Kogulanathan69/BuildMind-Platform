@@ -49,7 +49,7 @@ internal static class ProtectedVersion
 
 /// <summary>M3 <see cref="IPlanRevisionStore"/> over the existing plans/plan_revisions tables (immutable revisions, head CAS).</summary>
 internal sealed class MySqlPlanRevisionStore(BuildMindDbContext context, TransactionRunner transactions, IProjectAuthorizationPort authorization,
-    ICurrentUser? currentUser = null)
+    ICurrentUser? currentUser = null, M5RuntimeAuthority? m5Authority = null)
     : IPlanRevisionStore
 {
     public async Task<PlanRevisionSnapshot?> GetAsync(Guid projectId, Guid planId, Guid revisionId, CancellationToken token)
@@ -80,7 +80,11 @@ internal sealed class MySqlPlanRevisionStore(BuildMindDbContext context, Transac
         if (await ProtectedVersion.ReadAsync(authorization, proposed.ProjectId, proposed.CreatedBy, token).ConfigureAwait(false) is not { } version)
             return new(AppendRevisionStatus.Unauthorized);
         var status = await new ProtectedPlanningWriter(context, transactions).RunAsync(proposed.ProjectId, proposed.CreatedBy, version, async inner =>
-            await PlanHead.AppendAsync(context, expectedBaseRevisionId, proposed, inner).ConfigureAwait(false), token, currentUser?.TokenVersion).ConfigureAwait(false);
+        {
+            if (m5Authority is not null && !await m5Authority.IsReadyLockedAsync(proposed.ProjectId, proposed.CreatedBy, version, proposed.RequirementsRevisionId, proposed.LandRevisionId, inner))
+                return ProtectedWriteStatus.Conflict;
+            return await PlanHead.AppendAsync(context, expectedBaseRevisionId, proposed, inner).ConfigureAwait(false);
+        }, token, currentUser?.TokenVersion).ConfigureAwait(false);
         return status switch
         {
             ProtectedWriteStatus.Written => new(AppendRevisionStatus.Created, proposed),
@@ -289,7 +293,7 @@ internal sealed class LedgerValidationEvidenceVerifier(BuildMindDbContext contex
 
 /// <summary>M3 candidate store + atomic transactions (protected write; candidate state CAS; head CAS; immutable append).</summary>
 internal sealed class MySqlCandidatePreviewStore(BuildMindDbContext context, TransactionRunner transactions, IProjectAuthorizationPort authorization,
-    ICurrentUser? currentUser = null)
+    ICurrentUser? currentUser = null, M5RuntimeAuthority? m5Authority = null)
     : ICandidatePreviewStore, ICandidatePreviewTransaction
 {
     public async Task CreateAsync(CandidatePreviewSnapshot candidate, CancellationToken token)
@@ -298,6 +302,8 @@ internal sealed class MySqlCandidatePreviewStore(BuildMindDbContext context, Tra
             throw new InvalidOperationException("The candidate owner is not authorized for the project.");
         var status = await new ProtectedPlanningWriter(context, transactions).RunAsync(candidate.ProjectId, candidate.OwnerId, version, async inner =>
         {
+            if (m5Authority is not null && !await m5Authority.IsReadyLockedAsync(candidate.ProjectId, candidate.OwnerId, version, candidate.RequirementsRevisionId, candidate.LandRevisionId, inner))
+                return ProtectedWriteStatus.Conflict;
             if (await context.Set<PlanEditCandidateRecord>().AnyAsync(c => c.ProjectId == candidate.ProjectId
                     && c.PlanId == candidate.PlanId && c.CommandId == candidate.CommandId, inner).ConfigureAwait(false))
                 return ProtectedWriteStatus.Conflict;
@@ -389,6 +395,12 @@ internal sealed class MySqlCandidatePreviewStore(BuildMindDbContext context, Tra
                 outcome = new(CandidateActionStatus.PersistenceFailure, expected);
                 return ProtectedWriteStatus.Conflict;
             }
+            if (target == CandidatePreviewStatus.Applied && m5Authority is not null &&
+                !await m5Authority.IsReadyLockedAsync(expected.ProjectId, expected.OwnerId, version, expected.RequirementsRevisionId, expected.LandRevisionId, inner))
+            {
+                outcome = new(CandidateActionStatus.StaleInputs, expected);
+                return ProtectedWriteStatus.Conflict;
+            }
             if (await effect(inner).ConfigureAwait(false) is { } failure)
             {
                 outcome = new(failure, expected);
@@ -435,7 +447,7 @@ internal sealed class ConfiguredValidationFreshnessPolicy(IConfiguration configu
 /// project lifecycle transition is applied (no approved M1 lifecycle writer exists).
 /// </summary>
 internal sealed class MySqlFinalConfirmationTransaction(BuildMindDbContext context, TransactionRunner transactions, IProjectAuthorizationPort authorization,
-    ICurrentUser? currentUser = null)
+    ICurrentUser? currentUser = null, M5RuntimeAuthority? m5Authority = null)
     : IFinalConfirmationTransaction
 {
     public async Task<ConfirmationResult> ConfirmAtomicallyAsync(PlanConfirmationSnapshot confirmation, PlanRevisionSnapshot exactRevision,
@@ -446,6 +458,11 @@ internal sealed class MySqlFinalConfirmationTransaction(BuildMindDbContext conte
         ConfirmationStatus? failure = null;
         var status = await new ProtectedPlanningWriter(context, transactions).RunAsync(confirmation.ProjectId, confirmation.ConfirmedBy, version, async inner =>
         {
+            if (m5Authority is not null && !await m5Authority.IsReadyLockedAsync(confirmation.ProjectId, confirmation.ConfirmedBy, version, exactRevision.RequirementsRevisionId, exactRevision.LandRevisionId, inner))
+            {
+                failure = ConfirmationStatus.StaleInputs;
+                return ProtectedWriteStatus.Conflict;
+            }
             var head = await context.Set<PlanRecord>().AsNoTracking()
                 .Where(p => p.ProjectId == confirmation.ProjectId && p.PlanId == confirmation.PlanId).Select(p => p.HeadRevisionId)
                 .SingleOrDefaultAsync(inner).ConfigureAwait(false);
@@ -507,7 +524,7 @@ internal sealed class MySqlPlanCatalog(BuildMindDbContext context) : IPlanCatalo
     }
 }
 
-internal sealed class MySqlPlanVersionAppendStore(BuildMindDbContext context, TransactionRunner transactions, ICurrentUser? currentUser = null) : IPlanVersionAppendStore
+internal sealed class MySqlPlanVersionAppendStore(BuildMindDbContext context, TransactionRunner transactions, ICurrentUser? currentUser = null, M5RuntimeAuthority? m5Authority = null) : IPlanVersionAppendStore
 {
     public Task<ProtectedWriteStatus> TryAppendWithEvidenceAsync(PlanRevisionSnapshot revision, IssuedValidationEvidence evidence,
         long authorizationVersion, CancellationToken token)
@@ -518,6 +535,8 @@ internal sealed class MySqlPlanVersionAppendStore(BuildMindDbContext context, Tr
         return new ProtectedPlanningWriter(context, transactions).RunAsync(revision.ProjectId, revision.CreatedBy, authorizationVersion,
             async inner =>
             {
+                if (m5Authority is not null && !await m5Authority.IsReadyLockedAsync(revision.ProjectId, revision.CreatedBy, authorizationVersion, revision.RequirementsRevisionId, revision.LandRevisionId, inner))
+                    return ProtectedWriteStatus.Conflict;
                 context.Add(PlanValidationLedger.ToRecord(evidence));
                 await context.SaveChangesAsync(inner).ConfigureAwait(false);
                 return await PlanHead.AppendAsync(context, parent, revision, inner).ConfigureAwait(false);

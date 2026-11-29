@@ -53,6 +53,11 @@ public static class CaptainLocalIntegration
 
         var services = builder.Services;
         services.AddCaptainIntegrationInfrastructure();
+        if (builder.Configuration.GetValue<bool>(M5RuntimeRegistration.EnabledKey))
+        {
+            services.AddM5RuntimeAuthority();
+            services.AddSingleton<IApiEndpointModule, M5AuthorityEndpointModule>();
+        }
 
         // Require the fresh authorization port for Captain reads and the protected repository for writes.
         services.AddScoped<RequirementRevisionReader>();

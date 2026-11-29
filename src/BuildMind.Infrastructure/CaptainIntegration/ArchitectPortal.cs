@@ -298,6 +298,12 @@ internal sealed class MySqlArchitectPortalStore(
             return true;
         }, token).ConfigureAwait(false);
         context.ChangeTracker.Clear();
+        // Re-observe the exact consent and recipient after the private file read and audit.
+        // A withdrawal observed before this final authorization point must never release bytes.
+        var current = await RequestForAsync(recipientId, requestId, token).ConfigureAwait(false);
+        if (current is null || current.ReportId != reportId || current.ProjectId != request.ProjectId
+            || !await context.Set<ArchitectProfileRecord>().AsNoTracking().AnyAsync(a => a.RecipientId == recipientId && a.UserId == architectUserId, token).ConfigureAwait(false)
+            || !await IsEligibleAsync(context, recipientId, token).ConfigureAwait(false)) return null;
         return bytes;
     }
 

@@ -18,7 +18,7 @@ using MySql.Data.MySqlClient;
 namespace BuildMind.Persistence.IntegrationTests;
 
 // Canonical schema adapter tests. No synthetic authority is registered in production.
-public sealed class M5CanonicalConfirmationMySqlTests
+public sealed partial class M5CanonicalConfirmationMySqlTests
 {
     [Fact]
     public async Task PA02_two_confirms_for_one_revision_have_one_winner()

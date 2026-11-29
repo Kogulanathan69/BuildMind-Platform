@@ -75,6 +75,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         ("20261128180803_AddRegulatoryConstraintsAndProjectIdempotency", ["project_idempotency_keys", "regulatory_constraint_sets"],
             ["fk_project_idempotency_keys_projects_project_id=RESTRICT", "fk_project_idempotency_keys_users_owner_id=RESTRICT",
              "fk_regulatory_constraint_sets_users_approved_by=RESTRICT"]),
+        ("20261129060950_AddM5ReconciledRequirementConfirmation", ["requirement_confirmations"], ["fk_requirement_confirmations_confirmed_actor_id=RESTRICT", "fk_requirement_confirmations_project_id_revision_id=RESTRICT", "fk_requirement_confirmations_revoked_actor_id=RESTRICT"]),
     ];
 
     private static readonly string[] ExpectedMigrations =
@@ -303,11 +304,11 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
 
         Assert.Equal(previous, ExpectedMigrations[16]);
         Assert.Equal(latest, ExpectedMigrations[17]);
-        Assert.Equal(21, ExpectedMigrations.Length);
+        Assert.Equal(22, ExpectedMigrations.Length);
 
         await migrator.MigrateAsync(latest);
 
-        var postReceiptTables = new[] { "project_idempotency_keys", "regulatory_constraint_sets" };
+        var postReceiptTables = new[] { "project_idempotency_keys", "regulatory_constraint_sets", "requirement_confirmations" };
         var expectedTablesAtLatest = Tables.Where(t => !postReceiptTables.Contains(t)).ToArray();
 
         Assert.Equal(ExpectedMigrations[..18],
@@ -420,7 +421,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
                 "SELECT COUNT(*) FROM requirement_mutation_receipts;"));
 
         Assert.Equal(
-            [ExpectedMigrations[18], ExpectedMigrations[19], ExpectedMigrations[20]],
+            ExpectedMigrations[18..],
             await context.Database.GetPendingMigrationsAsync());
         Assert.False(context.Database.HasPendingModelChanges());
     }
@@ -435,7 +436,7 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         await using var context = CreateContext(database.ConnectionString);
         var migrator = context.GetService<IMigrator>();
 
-        Assert.Equal(latest, ExpectedMigrations[^1]);
+        Assert.Equal(latest, ExpectedMigrations[^2]);
         await migrator.MigrateAsync(previous);
 
         var userId = Guid.NewGuid().ToString("D");
@@ -451,8 +452,8 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
 
         // Upgrade from 17 -> 18 must preserve the existing legacy land revision with null metadata.
         await migrator.MigrateAsync(latest);
-        Assert.Equal(ExpectedMigrations, await context.Database.GetAppliedMigrationsAsync());
-        Assert.Empty(await context.Database.GetPendingMigrationsAsync());
+        Assert.Equal(ExpectedMigrations[..^1], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(ExpectedMigrations[^1..], await context.Database.GetPendingMigrationsAsync());
         Assert.False(context.Database.HasPendingModelChanges());
 
         var store = new BuildMind.Infrastructure.Persistence.Repositories.Planning.MySqlLandRevisionStore(
@@ -511,9 +512,9 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
 
         // Reapply 17 -> 18 cleanly.
         await migrator.MigrateAsync(latest);
-        Assert.Equal(ExpectedMigrations, await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(ExpectedMigrations[..^1], await context.Database.GetAppliedMigrationsAsync());
         Assert.Equal("double", await ColumnTypeAsync(database, "land_revisions", "perimeter_m"));
-        Assert.Empty(await context.Database.GetPendingMigrationsAsync());
+        Assert.Equal(ExpectedMigrations[^1..], await context.Database.GetPendingMigrationsAsync());
     }
 
     internal static BuildMindDbContext CreateContext(string connectionString)

@@ -158,6 +158,7 @@ internal sealed class MySqlLandRevisionStore(BuildMindDbContext context, Transac
 
 internal sealed class MySqlGenerationJobStore(BuildMindDbContext context, TransactionRunner transactions, ICurrentUser? currentUser = null, M5RuntimeAuthority? m5Authority = null) : IGenerationJobStore
 {
+    private static readonly JsonSerializerOptions WorkItemJsonOptions = new(JsonSerializerDefaults.Web);
     public async Task<GenerationJob?> FindByKeyAsync(Guid projectId, Guid actorId, string idempotencyKey, CancellationToken token)
     {
         var row = await context.Set<GenerationJobRecord>().AsNoTracking()
@@ -204,6 +205,7 @@ internal sealed class MySqlGenerationJobStore(BuildMindDbContext context, Transa
                 RequirementsRevisionId = running.RequirementsRevisionId, Status = running.Status.ToString(),
                 EvidenceMode = running.EvidenceMode, Seed = running.Seed, CreatedAtUtc = running.CreatedAtUtc,
                 EvidencePackId = running.EvidencePackId,
+                QueuedWorkJson = running.QueuedWorkJson,
                 DiagnosticsJson = "[]",
             });
             await context.SaveChangesAsync(inner).ConfigureAwait(false);
@@ -253,9 +255,59 @@ internal sealed class MySqlGenerationJobStore(BuildMindDbContext context, Transa
             return ProtectedWriteStatus.Written;
         }, token, currentUser?.TokenVersion);
 
+    public async Task<GenerationWorkItem?> ClaimNextQueuedAsync(string workerInstanceId, DateTimeOffset claimedAtUtc, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(workerInstanceId))
+            throw new ArgumentException("Worker instance identifier is required.", nameof(workerInstanceId));
+
+        return await transactions.ExecuteAsync<GenerationWorkItem?>(async inner =>
+        {
+            var ids = await context.Database.SqlQuery<Guid>($"""
+                SELECT id AS Value
+                FROM generation_jobs
+                WHERE status = 'Queued' AND queued_work_json IS NOT NULL
+                ORDER BY created_at_utc ASC
+                LIMIT 1
+                FOR UPDATE SKIP LOCKED
+                """).ToListAsync(inner).ConfigureAwait(false);
+            if (ids.Count == 0)
+                return null;
+
+            var jobId = ids[0];
+            var row = await context.Set<GenerationJobRecord>().AsNoTracking()
+                .SingleOrDefaultAsync(j => j.Id == jobId, inner).ConfigureAwait(false);
+            if (row is null || row.Status != nameof(GenerationJobStatus.Queued) || string.IsNullOrWhiteSpace(row.QueuedWorkJson))
+                return null;
+
+            var updated = await context.Set<GenerationJobRecord>()
+                .Where(j => j.Id == jobId && j.Status == nameof(GenerationJobStatus.Queued))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(j => j.Status, nameof(GenerationJobStatus.Running))
+                    .SetProperty(j => j.ClaimedByInstance, workerInstanceId)
+                    .SetProperty(j => j.ClaimedAtUtc, claimedAtUtc), inner)
+                .ConfigureAwait(false);
+            if (updated != 1)
+                return null;
+
+            return JsonSerializer.Deserialize<GenerationWorkItem>(row.QueuedWorkJson, WorkItemJsonOptions)
+                ?? throw new InvalidDataException("Stored generation work item JSON is empty.");
+        }, token).ConfigureAwait(false);
+    }
+
+    public Task<int> RecoverStaleRunningJobsAsync(string reasonCode, DateTimeOffset staleBeforeUtc, DateTimeOffset completedAtUtc, CancellationToken token) =>
+        context.Set<GenerationJobRecord>()
+            .Where(j => j.Status == nameof(GenerationJobStatus.Running)
+                && ((j.ClaimedAtUtc != null && j.ClaimedAtUtc < staleBeforeUtc)
+                    || (j.ClaimedAtUtc == null && j.CreatedAtUtc < staleBeforeUtc)))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.Status, nameof(GenerationJobStatus.Failed))
+                .SetProperty(j => j.Outcome, GenerationOutcomes.Unavailable)
+                .SetProperty(j => j.ReasonCode, reasonCode)
+                .SetProperty(j => j.CompletedAtUtc, completedAtUtc), token);
+
     public Task<int> MarkInterruptedJobsFailedAsync(string reasonCode, DateTimeOffset completedAtUtc, CancellationToken token) =>
         context.Set<GenerationJobRecord>()
-            .Where(j => j.Status == nameof(GenerationJobStatus.Queued) || j.Status == nameof(GenerationJobStatus.Running))
+            .Where(j => j.Status == nameof(GenerationJobStatus.Running))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(j => j.Status, nameof(GenerationJobStatus.Failed))
                 .SetProperty(j => j.Outcome, GenerationOutcomes.Unavailable)

@@ -1169,6 +1169,77 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                     b.ToTable("staff_tasks", (string)null);
                 });
 
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Administration.SubscriptionEntitlementRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<DateTime?>("ExpiresAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("expires_at_utc");
+
+                    b.Property<Guid?>("GrantedByActorId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("granted_by_actor_id");
+
+                    b.Property<string>("PaymentReference")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("varchar(128)")
+                        .HasColumnName("payment_reference");
+
+                    b.Property<string>("PlanCode")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("plan_code");
+
+                    b.Property<int?>("RemainingReportCredits")
+                        .HasColumnType("int")
+                        .HasColumnName("remaining_report_credits");
+
+                    b.Property<long>("RowVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(1L)
+                        .HasColumnName("row_version");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("user_id");
+
+                    b.Property<DateTime>("ValidFromUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("valid_from_utc");
+
+                    b.HasKey("Id")
+                        .HasName("pk_subscription_entitlements");
+
+                    b.HasIndex("UserId", "PaymentReference")
+                        .IsUnique()
+                        .HasDatabaseName("ux_subscription_entitlements_user_payment_ref");
+
+                    b.HasIndex("UserId", "Status")
+                        .HasDatabaseName("ix_subscription_entitlements_user_status");
+
+                    b.ToTable("subscription_entitlements", (string)null);
+                });
+
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Administration.SystemPolicyRecord", b =>
                 {
                     b.Property<string>("Key")
@@ -2244,6 +2315,15 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(64)")
                         .HasColumnName("algorithm_version");
 
+                    b.Property<DateTime?>("ClaimedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("claimed_at_utc");
+
+                    b.Property<string>("ClaimedByInstance")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("claimed_by_instance");
+
                     b.Property<DateTime?>("CompletedAtUtc")
                         .HasColumnType("datetime(6)")
                         .HasColumnName("completed_at_utc");
@@ -2287,6 +2367,11 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ProjectId")
                         .HasColumnType("char(36)")
                         .HasColumnName("project_id");
+
+                    b.Property<string>("QueuedWorkJson")
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("queued_work_json")
+                        .HasAnnotation("MySQL:Charset", "utf8mb4");
 
                     b.Property<string>("ReasonCode")
                         .HasMaxLength(80)
@@ -3099,6 +3184,12 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .HasColumnType("tinyint(1)")
                         .HasColumnName("is_active");
 
+                    b.Property<bool>("MustChangePassword")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(false)
+                        .HasColumnName("must_change_password");
+
                     b.Property<string>("NormalizedEmail")
                         .IsRequired()
                         .HasMaxLength(254)
@@ -3386,6 +3477,16 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_staff_tasks_projects_project_id");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Administration.SubscriptionEntitlementRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_subscription_entitlements_users_user_id");
                 });
 
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Administration.SystemPolicyRecord", b =>

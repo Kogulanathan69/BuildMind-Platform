@@ -39,6 +39,8 @@ internal sealed class UserRecord
 
     public DateTimeOffset? EmailVerifiedAtUtc { get; set; }
 
+    public bool MustChangePassword { get; set; }
+
     public DateTimeOffset CreatedAtUtc { get; set; }
 }
 

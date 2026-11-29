@@ -148,6 +148,8 @@ public interface IAdministrationStore
     Task<PagedResult<StaffSummary>> ListStaffAsync(PageRequest page, CancellationToken token);
     Task<AdminResult<StaffSummary>> SetStaffModulesAsync(Guid actor, Guid staff, IReadOnlyCollection<string> modules, long expectedScopeVersion,
         CancellationToken token);
+    Task<AdminResult<bool>> SetStaffTemporaryPasswordAsync(Guid actor, Guid targetUserId, string temporaryPasswordHash, CancellationToken token) =>
+        Task.FromResult(new AdminResult<bool>(AdminStatus.ValidationFailed, false, "NOT_SUPPORTED"));
 
     // Proposals (09-ADMIN pending change queue)
     Task<AdminResult<ChangeProposal>> SubmitProposalAsync(Guid staff, string module, SubmitProposalCommand command, CancellationToken token);

@@ -136,6 +136,7 @@ public sealed class UserRepository : IUserRepository
             record.IsActive,
             record.CreatedAtUtc,
             record.TokenVersion,
-            record.EmailVerifiedAtUtc);
+            record.EmailVerifiedAtUtc,
+            record.MustChangePassword);
     }
 }

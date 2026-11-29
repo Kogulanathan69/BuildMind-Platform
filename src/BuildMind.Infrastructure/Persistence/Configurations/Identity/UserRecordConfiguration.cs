@@ -18,6 +18,7 @@ internal sealed class UserRecordConfiguration : IEntityTypeConfiguration<UserRec
         builder.Property(u => u.PhoneNumber).HasColumnName("phone_number").HasMaxLength(UserRecord.PhoneNumberMaxLength);
         builder.Property(u => u.IsActive).HasColumnName("is_active").IsRequired();
         builder.Property(u => u.EmailVerifiedAtUtc).HasColumnName("email_verified_at_utc");
+        builder.Property(u => u.MustChangePassword).HasColumnName("must_change_password").HasDefaultValue(false).IsRequired();
         // Changed only by atomic "token_version = token_version + 1" updates; existing rows start at 1.
         builder.Property(u => u.TokenVersion).HasColumnName("token_version").HasColumnType("bigint").HasDefaultValue(1L).IsRequired();
         builder.Property(u => u.CreatedAtUtc).HasColumnName("created_at_utc").IsRequired();

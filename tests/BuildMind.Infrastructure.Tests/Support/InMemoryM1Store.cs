@@ -60,7 +60,7 @@ public sealed class InMemoryM1Store
         {
             var u = _users[userId];
             _users[userId] = User.Restore(u.Id, u.Email, u.NormalizedEmail, u.PasswordHash, u.FullName, u.PhoneNumber,
-                isActive ?? u.IsActive, u.CreatedAtUtc, tokenVersion ?? u.TokenVersion, u.EmailVerifiedAtUtc);
+                isActive ?? u.IsActive, u.CreatedAtUtc, tokenVersion ?? u.TokenVersion, u.EmailVerifiedAtUtc, u.MustChangePassword);
         }
     }
 
@@ -70,7 +70,7 @@ public sealed class InMemoryM1Store
     {
         if (StateReadFailure is not null)
             throw StateReadFailure;
-        return Task.FromResult(_users.TryGetValue(userId, out var u) ? new UserSecurityState(u.IsActive, u.TokenVersion, u.EmailVerifiedAtUtc) : null);
+        return Task.FromResult(_users.TryGetValue(userId, out var u) ? new UserSecurityState(u.IsActive, u.TokenVersion, u.EmailVerifiedAtUtc, u.MustChangePassword) : null);
     }
 
     public Task<bool> RevokeAllSessionsAsync(Guid userId, DateTimeOffset nowUtc, string reason, CancellationToken cancellationToken)

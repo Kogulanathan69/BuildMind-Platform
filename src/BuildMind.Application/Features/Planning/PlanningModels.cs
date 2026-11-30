@@ -62,7 +62,8 @@ public sealed record GenerationWorkItem(
     long AuthorizationVersion,
     GenerationInputDto Input,
     bool SyntheticReviewedSetbacks,
-    ApplicableRegulatoryConstraintsDto? ApplicableConstraints = null);
+    ApplicableRegulatoryConstraintsDto? ApplicableConstraints = null,
+    long? SessionVersion = null);
 
 public interface IGenerationJobQueue
 {
@@ -165,6 +166,11 @@ public interface ILandRevisionStore
 
 public interface IGenerationJobStore
 {
+    bool SupportsDurableQueue => false;
+
+    /// <summary>After a durable claim, recheck the original actor/session and applicable inputs before compute.</summary>
+    Task<ProtectedWriteStatus> TryAuthorizeClaimedAsync(GenerationJob exact, long authorizationVersion, CancellationToken cancellationToken)
+        => Task.FromResult(ProtectedWriteStatus.Written);
     Task<GenerationJob?> FindByKeyAsync(Guid projectId, Guid actorId, string idempotencyKey, CancellationToken cancellationToken);
     Task<GenerationJob?> GetAsync(Guid projectId, Guid jobId, CancellationToken cancellationToken);
     Task<IReadOnlyList<GenerationCandidate>> GetCandidatesAsync(Guid projectId, Guid jobId, CancellationToken cancellationToken);
@@ -187,6 +193,10 @@ public interface IGenerationJobStore
     /// <summary>Marks stale Running jobs whose lease expired as Failed without cancelling surviving Queued jobs.</summary>
     Task<int> RecoverStaleRunningJobsAsync(string reasonCode, DateTimeOffset staleBeforeUtc, DateTimeOffset completedAtUtc,
         CancellationToken cancellationToken) => MarkInterruptedJobsFailedAsync(reasonCode, completedAtUtc, cancellationToken);
+
+    /// <summary>Internal worker-only terminal CAS: an exact nonterminal job may fail, never publish candidates.</summary>
+    Task<bool> TryAbandonAsync(GenerationJob exact, DateTimeOffset completedAtUtc, CancellationToken cancellationToken)
+        => Task.FromResult(false);
 
     /// <summary>Marks any jobs left Queued or Running from a prior process lifetime as Failed.</summary>
     Task<int> MarkInterruptedJobsFailedAsync(string reasonCode, DateTimeOffset completedAtUtc,

@@ -56,6 +56,8 @@ public static class CaptainLocalIntegration
         if (builder.Configuration.GetValue<bool>(M5RuntimeRegistration.EnabledKey))
         {
             services.AddM5RuntimeAuthority();
+            services.AddScoped<M5GenerationCurrentUser>();
+            services.Replace(ServiceDescriptor.Scoped<BuildMind.Application.Abstractions.ICurrentUser>(sp => sp.GetRequiredService<M5GenerationCurrentUser>()));
             services.AddSingleton<IApiEndpointModule, M5AuthorityEndpointModule>();
         }
 

@@ -110,8 +110,9 @@ public sealed class GenerationJobHostedService(
                 handled = true;
                 if (claimed is not null)
                     await ExecuteSingleAsync(scope.ServiceProvider, claimed, alreadyClaimed: true, stoppingToken).ConfigureAwait(false);
-                else
+                else if (store?.SupportsDurableQueue != true)
                     await ExecuteSingleAsync(scope.ServiceProvider, fallbackItem, alreadyClaimed: false, stoppingToken).ConfigureAwait(false);
+                // Durable channel entries are hints only. Never execute one without the DB claim.
             }
         }
 
@@ -122,12 +123,18 @@ public sealed class GenerationJobHostedService(
     {
         try
         {
+            var identity = provider.GetService<M5GenerationCurrentUser>();
+            if (identity is not null && item.SessionVersion is > 0)
+                identity.Bind(item);
+            // Missing session must fail closed under the M5 authority guard.
             var service = provider.GetRequiredService<GenerationService>();
-            if (alreadyClaimed)
-                await service.ExecuteClaimedAsync(item, stoppingToken).ConfigureAwait(false);
+            var result = alreadyClaimed
+                ? await service.ExecuteClaimedAsync(item, stoppingToken).ConfigureAwait(false)
+                : await service.ExecuteQueuedAsync(item, stoppingToken).ConfigureAwait(false);
+            if (result.Status == PlanningStatus.Success)
+                status.Succeeded("generation-worker");
             else
-                await service.ExecuteQueuedAsync(item, stoppingToken).ConfigureAwait(false);
-            status.Succeeded("generation-worker");
+                status.Failed("generation-worker", new InvalidOperationException("Generation did not succeed."));
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {

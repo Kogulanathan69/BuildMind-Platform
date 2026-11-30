@@ -315,7 +315,7 @@ public sealed partial class M5CanonicalConfirmationMySqlTests
         async Task<string> Register(HttpClient client)
         {
             var email = $"m5-{Guid.NewGuid():N}@example.invalid";
-            var password = "Synthetic-" + Guid.NewGuid().ToString("N") + "9a!";
+            var password = $"Syn-{Guid.NewGuid().ToString("N")[..8]}!";
             using var register = await client.PostAsJsonAsync("/api/v1/auth/register", new { email, password }, ct);
             Assert.True((int)register.StatusCode is 200 or 201, $"Register HTTP {(int)register.StatusCode}");
             var login = await Json(client, HttpMethod.Post, "/api/v1/auth/login", 200, new { email, password });

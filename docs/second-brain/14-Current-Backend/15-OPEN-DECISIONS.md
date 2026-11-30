@@ -161,3 +161,27 @@ Until resolution, mark relevant work BLOCKED or PROPOSED; test fixtures must be 
 - 2026-11-19 **RESOLVED (lead, for M6 + python-services maintainer):** pin `shapely==2.1.2` in `python-services/requirements.txt` (runtime import by M6 D02; exact M6-verified environment, GEOS 3.13.1). Approved together with a CI guard that fails on any skipped python-services test or on any `test_d02_*` module without a passing test. **Follow-up for the maintainer:** `numpy` arrives transitively via Shapely and is unpinned (resolved to 2.5.5 locally); decide whether to constrain it.
 
 - 2026-11-19 (doc 34 §4): **New review request for M1:** `feature/m1-day02-day06-checkpoint` (no PR) adds EF migration `AddProjectAuthorizationVersion` + model snapshot (M4 single-writer review) and `JwtBearer 10.0.15` / `System.IdentityModel.Tokens.Jwt 8.23.0` (dependency approval and vulnerability review). Other items are unchanged, see doc 34 §4.
+
+## DRAFT decision entries — 2026-11-30 (prepared for the lead; NOT approved until signed below)
+
+### G03: MySQL provider licence — DRAFT
+**Facts.** `develop` uses `MySql.EntityFrameworkCore 10.0.12` and `MySql.Data 26.10.0`, licence `GPL-2.0-only WITH Universal-FOSS-exception-1.0` ([study](18-MYSQL-PROVIDER-STUDY.md)). The technical gate is met: CI `database-compatibility` passes 469/469 on real MySQL (run 46325743905, `7a55863`). Pomelo still has no EF Core 10 release. The repository has no `LICENSE` file. RH09 (MySql.Data command-timeout hang) is a separate open blocker and is not resolved by this entry.
+
+**Options (lead picks one; none is a legal conclusion):**
+- **G03-A (proposed for the current phase):** accept the provider for the academic project and for development, testing and hosted-only demonstration. No binaries containing the provider are distributed to third parties. Revisit before any commercial release or distribution.
+- **G03-B:** buy a commercial licence from Oracle before commercial use.
+- **G03-C:** switch to an MIT-licensed provider (Pomelo) when it supports EF Core 10; until then G03 stays open.
+
+**Follow-ups for any option:** add a `LICENSE` file for the BuildMind source (licence chosen by the lead); keep NuGet audit at restore time; re-check this entry on any provider upgrade.
+
+**Decision:** ☐ G03-A ☐ G03-B ☐ G03-C — Lead: ____________ Date: ________ → when signed, G03 moves to RESOLVED for the scope chosen.
+
+### G19: unreviewed merges — DRAFT
+**Facts.** 124 PRs merged into `develop` between 2026-11-16 and 2026-11-30; 0 have an `APPROVED` review. Ruleset `BuildMind-Develop-Protection` requires 1 approval + code-owner review, but the Admin role can bypass it. Details and assignments: [37-G19-RETROSPECTIVE-REVIEW-PLAN](37-G19-RETROSPECTIVE-REVIEW-PLAN.md).
+
+**Proposed decision (option C in doc 37):** (1) record a waiver for the historical merges, stating that CI was the quality gate during the academic timeline; (2) run a retrospective review of each module on `develop` by a member who did not write it, with findings fixed through normal reviewed PRs; (3) remove the Admin bypass, or restrict it to recorded emergencies.
+
+**Decision:** ☐ approve C ☐ approve A only ☐ approve B only — Lead: ____________ Date: ________ → G19 resolves when the doc 37 §6 review log is complete and the bypass change is made.
+
+### G06 / STEP 8B: real regulatory dataset — scope DRAFT
+Scope, procedure and acceptance criteria: [36-STEP-8B-REAL-REGULATORY-DATASET-SCOPE](36-STEP-8B-REAL-REGULATORY-DATASET-SCOPE.md). The five lead decisions in doc 36 §10 are needed before work starts. G06 and STEP 8B stay OPEN / ON HOLD until the doc 36 §9 acceptance criteria are met.

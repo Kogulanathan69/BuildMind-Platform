@@ -26,7 +26,7 @@ public sealed class AuthenticationStartupTests
     private const string Register = "/api/v1/auth/register";
     private const string Login = "/api/v1/auth/login";
     private const string Email = "startup@example.test";
-    private const string Password = "Synthetic startup password";
+    private const string Password = "SynthPass!2026";
 
     [Fact]
     public async Task RegisterThenLogin_ReturnsUserAndValidToken()

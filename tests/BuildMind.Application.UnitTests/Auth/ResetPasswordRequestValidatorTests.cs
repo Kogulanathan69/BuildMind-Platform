@@ -10,8 +10,8 @@ public sealed class ResetPasswordRequestValidatorTests
     private static ResetPasswordRequest CreateRequest(
         string email = "customer@example.com",
         string token = "sample-reset-token",
-        string password = "StrongPassword123!",
-        string confirmPassword = "StrongPassword123!")
+        string password = "StrongPass123!",
+        string confirmPassword = "StrongPass123!")
     {
         return new ResetPasswordRequest
         {
@@ -116,7 +116,7 @@ public sealed class ResetPasswordRequestValidatorTests
 
     [Theory]
     [InlineData(7)]
-    [InlineData(129)]
+    [InlineData(16)]
     public void InvalidPasswordLength_ShouldFail(int length)
     {
         var password = new string('a', length);
@@ -134,7 +134,7 @@ public sealed class ResetPasswordRequestValidatorTests
 
     [Theory]
     [InlineData(8)]
-    [InlineData(128)]
+    [InlineData(15)]
     public void ValidPasswordLength_ShouldPass(int length)
     {
         var password = new string('a', length);

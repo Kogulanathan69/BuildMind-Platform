@@ -10,7 +10,7 @@ namespace BuildMind.Application.UnitTests.Auth;
 /// <summary>STEP 05 decisions 2-3: refresh-token codec and session orchestration (persistence is faked).</summary>
 public sealed class SessionServiceTests
 {
-    private const string Password = "SyntheticPassword123!";
+    private const string Password = "SynthPass!2026";
     private static readonly DateTimeOffset Now = new(2026, 11, 21, 8, 0, 0, TimeSpan.Zero);
 
     [Fact]

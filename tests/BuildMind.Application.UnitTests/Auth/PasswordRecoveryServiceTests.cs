@@ -12,7 +12,7 @@ public sealed class PasswordRecoveryServiceTests
     private const string RawToken =
         "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
-    private const string NewPassword = "NewSecurePassword@123";
+    private const string NewPassword = "NewPass!@2026";
 
     private readonly UserStore _users = new();
     private readonly ResetStore _resets = new();

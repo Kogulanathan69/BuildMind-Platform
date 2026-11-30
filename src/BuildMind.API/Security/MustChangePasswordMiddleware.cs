@@ -58,6 +58,7 @@ internal sealed class MustChangePasswordMiddleware(RequestDelegate next)
         if (HttpMethods.IsGet(method))
         {
             return string.Equals(p, "/api/v1/users/me", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(p, "/api/v1/users/me/access", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(p, "/api/v1/users/me/security-status", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(p, "/api/v1/profile", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(p, "/health", StringComparison.OrdinalIgnoreCase)

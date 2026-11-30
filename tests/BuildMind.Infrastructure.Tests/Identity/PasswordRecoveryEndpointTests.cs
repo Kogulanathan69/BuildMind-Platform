@@ -22,7 +22,7 @@ public sealed class PasswordRecoveryEndpointTests
     private const string Forgot = "/api/v1/auth/forgot-password";
     private const string Reset = "/api/v1/auth/reset-password";
     private const string Email = "recovery@example.test";
-    private const string Password = "Synthetic recovery password";
+    private const string Password = "RecoverPass!26";
 
     [Fact]
     public async Task Forgot_ReturnsIdenticalAcknowledgementsForKnownUnknownAndInvalidEmail()

@@ -45,7 +45,7 @@ public sealed class LoginRequestValidator
                 "REQUIRED",
                 "Password is required.");
         }
-        else if (request.Password.Length > PasswordPolicy.MaxLength)
+        else if (request.Password.Length > PasswordPolicy.LoginMaxLength)
         {
             result.AddError(
                 "Password",

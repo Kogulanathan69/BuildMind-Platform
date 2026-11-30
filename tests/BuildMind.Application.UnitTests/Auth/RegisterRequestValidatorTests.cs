@@ -13,7 +13,7 @@ public sealed class RegisterRequestValidatorTests
         var request = new RegisterRequest
         {
             Email = "customer@example.com",
-            Password = "StrongPassword123!"
+            Password = "StrongPass123!"
         };
 
         var result = _validator.Validate(request);
@@ -41,7 +41,7 @@ public sealed class RegisterRequestValidatorTests
         var request = new RegisterRequest
         {
             Email = email,
-            Password = "StrongPassword123!"
+            Password = "StrongPass123!"
         };
 
         var result = _validator.Validate(request);
@@ -61,7 +61,7 @@ public sealed class RegisterRequestValidatorTests
         var request = new RegisterRequest
         {
             Email = email,
-            Password = "StrongPassword123!"
+            Password = "StrongPass123!"
         };
 
         var result = _validator.Validate(request);
@@ -78,7 +78,7 @@ public sealed class RegisterRequestValidatorTests
         var request = new RegisterRequest
         {
             Email = new string('a', 255) + "@example.com",
-            Password = "StrongPassword123!"
+            Password = "StrongPass123!"
         };
 
         var result = _validator.Validate(request);
@@ -110,7 +110,7 @@ public sealed class RegisterRequestValidatorTests
 
     [Theory]
     [InlineData(7)]
-    [InlineData(129)]
+    [InlineData(16)]
     public void InvalidPasswordLength_ShouldFail(int length)
     {
         var request = new RegisterRequest
@@ -129,7 +129,7 @@ public sealed class RegisterRequestValidatorTests
 
     [Theory]
     [InlineData(8)]
-    [InlineData(128)]
+    [InlineData(15)]
     public void ValidPasswordLength_ShouldPass(int length)
     {
         var request = new RegisterRequest

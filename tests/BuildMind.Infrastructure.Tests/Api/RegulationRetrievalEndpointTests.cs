@@ -247,6 +247,79 @@ public sealed class RegulationRetrievalEndpointTests
         Assert.Single(root.GetProperty("citations").EnumerateArray());
     }
 
+    [Theory]
+    [InlineData("Hello!")]
+    [InlineData("Hi there")]
+    public async Task Assistant_greets_friendly_without_calling_rag(string question)
+    {
+        var source = new StubSource();
+        await using var app = await Host(source);
+        var response = await Client(app).PostAsync("/api/v1/regulations/assistant", Json($$"""{"question":"{{question}}"}"""));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = body.RootElement;
+        Assert.Equal("GREETING", root.GetProperty("status").GetString());
+        Assert.Contains("BuildMind", root.GetProperty("answer").GetString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(root.GetProperty("citations").EnumerateArray());
+        Assert.Equal(0, source.Calls);
+    }
+
+    [Theory]
+    [InlineData("Who won the cricket match yesterday?")]
+    [InlineData("Explain quantum physics in simple words")]
+    [InlineData("Write a Python bubble sort script")]
+    public async Task Assistant_deflects_unrelated_questions_friendly_as_out_of_scope(string question)
+    {
+        var source = new StubSource();
+        await using var app = await Host(source);
+        var response = await Client(app).PostAsync("/api/v1/regulations/assistant", Json($$"""{"question":"{{question}}"}"""));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = body.RootElement;
+        Assert.Equal("OUT_OF_SCOPE", root.GetProperty("status").GetString());
+        Assert.False(root.GetProperty("answerGenerated").GetBoolean());
+        Assert.Empty(root.GetProperty("citations").EnumerateArray());
+        Assert.Contains("BuildMind", root.GetProperty("answer").GetString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, source.Calls);
+    }
+
+    [Theory]
+    [InlineData("Can you give me a 3D model and construction cost estimate?")]
+    [InlineData("Check Vastu compliance for my plan")]
+    public async Task Assistant_refuses_unsupported_scope_politely(string question)
+    {
+        var source = new StubSource();
+        await using var app = await Host(source);
+        var response = await Client(app).PostAsync("/api/v1/regulations/assistant", Json($$"""{"question":"{{question}}"}"""));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = body.RootElement;
+        Assert.Equal("UNSUPPORTED_SCOPE", root.GetProperty("status").GetString());
+        Assert.False(root.GetProperty("answerGenerated").GetBoolean());
+        Assert.Empty(root.GetProperty("citations").EnumerateArray());
+        Assert.Equal(0, source.Calls);
+    }
+
+    [Fact]
+    public async Task Assistant_answers_buildmind_product_questions()
+    {
+        var source = new StubSource();
+        await using var app = await Host(source);
+        var response = await Client(app).PostAsync("/api/v1/regulations/assistant",
+            Json("""{"question":"What survey upload formats does BuildMind support?"}"""));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = body.RootElement;
+        Assert.Equal("BUILDMIND_GUIDE", root.GetProperty("status").GetString());
+        Assert.True(root.GetProperty("answerGenerated").GetBoolean());
+        Assert.Contains("PDF", root.GetProperty("answer").GetString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, source.Calls);
+    }
+
     [Fact]
     public async Task Endpoint_requires_authorization_and_is_an_expensive_operation_on_post_only()
     {

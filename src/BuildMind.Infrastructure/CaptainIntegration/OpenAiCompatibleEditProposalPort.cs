@@ -243,10 +243,11 @@ public sealed class OpenAiCompatibleEditProposalPort(
                 if (wall is null) return null;
                 var width = openingType == "door" ? 0.9 : 1.2;
                 var length = Math.Sqrt(Math.Pow(wall.End.X - wall.Start.X, 2) + Math.Pow(wall.End.Y - wall.Start.Y, 2));
-                if (length < width + 0.3) return null;
+                var offset = FindNonOverlappingOffset(floor, wall.Id, length, width);
+                if (offset is null) return null;
                 return Make(PlanEditCommandTypes.AddOpening, null, new
                 {
-                    opening = new { id = Guid.NewGuid(), type = openingType, wallId = wall.Id, offset = Math.Round((length - width) / 2, 4), width },
+                    opening = new { id = Guid.NewGuid(), type = openingType, wallId = wall.Id, offset = offset.Value, width },
                 });
             }
             case "moveOpening" or "removeOpening":
@@ -266,6 +267,33 @@ public sealed class OpenAiCompatibleEditProposalPort(
             default:
                 return null;
         }
+    }
+
+    private static double? FindNonOverlappingOffset(FloorDto floor, Guid wallId, double wallLength, double openingWidth)
+    {
+        const double margin = 0.15;
+        if (wallLength < openingWidth + 2 * margin) return null;
+        var existing = floor.Openings
+            .Where(o => o.WallId == wallId)
+            .OrderBy(o => o.Offset)
+            .ToArray();
+        var centered = Math.Round((wallLength - openingWidth) / 2, 4);
+        bool Overlaps(double candidate) => existing.Any(o =>
+            candidate < o.Offset + o.Width + margin && candidate + openingWidth + margin > o.Offset);
+
+        if (!Overlaps(centered)) return centered;
+
+        var cursor = margin;
+        foreach (var o in existing)
+        {
+            if (o.Offset - margin - cursor >= openingWidth)
+                return Math.Round(cursor, 4);
+            cursor = Math.Max(cursor, o.Offset + o.Width + margin);
+        }
+        if (wallLength - margin - cursor >= openingWidth)
+            return Math.Round(cursor, 4);
+
+        return null;
     }
 
     private static RoomDto? FindRoom(FloorDto floor, string phrase)

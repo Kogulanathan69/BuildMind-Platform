@@ -132,14 +132,6 @@ public sealed partial class RegulationRetrievalEndpointModule : IApiEndpointModu
             return ApiProblems.ValidationFailed(errors);
         }
 
-        var evidence = await source.SearchAsync(
-            new RegulationSearchQuery(
-                request.Question!.Trim(),
-                request.Jurisdiction,
-                request.DocumentIds,
-                request.MaxResults ?? DefaultMaxResults),
-            cancellationToken);
-
         IReadOnlyList<RegulatoryConstraintSetView>? publishedSets = null;
         if (context.RequestServices.GetService<IRegulatoryConstraintAdministration>() is { } constraintAdmin)
         {
@@ -158,7 +150,17 @@ public sealed partial class RegulationRetrievalEndpointModule : IApiEndpointModu
             pendingCandidates = pending.Count;
         }
 
-        return Results.Ok(ToAssistantResponse(evidence, publishedSets, pendingCandidates));
+        var response = await BuildMindAssistantService.HandleAsync(
+            request,
+            source,
+            context.RequestServices.GetService<IConfiguration>(),
+            context.RequestServices.GetService<IHttpClientFactory>(),
+            context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("BuildMindAssistant"),
+            publishedSets,
+            pendingCandidates,
+            cancellationToken);
+
+        return Results.Ok(response);
     }
 
     /// <summary>Structural validation, identical to the internal client's rules so no valid request is refused there.</summary>

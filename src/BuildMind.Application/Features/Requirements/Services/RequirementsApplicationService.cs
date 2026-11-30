@@ -45,6 +45,57 @@ public sealed class RequirementsApplicationService : IRequirementsApplicationSer
     public Task<RequirementsOperationResult> GetAsync(Guid projectId, CancellationToken cancellationToken) =>
         ExecuteAsync(projectId, null, false, cancellationToken);
 
+    public async Task<RequirementCatalogueOperationResult> GetCatalogueAsync(Guid projectId, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (projectId == Guid.Empty) throw new ArgumentException("A project identity is required.", nameof(projectId));
+        try
+        {
+            Guid owner;
+            try
+            {
+                if (!_user.IsAuthenticated) return new(RequirementsOperationStatus.Unauthenticated);
+                owner = _user.GetRequiredUserId();
+                if (owner == Guid.Empty || _user.UserId != owner) return new(RequirementsOperationStatus.Unauthenticated);
+            }
+            catch (UnauthenticatedAccessException) { token.ThrowIfCancellationRequested(); return new(RequirementsOperationStatus.Unauthenticated); }
+
+            ProjectAuthorizationSnapshot? initial = null;
+            if (_readAuthorization is not null)
+            {
+                initial = await ReadSnapshotAsync(_readAuthorization, projectId, owner, token).ConfigureAwait(false);
+                if (initial is null) return new(RequirementsOperationStatus.NotFound);
+            }
+            else if (await CheckOwnerAsync(projectId, owner, token).ConfigureAwait(false) is { } denied)
+                return new(denied);
+
+            var catalogue = await _catalogues.GetForProjectAsync(projectId, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (_readAuthorization is not null)
+            {
+                var final = await ReadSnapshotAsync(_readAuthorization, projectId, owner, token).ConfigureAwait(false);
+                if (final is null || final.Version != initial!.Version) return new(RequirementsOperationStatus.NotFound);
+            }
+            return catalogue is null
+                ? new(RequirementsOperationStatus.DependencyUnavailable)
+                : new(RequirementsOperationStatus.Success, catalogue);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) { return new(RequirementsOperationStatus.DependencyUnavailable); }
+        catch (TimeoutException) { token.ThrowIfCancellationRequested(); return new(RequirementsOperationStatus.DependencyTimeout); }
+        catch (DependencyFailureException exception)
+        {
+            token.ThrowIfCancellationRequested();
+            return new(exception.Kind == DependencyFailureKind.Timeout
+                ? RequirementsOperationStatus.DependencyTimeout : RequirementsOperationStatus.DependencyUnavailable);
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or OverflowException)
+        {
+            token.ThrowIfCancellationRequested();
+            return new(RequirementsOperationStatus.InvalidDependencyResponse);
+        }
+    }
+
     public Task<RequirementsOperationResult> SaveAsync(Guid projectId, SaveRequirementsRequest? request, CancellationToken cancellationToken) =>
         ExecuteAsync(projectId, request, true, cancellationToken);
 

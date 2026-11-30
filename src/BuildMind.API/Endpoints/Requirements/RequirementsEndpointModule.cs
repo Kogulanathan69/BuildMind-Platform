@@ -15,6 +15,8 @@ public sealed class RequirementsEndpointModule : IApiEndpointModule
         ArgumentNullException.ThrowIfNull(apiV1);
         var group = apiV1.MapGroup("/projects/{id}/requirements").WithTags("Requirements").RequireAuthorization();
         group.MapGet("", GetAsync).WithName("GetProjectRequirements").Produces<RequirementRevisionDto>(200).Produces(204).ProducesProblem(401).ProducesProblem(404);
+        group.MapGet("/catalogue", GetCatalogueAsync).WithName("GetProjectRequirementCatalogue")
+            .Produces<RequirementCatalogue>(200).ProducesProblem(401).ProducesProblem(404).ProducesProblem(503).ProducesProblem(504);
         group.MapGet("/operations/{operationId}", RequirementMutationHttp.ObserveAsync)
             .WithName("ObserveRequirementMutation").Produces(200).ProducesProblem(404).ProducesProblem(503);
         group.MapPut("", PutAsync).WithName("ReplaceProjectRequirements").Accepts<PutRequirementsHttpRequest>("application/json").Produces<RequirementRevisionDto>(200).ProducesProblem(400).ProducesProblem(401).ProducesProblem(404).ProducesProblem(409).ProducesProblem(415);
@@ -25,6 +27,25 @@ public sealed class RequirementsEndpointModule : IApiEndpointModule
         context.Response.Headers.CacheControl = "no-store";
         if (!Guid.TryParse(id, out var project) || project == Guid.Empty) return InvalidProject();
         return Map(await service.GetAsync(project, cancellationToken), project);
+    }
+
+    /// <summary>Owner-scoped requirement catalogue for the project (product preferences, not regulations).
+    /// Missing and foreign projects are a uniform 404; an unavailable catalogue fails closed.</summary>
+    private static async Task<IResult> GetCatalogueAsync(string id, HttpContext context, IRequirementsApplicationService service,
+        CancellationToken cancellationToken)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        if (!Guid.TryParse(id, out var project) || project == Guid.Empty) return InvalidProject();
+        var result = await service.GetCatalogueAsync(project, cancellationToken);
+        return result.Status switch
+        {
+            RequirementsOperationStatus.Success => Results.Ok(result.Catalogue),
+            RequirementsOperationStatus.Unauthenticated => Problem(401),
+            RequirementsOperationStatus.NotFound => Problem(404),
+            RequirementsOperationStatus.DependencyUnavailable => Problem(503, "REQUIREMENT_CATALOGUE_UNAVAILABLE"),
+            RequirementsOperationStatus.DependencyTimeout => Problem(504),
+            _ => Problem(500),
+        };
     }
 
     private static async Task<IResult> PutAsync(string id, HttpContext context, IRequirementsApplicationService service, CancellationToken cancellationToken)

@@ -25,6 +25,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -281,6 +282,54 @@ public sealed class RequirementsEndpointTests
         // Test authentication and an in-memory repository do not prove real JWT/MySQL isolation.
     }
 
+    [Fact]
+    public async Task CatalogueDiscovery_ReturnsExactOwnerScopedPolicyWithoutInventedDefaults()
+    {
+        var flow = new FlowDependencies(); await using var app = await Host(null, flow);
+        using var client = AuthenticatedClient(app);
+        using var response = await client.GetAsync($"/api/v1/projects/{flow.Project.Id}/requirements/catalogue");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        var json = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        Assert.Equal("synthetic-policy", json["version"]!.GetValue<string>());
+        Assert.Equal("synthetic-schema", json["schemaVersion"]!.GetValue<string>());
+        Assert.Equal(1, json["floorCountBounds"]!["minimum"]!.GetValue<int>());
+        Assert.Equal(1, json["floorCountBounds"]!["maximum"]!.GetValue<int>());
+        Assert.Equal("ROOM_A", json["rooms"]![0]!["roomType"]!.GetValue<string>());
+        Assert.Equal(3, json["rooms"]![0]!["bounds"]!["maximum"]!.GetValue<int>());
+        Assert.Equal("SYNTHETIC_SPACE", json["additionalSpaces"]![0]!["option"]!.GetValue<string>());
+        Assert.Empty(json["relationships"]!.AsArray());
+        Assert.Empty(json["designMethods"]!.AsArray());
+        Assert.True(json["designMethodPolicyAvailable"]!.GetValue<bool>());
+        Assert.False(json["designMethodRequired"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task CatalogueDiscovery_OtherAccountAndMissingProjectAreUniform404()
+    {
+        var flow = new FlowDependencies(); await using var app = await Host(null, flow);
+        using var client = AuthenticatedClient(app);
+        client.DefaultRequestHeaders.Add("X-Requirements-Test-Subject", "90000000-0000-0000-0000-000000000009");
+        foreach (var id in new[] { flow.Project.Id, Guid.NewGuid() })
+        {
+            using var response = await client.GetAsync($"/api/v1/projects/{id}/requirements/catalogue");
+            await AssertProblem(response, 404, "NOT_FOUND");
+            Assert.DoesNotContain("synthetic-policy", await response.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Theory]
+    [InlineData(RequirementsOperationStatus.DependencyUnavailable, 503, "REQUIREMENT_CATALOGUE_UNAVAILABLE")]
+    [InlineData(RequirementsOperationStatus.DependencyTimeout, 504, "DEPENDENCY_TIMEOUT")]
+    [InlineData(RequirementsOperationStatus.InvalidDependencyResponse, 500, "INTERNAL_ERROR")]
+    public async Task CatalogueDiscovery_FailsClosed(RequirementsOperationStatus status, int expectedStatus, string code)
+    {
+        var service = new StubService { CatalogueResult = new(status) };
+        await using var app = await Host(service); using var client = AuthenticatedClient(app);
+        using var response = await client.GetAsync($"{Route}/catalogue");
+        await AssertProblem(response, expectedStatus, code);
+    }
+
     [Theory]
     [InlineData("GET")]
     [InlineData("PUT")]
@@ -358,6 +407,8 @@ public sealed class RequirementsEndpointTests
         {
             services.AddSingleton<IProjectAuthorizationPort>(authorization);
             services.AddSingleton<IRequirementRevisionRepository>(store);
+            services.RemoveAll<IRequirementCatalogueProvider>();
+            services.AddSingleton<IRequirementCatalogueProvider>(new FlowCatalogue());
         });
         using var client = factory.CreateClient();
         const string email = "g14-reader@example.invalid";
@@ -385,6 +436,39 @@ public sealed class RequirementsEndpointTests
             Assert.DoesNotContain(RevisionId.ToString(), body);
             Assert.DoesNotContain("groundFloorRooms", body);
             Assert.DoesNotContain("revisionId", body);
+        }
+    }
+
+    [Theory]
+    [InlineData("deny")]
+    [InlineData("bump")]
+    [InlineData("unchanged")]
+    public async Task CatalogueDiscovery_CaptainChecksFinalAuthority(string change)
+    {
+        var users = new InMemoryM1Store();
+        var store = new FlowStore();
+        var authorization = new CatalogueReadAuthorization(change);
+        using var factory = M1ApiIntegrationTests.CreateFactory(users, s => s[CaptainLocalIntegration.EnabledKey] = "true", services =>
+        {
+            services.AddSingleton<IProjectAuthorizationPort>(authorization);
+            services.AddSingleton<IRequirementRevisionRepository>(store);
+            services.RemoveAll<IRequirementCatalogueProvider>();
+            services.AddSingleton<IRequirementCatalogueProvider>(new FlowCatalogue());
+        });
+        using var client = factory.CreateClient();
+        const string email = "catalogue-reader@example.invalid";
+        client.DefaultRequestHeaders.Authorization = new("Bearer", await M1ApiIntegrationTests.RegisterAndLoginAsync(client, email));
+        var actor = (await users.GetByEmailAsync(email.ToUpperInvariant(), default))!.Id;
+        using var response = await client.GetAsync($"/api/v1/projects/{ProjectId}/requirements/catalogue");
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Equal(change == "unchanged" ? HttpStatusCode.OK : HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(new[] { (ProjectId, actor, 0), (ProjectId, actor, 1) }, authorization.Calls);
+        var body = await response.Content.ReadAsStringAsync();
+        if (change == "unchanged") Assert.Contains("synthetic-policy", body);
+        else
+        {
+            Assert.DoesNotContain("synthetic-policy", body);
+            Assert.DoesNotContain("ROOM_A", body);
         }
     }
 
@@ -465,6 +549,10 @@ public sealed class RequirementsEndpointTests
         public int Calls { get; private set; }
         public Guid Project { get; private set; }
         public SaveRequirementsRequest? Request { get; private set; }
+        public RequirementCatalogueOperationResult CatalogueResult { get; init; } =
+            new(RequirementsOperationStatus.DependencyUnavailable);
+        public Task<RequirementCatalogueOperationResult> GetCatalogueAsync(Guid projectId, CancellationToken cancellationToken) =>
+            Task.FromResult(CatalogueResult);
         public Task<RequirementsOperationResult> GetAsync(Guid projectId, CancellationToken cancellationToken) => Call(projectId, null);
         public Task<RequirementsOperationResult> SaveAsync(Guid projectId, SaveRequirementsRequest? request, CancellationToken cancellationToken) => Call(projectId, request);
         private Task<RequirementsOperationResult> Call(Guid project, SaveRequirementsRequest? request)
@@ -483,6 +571,20 @@ public sealed class RequirementsEndpointTests
         public FlowStore Store { get; } = new();
         public IRequirementCatalogueProvider Catalogue { get; init; } = new FlowCatalogue();
         public FlowDependencies() => Projects = new(Project);
+    }
+    private sealed class CatalogueReadAuthorization(string change) : IProjectAuthorizationPort
+    {
+        public List<(Guid Project, Guid Actor, int Call)> Calls { get; } = [];
+        public Task<ProjectAuthorizationResult> AuthorizeOwnerAsync(Guid projectId, Guid actorId, CancellationToken token)
+        {
+            var call = Calls.Count;
+            Calls.Add((projectId, actorId, call));
+            if (call > 0 && change == "deny")
+                return Task.FromResult(new ProjectAuthorizationResult(ProjectAuthorizationStatus.Denied));
+            var version = call > 0 && change == "bump" ? 2 : 1;
+            return Task.FromResult(new ProjectAuthorizationResult(ProjectAuthorizationStatus.Authorized,
+                new ProjectAuthorizationSnapshot(projectId, actorId, new AuthorizationVersion(version))));
+        }
     }
     private sealed class FlowCatalogue : IRequirementCatalogueProvider
     {

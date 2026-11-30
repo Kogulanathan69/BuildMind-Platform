@@ -382,6 +382,8 @@ public sealed class RequirementsSectionApplicationServiceTests
     private sealed class SyntheticUnknownOutcome : Exception { }
     private sealed class StubService : IRequirementsApplicationService
     {
+        public Task<RequirementCatalogueOperationResult> GetCatalogueAsync(Guid projectId, CancellationToken token) =>
+            Task.FromResult(new RequirementCatalogueOperationResult(RequirementsOperationStatus.DependencyUnavailable));
         public RequirementsOperationResult ReadResult { get; set; } = new(RequirementsOperationStatus.Success, new RequirementRevisionDto(F.Revision()));
         public RequirementsOperationResult SaveResult { get; set; } = new(RequirementsOperationStatus.Success, new RequirementRevisionDto(F.Revision()));
         public Exception? ReadFailure { get; set; }
@@ -407,6 +409,8 @@ public sealed class RequirementsSectionApplicationServiceTests
         private int _saves;
         public int Reads => _reads;
         public int Saves => _saves;
+        public Task<RequirementCatalogueOperationResult> GetCatalogueAsync(Guid projectId, CancellationToken token) =>
+            source.GetCatalogueAsync(projectId, token);
         public async Task<RequirementsOperationResult> GetAsync(Guid projectId, CancellationToken token)
         {
             var result = await source.GetAsync(projectId, token);

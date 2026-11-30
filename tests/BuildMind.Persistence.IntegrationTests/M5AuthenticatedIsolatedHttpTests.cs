@@ -80,6 +80,8 @@ public sealed class M5AuthenticatedIsolatedHttpTests
         public async Task<RequirementsOperationResult> GetAsync(Guid projectId,CancellationToken ct)
         { var (scope,current)=await Read(projectId,ct);return scope is null?new(RequirementsOperationStatus.NotFound):current is null?new(RequirementsOperationStatus.NoSavedRevision):new(RequirementsOperationStatus.Success,current); }
         public Task<RequirementsOperationResult> SaveAsync(Guid projectId,SaveRequirementsRequest? request,CancellationToken ct)=>Save(projectId,_=>request,ct);
+        // Catalogue discovery is not part of this atomic M5 journey; it fails closed here.
+        public Task<RequirementCatalogueOperationResult> GetCatalogueAsync(Guid projectId,CancellationToken ct)=>Task.FromResult(new RequirementCatalogueOperationResult(RequirementsOperationStatus.DependencyUnavailable));
         public Task<RequirementsOperationResult> SaveDesignMethodAsync(Guid p,SaveDesignMethodRequest r,CancellationToken ct)=>Save(p,x=>x is null?null:M5C01IsolatedSectionComposer.DesignMethod(x,r),ct);
         public Task<RequirementsOperationResult> SaveSpacesAsync(Guid p,SaveAdditionalSpacesRequest r,CancellationToken ct)=>Save(p,x=>x is null?null:M5C01IsolatedSectionComposer.Spaces(x,r),ct);
         public Task<RequirementsOperationResult> SaveRelationshipsAsync(Guid p,SaveRoomRelationshipsRequest r,CancellationToken ct)=>Save(p,x=>x is null?null:M5C01IsolatedSectionComposer.Relationships(x,r),ct);

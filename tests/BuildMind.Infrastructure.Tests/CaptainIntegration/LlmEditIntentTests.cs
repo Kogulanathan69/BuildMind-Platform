@@ -96,4 +96,28 @@ public sealed class LlmEditIntentTests
     [Fact]
     public void A_unique_room_type_is_never_ambiguous() =>
         Assert.False(OpenAiCompatibleEditProposalPort.AmbiguousRoomReference(Target(Kitchen), Plan(), "make it bigger"));
+
+    [Fact]
+    public void AddOpening_avoids_overlapping_existing_opening_on_the_same_wall()
+    {
+        // KitchenNorth is 4.0m long and already has Door at [1.0, 1.9]; centered 1.4 would overlap it.
+        var add = Map(Intent("addOpening", "kitchen", 0, "none", "north", openingType: "window"))!;
+        var offset = add.Payload.GetProperty("opening").GetProperty("offset").GetDouble();
+        Assert.Equal(2.05, offset, precision: 3);
+
+        // If another opening already fills the remaining span, addOpening returns null cleanly.
+        var baseFloor = Plan();
+        var crowdedFloor = new FloorDto
+        {
+            Id = baseFloor.Id,
+            Level = baseFloor.Level,
+            Rooms = baseFloor.Rooms,
+            Walls = baseFloor.Walls,
+            Openings = [.. baseFloor.Openings, new OpeningDto { Id = Guid.NewGuid(), Type = "window", WallId = KitchenNorth, Offset = 2.05, Width = 1.2 }],
+        };
+        Assert.Null(OpenAiCompatibleEditProposalPort.ToCommand(
+            Intent("addOpening", "kitchen", 0, "none", "north", openingType: "window"),
+            crowdedFloor,
+            [("D1", crowdedFloor.Openings[0]), ("W1", crowdedFloor.Openings[1])]));
+    }
 }

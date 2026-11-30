@@ -59,7 +59,7 @@ internal sealed class MustChangePasswordMiddleware(RequestDelegate next)
         {
             return string.Equals(p, "/api/v1/users/me", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(p, "/api/v1/users/me/access", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(p, "/api/v1/users/me/security-status", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(p, "/api/v1/users/me/security", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(p, "/api/v1/profile", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(p, "/health", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(p, "/health/ready", StringComparison.OrdinalIgnoreCase);

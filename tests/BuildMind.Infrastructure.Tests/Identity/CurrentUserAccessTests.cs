@@ -153,6 +153,22 @@ public sealed class CurrentUserAccessTests
         Assert.Equal(StatusCodes.Status403Forbidden, otherWrite.Response.StatusCode);
     }
 
+    [Fact]
+    public async Task Security_status_route_uses_the_real_path_while_a_password_change_is_pending()
+    {
+        var reader = new StubSecurityStateReader(new UserSecurityState(true, 1, MustChangePassword: true));
+        var services = new ServiceCollection().AddSingleton<IUserSecurityStateReader>(reader).BuildServiceProvider();
+
+        var security = await InvokeMiddlewareAsync(services, HttpMethods.Get, "/api/v1/users/me/security");
+        Assert.Equal(StatusCodes.Status200OK, security.Response.StatusCode);
+
+        var staleName = await InvokeMiddlewareAsync(services, HttpMethods.Get, "/api/v1/users/me/security-status");
+        Assert.Equal(StatusCodes.Status403Forbidden, staleName.Response.StatusCode);
+
+        var events = await InvokeMiddlewareAsync(services, HttpMethods.Get, "/api/v1/users/me/security-events");
+        Assert.Equal(StatusCodes.Status403Forbidden, events.Response.StatusCode);
+    }
+
     private static DefaultHttpContext NewContext(IUserSecurityStateReader? reader)
     {
         var services = new ServiceCollection().AddLogging();

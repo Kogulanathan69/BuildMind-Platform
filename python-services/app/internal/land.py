@@ -107,6 +107,7 @@ def assess_land_feasibility(request: LandFeasibilityRequest) -> dict:
     )
     if is_core:
         gen_input = GenerationInput(
+            schemaVersion="m6-generation-input/0.1-draft",
             projectId=request.projectId,
             landRevisionId=request.landRevisionId,
             requirementsRevisionId=request.requirementsRevisionId,

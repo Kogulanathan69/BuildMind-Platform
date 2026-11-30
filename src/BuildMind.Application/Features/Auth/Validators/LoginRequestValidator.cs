@@ -1,5 +1,6 @@
 using EmailAddressAttribute = System.ComponentModel.DataAnnotations.EmailAddressAttribute;
 using BuildMind.Application.Common.Validation;
+using BuildMind.Application.Features.Auth;
 using BuildMind.Application.Features.Auth.DTOs;
 
 namespace BuildMind.Application.Features.Auth.Validators;
@@ -44,7 +45,7 @@ public sealed class LoginRequestValidator
                 "REQUIRED",
                 "Password is required.");
         }
-        else if (request.Password.Length > 128)
+        else if (request.Password.Length > PasswordPolicy.MaxLength)
         {
             result.AddError(
                 "Password",

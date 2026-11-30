@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Cryptography;
 using BuildMind.Application.Abstractions;
+using BuildMind.Application.Features.Auth;
 using BuildMind.Application.Features.Auth.Abstractions;
 
 namespace BuildMind.Application.Features.Auth.Services;
@@ -71,7 +72,7 @@ public sealed class EmailOtpService(IUserRepository users, IEmailOtpRepository r
         finally { CryptographicOperations.ZeroMemory(key); }
     }
 
-    private static bool ValidPassword(string? password) => password is { Length: >= 15 and <= 128 };
+    private static bool ValidPassword(string? password) => PasswordPolicy.IsValidLength(password);
 
     private static bool ValidEmail(string? email) =>
         !string.IsNullOrWhiteSpace(email) && email.Length <= 254 && new EmailAddressAttribute().IsValid(email.Trim());

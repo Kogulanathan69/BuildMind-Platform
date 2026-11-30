@@ -134,4 +134,20 @@ public sealed class EmailOtpServiceTests
     {
         users.Current = null; Assert.False(await Service().VerifyAsync(Email, Password, Guid.NewGuid(), "123456", Ct)); Assert.Equal(0, repo.Verifications);
     }
+
+    [Fact] public async Task EightCharacterPasswordCanIssueAndVerifyOtpWhileSevenCannot()
+    {
+        const string eightChar = "Pass1234";
+        users.Current = new User { Email = Email, NormalizedEmail = Email.ToUpperInvariant(), PasswordHash = eightChar };
+        var service = Service();
+        var rejectedId = await service.SendAsync(Email, "Pass123", Ct);
+        Assert.NotEqual(Guid.Empty, rejectedId);
+        Assert.Equal(0, repo.Issues);
+        Assert.Equal(0, sender.Sends);
+
+        var id = await service.SendAsync(Email, eightChar, Ct);
+        Assert.Equal(1, repo.Issues);
+        Assert.Equal(1, sender.Sends);
+        Assert.True(await service.VerifyAsync(Email, eightChar, id, sender.Code, Ct));
+    }
 }

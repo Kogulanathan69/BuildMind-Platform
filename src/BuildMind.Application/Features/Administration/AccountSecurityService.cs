@@ -1,4 +1,5 @@
 using BuildMind.Application.Abstractions;
+using BuildMind.Application.Features.Auth;
 using BuildMind.Application.Features.Auth.Abstractions;
 
 namespace BuildMind.Application.Features.Administration;
@@ -39,7 +40,7 @@ public sealed class AccountSecurityService(
     public async Task<AccountSecurityOutcome> ChangePasswordAsync(string? current, string? next, string? confirm, CancellationToken token)
     {
         if (currentUser.UserId is not { } id) return AccountSecurityOutcome.Unauthenticated;
-        if (string.IsNullOrEmpty(current) || next is null || next.Length is < 15 or > 128 || !string.Equals(next, confirm, StringComparison.Ordinal)
+        if (string.IsNullOrEmpty(current) || !PasswordPolicy.IsValidLength(next) || !string.Equals(next, confirm, StringComparison.Ordinal)
             || string.Equals(current, next, StringComparison.Ordinal))
             return AccountSecurityOutcome.InvalidRequest;
         var user = await users.GetByIdAsync(id, token).ConfigureAwait(false);

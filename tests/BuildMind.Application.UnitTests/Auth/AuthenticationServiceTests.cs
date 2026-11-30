@@ -106,6 +106,19 @@ public sealed class AuthenticationServiceTests
     }
 
     [Fact]
+    public async Task EightCharacterPassword_CanRegisterAndLogin_WhileSevenFails()
+    {
+        var service = CreateService();
+
+        Assert.Null(await service.RegisterAsync(Registration(password: "Pass123"), CancellationToken.None));
+        Assert.NotNull(await service.RegisterAsync(Registration(password: "Pass1234"), CancellationToken.None));
+
+        var login = await service.LoginAsync(Login(password: "Pass1234"), CancellationToken.None);
+        Assert.NotNull(login);
+        Assert.Equal("Bearer", login!.TokenType);
+    }
+
+    [Fact]
     public async Task ValidLogin_ShouldIssueToken()
     {
         var service = CreateService();

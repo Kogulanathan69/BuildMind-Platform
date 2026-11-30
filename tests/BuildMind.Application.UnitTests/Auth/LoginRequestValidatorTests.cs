@@ -127,6 +127,7 @@ public sealed class LoginRequestValidatorTests
 
     [Theory]
     [InlineData(1)]
+    [InlineData(8)]
     [InlineData(14)]
     [InlineData(15)]
     [InlineData(128)]

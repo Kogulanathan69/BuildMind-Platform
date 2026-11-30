@@ -10,7 +10,7 @@
 
 | Area | Calls | UI notes |
 |---|---|---|
-| Account security | `POST /users/me/password {currentPassword, newPassword, confirmPassword}` → 204. Every session is revoked: send the user to login. `GET /users/me/security`; `POST /users/me/email-verification` (202, code by email); `POST …/confirm {code}`; `GET /users/me/security-events` (paged) | Passwords are 15–128 chars. 422 `CURRENT_PASSWORD_INCORRECT`. Verification is not yet required for login (policy pending). |
+| Account security | `POST /users/me/password {currentPassword, newPassword, confirmPassword}` → 204. Every session is revoked: send the user to login. `GET /users/me/security`; `POST /users/me/email-verification` (202, code by email); `POST …/confirm {code}`; `GET /users/me/security-events` (paged) | Passwords are 8–128 chars. 422 `CURRENT_PASSWORD_INCORRECT`. Verification is not yet required for login (policy pending). |
 | Password recovery | `POST /auth/forgot-password {email}` (always 202, generic); `POST /auth/reset-password {email, token, newPassword, confirmPassword}` → 204 | Never reveal whether an account exists |
 | Survey review | `POST /projects/{id}/surveys/{sid}/extraction/reviews {extractionId, expectedVersion, decisions:[{measurementIndex, action: CONFIRM\|CORRECT\|REJECT, correctedValue?, correctedUnit: m\|ft}], note?}`; `GET …/reviews` | Show "your evidence, not a confirmed boundary". 409 = someone reviewed in parallel → reload |
 | Lifecycle | `GET /projects/{id}/lifecycle` → `stage`, `milestones[]`, `stale{…}`, `nextActions[]` | Drive the progress UI from this; never from client state. Show stale counts after land/requirement changes |

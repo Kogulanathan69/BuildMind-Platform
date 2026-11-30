@@ -109,7 +109,7 @@ public sealed class RegisterRequestValidatorTests
     }
 
     [Theory]
-    [InlineData(14)]
+    [InlineData(7)]
     [InlineData(129)]
     public void InvalidPasswordLength_ShouldFail(int length)
     {
@@ -128,7 +128,7 @@ public sealed class RegisterRequestValidatorTests
     }
 
     [Theory]
-    [InlineData(15)]
+    [InlineData(8)]
     [InlineData(128)]
     public void ValidPasswordLength_ShouldPass(int length)
     {

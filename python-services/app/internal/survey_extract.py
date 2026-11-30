@@ -1,6 +1,6 @@
 """Captain survey extraction route over the existing M2 extraction pipeline and extractors.
 
-1. Integrity: the decoded bytes must match the declared SHA-256 and size; media type must be PDF/PNG/JPEG.
+1. Integrity: the decoded bytes must match the declared SHA-256 and size; media type must be PDF/PNG/JPEG/TIFF/WebP.
 2. Readable PDFs use the existing pdf-text pipeline (unchanged).
 3. If no readable text is found (or the file is an image), local OCR (Tesseract) supplies page text and the existing
    extractors run on it. OCR-derived results are ALWAYS returned as NEEDS_REVIEW with REVIEW_REQUIRED values.
@@ -32,7 +32,7 @@ class SurveyExtractRequest(ContractModel):
     schemaVersion: Literal["captain-survey-extract/1"]
     extractionId: NonNilUUID
     fileId: NonNilUUID
-    mediaType: Literal["application/pdf", "image/jpeg", "image/png"]
+    mediaType: Literal["application/pdf", "image/jpeg", "image/png", "image/tiff", "image/webp"]
     byteLength: Annotated[StrictInt, Field(gt=0, le=MAX_FILE_BYTES)]
     sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     contentBase64: Annotated[str, Field(min_length=4, max_length=(MAX_FILE_BYTES * 4) // 3 + 8)]

@@ -36,7 +36,8 @@ public sealed class SessionService(
     IRefreshTokenStore refreshTokens,
     IUserSessionStore sessions,
     RefreshTokenOptions options,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    EmailOtpOptions? otpOptions = null)
 {
     public const string ReasonLogout = "logout";
     public const string ReasonLogoutAll = "logout_all";
@@ -82,7 +83,7 @@ public sealed class SessionService(
             return null;
 
         var user = await users.GetByIdAsync(userId, cancellationToken);
-        if (user is null || user.Id != userId || !user.IsActive || user.TokenVersion != version || expiry <= timeProvider.GetUtcNow())
+        if (user is null || user.Id != userId || !user.IsActive || user.TokenVersion != version || expiry <= timeProvider.GetUtcNow() || (otpOptions?.Enabled == true && user.EmailVerifiedAtUtc is null))
             return null;
 
         var access = accessTokens.Issue(user);
@@ -91,7 +92,7 @@ public sealed class SessionService(
             AccessToken = access.AccessToken,
             TokenType = "Bearer",
             ExpiresAtUtc = access.ExpiresAtUtc,
-            User = new UserResponse { Id = user.Id, Email = user.Email, IsActive = user.IsActive, CreatedAtUtc = user.CreatedAtUtc }
+            User = new UserResponse { Id = user.Id, Email = user.Email, IsActive = user.IsActive, CreatedAtUtc = user.CreatedAtUtc, MustChangePassword = user.MustChangePassword }
         }, replacement, expiry);
     }
 

@@ -13,15 +13,18 @@ public sealed class AuthenticationService
     private readonly IUserRepository _users;
     private readonly IPasswordHashService _passwords;
     private readonly IAccessTokenIssuer _tokens;
+    private readonly EmailOtpOptions _otpOptions;
 
     public AuthenticationService(
         IUserRepository users,
         IPasswordHashService passwords,
-        IAccessTokenIssuer tokens)
+        IAccessTokenIssuer tokens,
+        EmailOtpOptions? otpOptions = null)
     {
         _users = users;
         _passwords = passwords;
         _tokens = tokens;
+        _otpOptions = otpOptions ?? new EmailOtpOptions();
     }
 
     public async Task<UserResponse?> RegisterAsync(
@@ -93,7 +96,7 @@ public sealed class AuthenticationService
             request.Password,
             user.PasswordHash);
 
-        if (!passwordValid || !user.IsActive)
+        if (!passwordValid || !user.IsActive || (_otpOptions.Enabled && user.EmailVerifiedAtUtc is null))
             return null;
 
         var token = _tokens.Issue(user);
@@ -114,7 +117,8 @@ public sealed class AuthenticationService
             Id = user.Id,
             Email = user.Email,
             IsActive = user.IsActive,
-            CreatedAtUtc = user.CreatedAtUtc
+            CreatedAtUtc = user.CreatedAtUtc,
+            MustChangePassword = user.MustChangePassword
         };
     }
 }

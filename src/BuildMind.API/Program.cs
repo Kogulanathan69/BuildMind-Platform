@@ -86,6 +86,7 @@ if (m1AuthEnabled)
     // Per-request account-state check (disabled accounts, revoked token versions; fail closed). After the rate limiter,
     // so floods are throttled before they reach the database; before authorization, so revoked sessions never authorize.
     app.UseMiddleware<ActiveSessionMiddleware>();
+    app.UseMiddleware<MustChangePasswordMiddleware>();
     app.UseAuthorization();
 }
 

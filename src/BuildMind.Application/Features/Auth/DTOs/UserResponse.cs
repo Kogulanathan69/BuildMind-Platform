@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace BuildMind.Application.Features.Auth.DTOs;
 
 public sealed class UserResponse
@@ -9,4 +11,7 @@ public sealed class UserResponse
     public bool IsActive { get; init; }
 
     public DateTimeOffset CreatedAtUtc { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool MustChangePassword { get; init; }
 }

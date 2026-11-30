@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using BuildMind.Application.Features.Administration;
+using BuildMind.Application.Features.Generation.Contracts;
 using BuildMind.Application.Features.Planning;
 using BuildMind.Infrastructure.CaptainIntegration;
 using BuildMind.Infrastructure.Persistence.Records;
@@ -72,6 +73,73 @@ public sealed partial class M5CanonicalConfirmationMySqlTests
         Assert.False(await jobs.TryAbandonAsync(job, DateTimeOffset.UtcNow, default));
         Assert.Equal(GenerationJobStatus.Failed, (await jobs.GetAsync(project, job.Id, default))!.Status);
         Assert.Empty(await jobs.GetCandidatesAsync(project, job.Id, default));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task DurableAuthority_RejectsRevocationOrSessionChange_BeforeComputeOrPublish(bool afterAuthorization, bool sessionRevoked)
+    {
+        await using var db = await DisposableMySqlDatabase.CreateAsync();
+        var f = await SeedAsync(db);
+        var confirmation = await Confirm(db, f);
+        var actor = f.Scope.ActorId;
+        var project = f.Scope.ProjectId;
+        var land = PlanningStoresLiveTests.Land(project, actor, 1);
+        await using (var c = Context(db))
+        {
+            var tx = new TransactionRunner(new DbContextTransactionSource(c));
+            Assert.Equal(ProtectedWriteStatus.Written, await new MySqlLandRevisionStore(c, tx).TryAppendAsync(land, null, 1, default));
+        }
+        var id = Guid.NewGuid();
+        var input = new GenerationInputDto
+        {
+            SchemaVersion = GenerationSchemas.Input, ProjectId = project, LandRevisionId = land.Id,
+            RequirementsRevisionId = f.Revision.Id, Land = land.Land,
+            RoomProgram = new RoomProgramDto { Level = 0, CatalogueVersion = GenerationSchemas.RoomCatalogue, Rooms = [] },
+            AdjacencyPreferences = [], RegulatoryEvidence = new RegulatoryEvidenceDto
+            { Status = RegulatoryEvidenceStatuses.Reviewed, RuleSetVersion = "synthetic-v1", Constraints = [], Gaps = [] }, Seed = 1,
+        };
+        var item = new GenerationWorkItem(project, id, actor, 1, input, true, SessionVersion: 1);
+        var job = new GenerationJob(id, project, actor, "m5-durable-" + Guid.NewGuid().ToString("N"), land.Id,
+            f.Revision.Id, GenerationJobStatus.Queued, null, null, null, PlanningSchemas.EvidenceModeSynthetic, 1,
+            DateTimeOffset.UtcNow, null, [], null, JsonSerializer.Serialize(item, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        await using var worker = Context(db);
+        var txs = new TransactionRunner(new DbContextTransactionSource(worker));
+        var user = new TestUser(actor);
+        var authority = new M5RuntimeAuthority(worker, txs, new ProjectAuthorizationReader(worker), user, new RuntimeTestCatalogue());
+        var jobs = new MySqlGenerationJobStore(worker, txs, user, authority);
+        Assert.Equal(ProtectedWriteStatus.Written, await jobs.TryStartAsync(job, 1, default));
+        var claimed = await jobs.ClaimNextQueuedAsync("m5-worker-a", DateTimeOffset.UtcNow, default);
+        Assert.NotNull(claimed);
+        Assert.Equal(id, claimed!.JobId);
+        Assert.Equal(1L, claimed.SessionVersion);
+        await using (var other = Context(db))
+        {
+            var otherStore = new MySqlGenerationJobStore(other, new TransactionRunner(new DbContextTransactionSource(other)));
+            Assert.Null(await otherStore.ClaimNextQueuedAsync("m5-worker-b", DateTimeOffset.UtcNow, default));
+        }
+        job = (await jobs.GetAsync(project, id, default))!;
+        Assert.Equal(GenerationJobStatus.Running, job.Status);
+        if (afterAuthorization)
+            Assert.Equal(ProtectedWriteStatus.Written, await jobs.TryAuthorizeClaimedAsync(job, 1, default));
+        if (sessionRevoked)
+        {
+            await using var c = Context(db);
+            Assert.Equal(1, await c.Set<UserRecord>().Where(u => u.Id == actor).ExecuteUpdateAsync(s => s.SetProperty(u => u.TokenVersion, 2L)));
+        }
+        else
+            Assert.Equal(M5ConfirmationStatus.Revoked, (await Act(db, r => r.RevokeAsync(f.Scope, 1, f.Revision.Id, confirmation, Guid.NewGuid(), default), default)).Status);
+        var rejected = afterAuthorization
+            ? await jobs.TryCompleteAsync(job with { Status = GenerationJobStatus.Succeeded, Outcome = "SUCCESS", CompletedAtUtc = DateTimeOffset.UtcNow }, [], 1, default)
+            : await jobs.TryAuthorizeClaimedAsync(job, 1, default);
+        Assert.NotEqual(ProtectedWriteStatus.Written, rejected);
+        Assert.True(await jobs.TryAbandonAsync(job, DateTimeOffset.UtcNow, default));
+        Assert.False(await jobs.TryAbandonAsync(job, DateTimeOffset.UtcNow, default));
+        Assert.Equal(GenerationJobStatus.Failed, (await jobs.GetAsync(project, id, default))!.Status);
+        Assert.Empty(await jobs.GetCandidatesAsync(project, id, default));
     }
 
     // Actual Program, Kestrel, registration/login JWT, real database and Python over loopback.
@@ -193,6 +261,16 @@ public sealed partial class M5CanonicalConfirmationMySqlTests
                 await Task.Delay(1000, ct);
             }
             Assert.Equal("Succeeded", job.GetProperty("status").GetString());
+            await using (var persisted = Context(db))
+            {
+                var row = await persisted.Set<GenerationJobRecord>().AsNoTracking().SingleAsync(x => x.Id == jobId, ct);
+                Assert.False(string.IsNullOrWhiteSpace(row.ClaimedByInstance));
+                Assert.NotNull(row.ClaimedAtUtc);
+                Assert.False(string.IsNullOrWhiteSpace(row.QueuedWorkJson));
+                var durable = JsonSerializer.Deserialize<GenerationWorkItem>(row.QueuedWorkJson!, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                Assert.NotNull(durable);
+                Assert.True(durable!.SessionVersion is > 0);
+            }
             var candidates = job.GetProperty("candidates"); Assert.Equal(3, candidates.GetArrayLength());
             Assert.Equal(3, candidates.EnumerateArray().Select(x => x.GetProperty("geometryHash").GetString()).Distinct().Count());
             await Expect(outsider, HttpMethod.Get, jobPath, 404);

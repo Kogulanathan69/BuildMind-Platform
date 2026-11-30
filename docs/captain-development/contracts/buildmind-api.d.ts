@@ -2,6 +2,7 @@
 // Do not edit. Bodies not declared in OpenAPI are `unknown`; see FINAL-API-ENDPOINT-INVENTORY.md.
 
 export type AdditionalSpaceInput = { "option"?: (string | null); "otherText"?: (string | null) };
+export type AdminGrantEntitlementRequest = { "planCode"?: (string | null); "remainingReportCredits"?: (number | null); "durationDays"?: (number | null); "reason"?: (string | null) };
 export type AdminProjectDetailDto = { "projectId"?: string; "ownerId"?: string; "name"?: (string | null); "projectType"?: (string | null); "status"?: (string | null); "authorizationVersion"?: number; "createdAtUtc"?: string; "updatedAtUtc"?: (string | null); "surveys"?: number; "landRevisions"?: number; "requirementRevisions"?: number; "generationJobs"?: number; "plans"?: number; "reports"?: number; "architectRequests"?: number };
 export type AiProposalHttpRequest = { "expectedBaseRevisionId"?: (string | null); "instruction"?: (string | null) };
 export type ApplyCandidateHttpRequest = { "acknowledgedWarnings"?: (boolean | null) };
@@ -10,6 +11,7 @@ export type AssistantQuestionHttpRequest = { "question"?: (string | null); "juri
 export type CatalogueImportRequest = { "version"?: (string | null); "provenance"?: (string | null); "document"?: unknown };
 export type CatalogueTransitionRequest = { "expectedRowVersion"?: (number | null); "effectiveFromUtc"?: (string | null) };
 export type ChangePasswordRequest = { "currentPassword"?: (string | null); "newPassword"?: (string | null); "confirmPassword"?: (string | null) };
+export type CheckoutRequest = { "planCode"?: (string | null); "paymentReference"?: (string | null) };
 export type ConfirmPlanHttpRequest = { "revisionId"?: (string | null); "expectedGeometryHash"?: (string | null); "acknowledgedWarnings"?: (boolean | null) };
 export type CoordinatePointDto = { "x": number; "y": number };
 export type CoordinateSystemDto = { "type": (string | null); "unit": (string | null); "origin": CoordinatePointDto; "xDirection": (string | null); "yDirection": (string | null) };
@@ -102,6 +104,7 @@ export type SurveySummaryDto = { "surveyId"?: string; "originalFileName"?: (stri
 export type TransferProjectOwnershipHttpRequest = { "newOwnerId"?: (string | null); "revision"?: (number | null) };
 export type UpdateProfileRequest = { "fullName": (string | null); "phoneNumber"?: (string | null) };
 export type UpdateProjectRequest = { "name"?: (string | null); "projectType"?: (string | null); "locationReference"?: (string | null); "revision": number };
+export type UserEntitlementView = { "entitlementId"?: (string | null); "userId"?: string; "planCode"?: (string | null); "status"?: (string | null); "remainingReportCredits"?: (number | null); "unlimited"?: boolean; "validFromUtc"?: (string | null); "expiresAtUtc"?: (string | null); "paymentReference"?: (string | null); "enforcingReportDownloadGate"?: boolean };
 export type VerificationCodeRequest = { "code"?: (string | null) };
 export type VerificationRequest = { "status"?: (string | null); "reference"?: (string | null); "expectedRowVersion"?: (number | null) };
 export type VerifyCandidateHttpRequest = { "expectedRowVersion"?: (number | null); "reviewReference"?: (string | null); "note"?: (string | null) };
@@ -155,12 +158,14 @@ export interface ApiOperations {
   "GET /api/v1/admin/staff": { path: {}; query: { "page"?: number; "pageSize"?: number; "search"?: string; "status"?: string; "sort"?: string }; body: never; response: { "items": Array<{ "userId": string; "email": string; "fullName": string; "isActive": boolean; "modules": Array<string>; "scopeVersion": number; "createdAtUtc": string }>; "page": number; "pageSize": number; "total": number } };
   "POST /api/v1/admin/staff": { path: {}; query: {}; body: InviteStaffRequest; response: unknown | { "userId": string; "invitationSent": boolean; "invitationExpiresAtUtc": string } };
   "PUT /api/v1/admin/staff/{userId}/modules": { path: { "userId": string }; query: {}; body: ModulesRequest; response: { "userId": string; "email": string; "fullName": string; "isActive": boolean; "modules": Array<string>; "scopeVersion": number; "createdAtUtc": string } };
+  "POST /api/v1/admin/staff/{userId}/temporary-password": { path: { "userId": string }; query: {}; body: never; response: unknown };
   "GET /api/v1/admin/system/dependencies": { path: {}; query: {}; body: never; response: DependencyReportDto };
   "GET /api/v1/admin/system/workers": { path: {}; query: {}; body: never; response: WorkerStatusListDto };
   "GET /api/v1/admin/tasks": { path: {}; query: { "page"?: number; "pageSize"?: number; "status"?: string; "sort"?: string }; body: never; response: unknown };
   "POST /api/v1/admin/tasks": { path: {}; query: {}; body: CreateTaskRequest; response: unknown | { "taskId": string; "title": string; "description": (unknown | null); "module": string; "projectId": string; "assignedTo": string; "createdBy": string; "status": string; "version": number; "createdAtUtc": string; "updatedAtUtc": string } };
   "GET /api/v1/admin/tasks/{taskId}": { path: { "taskId": string }; query: {}; body: never; response: { "task": { "taskId": string; "title": string; "description": (unknown | null); "module": string; "projectId": string; "assignedTo": string; "createdBy": string; "status": string; "version": number; "createdAtUtc": string; "updatedAtUtc": string }; "notes": Array<{ "noteId": string; "taskId": string; "authorId": string; "kind": string; "body": string; "createdAtUtc": string }> } };
   "POST /api/v1/admin/tasks/{taskId}/status": { path: { "taskId": string }; query: {}; body: MoveTaskRequest; response: unknown };
+  "POST /api/v1/admin/users/{userId}/entitlements": { path: { "userId": string }; query: {}; body: AdminGrantEntitlementRequest; response: UserEntitlementView };
   "GET /api/v1/architect/dashboard": { path: {}; query: {}; body: never; response: unknown };
   "GET /api/v1/architect/requests": { path: {}; query: {}; body: never; response: { "requests": Array<{ "requestId": string; "projectId": string; "requestStatus": string; "reportId": string; "requestedAtUtc": string; "decision": (unknown | null); "decisionNote": (unknown | null); "respondedAtUtc": (unknown | null) }> } };
   "GET /api/v1/architect/requests/{requestId}": { path: { "requestId": string }; query: {}; body: never; response: unknown };
@@ -270,10 +275,13 @@ export interface ApiOperations {
   "POST /api/v1/staff/tasks/{taskId}/notes": { path: { "taskId": string }; query: {}; body: NoteRequest; response: unknown };
   "POST /api/v1/staff/tasks/{taskId}/project-review": { path: { "taskId": string }; query: {}; body: PurposeRequest; response: { "projectId": string; "name": string; "status": string; "createdAtUtc": string; "surveys": Array<unknown>; "hasLand": boolean; "hasRequirements": boolean; "planCount": number; "reportCount": number } };
   "POST /api/v1/staff/tasks/{taskId}/status": { path: { "taskId": string }; query: {}; body: MoveTaskRequest; response: { "taskId": string; "title": string; "description": (unknown | null); "module": string; "projectId": string; "assignedTo": string; "createdBy": string; "status": string; "version": number; "createdAtUtc": string; "updatedAtUtc": string } };
+  "POST /api/v1/subscriptions/checkout": { path: {}; query: {}; body: CheckoutRequest; response: UserEntitlementView };
+  "GET /api/v1/subscriptions/plans": { path: {}; query: {}; body: never; response: unknown };
   "GET /api/v1/users/me": { path: {}; query: {}; body: never; response: { "createdAtUtc": string; "email": string; "fullName": (unknown | null); "id": string; "isActive": boolean; "phoneNumber": (unknown | null) } };
   "PUT /api/v1/users/me": { path: {}; query: {}; body: UpdateProfileRequest; response: unknown };
   "POST /api/v1/users/me/email-verification": { path: {}; query: {}; body: never; response: void };
   "POST /api/v1/users/me/email-verification/confirm": { path: {}; query: {}; body: VerificationCodeRequest; response: void };
+  "GET /api/v1/users/me/entitlement": { path: {}; query: {}; body: never; response: UserEntitlementView };
   "GET /api/v1/users/me/notification-preferences": { path: {}; query: {}; body: never; response: unknown };
   "PUT /api/v1/users/me/notification-preferences": { path: {}; query: {}; body: PreferencesRequest; response: unknown };
   "POST /api/v1/users/me/password": { path: {}; query: {}; body: ChangePasswordRequest; response: void };

@@ -42,6 +42,7 @@ public sealed class AdministrationEndpointModule : IApiEndpointModule
         admin.MapPost("/accounts/{userId}/invitation", ResendInvitationAsync);
         admin.MapGet("/staff", ListStaffAsync);
         admin.MapPost("/staff", InviteStaffAsync).Accepts<InviteStaffRequest>("application/json").Produces(201);
+        admin.MapPost("/staff/{userId}/temporary-password", IssueStaffTemporaryPasswordAsync).Produces(200);
         admin.MapPut("/staff/{userId}/modules", SetModulesAsync).Accepts<ModulesRequest>("application/json").Produces(200);
         admin.MapGet("/proposals", AdminProposalsAsync);
         admin.MapPost("/proposals/{proposalId}/approve", (string proposalId, HttpContext c, ICurrentUser u, IPrincipalDirectory d,
@@ -234,6 +235,14 @@ public sealed class AdministrationEndpointModule : IApiEndpointModule
             if (body.Failure is not null) return body.Failure;
             if (body.Value!.ExpectedScopeVersion is not { } version) return P.Invalid("expectedScopeVersion");
             return Map(await s.SetStaffModulesAsync(p.UserId, id, body.Value.Modules ?? [], version, t), x => x);
+        });
+
+    private static Task<IResult> IssueStaffTemporaryPasswordAsync(string userId, HttpContext c, ICurrentUser u, IPrincipalDirectory d,
+        StaffInvitationService invitations, CancellationToken t) =>
+        AsAdmin(c, u, d, t, async p =>
+        {
+            if (!P.TryId(userId, out var id)) return P.Invalid("userId");
+            return Map(await invitations.IssueTemporaryPasswordAsync(p.UserId, id, t), x => x);
         });
 
     private static Task<IResult> AdminProposalsAsync(HttpContext c, ICurrentUser u, IPrincipalDirectory d, IAdministrationStore s,

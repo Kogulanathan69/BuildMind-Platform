@@ -69,6 +69,8 @@ public sealed class PersistenceRegistrationTests
         ("20261129075518_AddRegulationRuleCandidates", ["regulation_extraction_jobs", "regulation_rule_candidates"],
             ["fk_regulation_extraction_jobs_users_requested_by", "fk_regulation_rule_candidates_job", "fk_regulation_rule_candidates_users_reviewed_by"]),
         ("20261129094444_AddM5ReconciledRequirementConfirmation", ["requirement_confirmations"], ["fk_requirement_confirmations_confirmed_actor_id", "fk_requirement_confirmations_project_id_revision_id", "fk_requirement_confirmations_revoked_actor_id"]),
+        ("20261129152242_AddEmailOtpVerification", ["email_otp_challenges"], ["fk_email_otp_users_user_id"]),
+        ("20261129181904_AddDurableJobsMustChangePasswordAndEntitlements", ["subscription_entitlements"], ["fk_subscription_entitlements_users_user_id"]),
     ];
 
     internal static readonly string[] ApprovedTables =

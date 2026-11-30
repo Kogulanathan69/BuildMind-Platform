@@ -407,6 +407,35 @@ internal sealed partial class MySqlAdministrationStore(
         }, token);
     }
 
+    public Task<AdminResult<bool>> SetStaffTemporaryPasswordAsync(Guid actor, Guid targetUserId, string temporaryPasswordHash, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(temporaryPasswordHash))
+            return Task.FromResult(Fail<bool>(AdminStatus.ValidationFailed, "PASSWORD_INVALID"));
+        return WriteAsync(async inner =>
+        {
+            if ((await SessionSql.LockUserAsync(context, targetUserId, inner).ConfigureAwait(false)).Count == 0)
+                return Fail<bool>(AdminStatus.NotFound, "NOT_FOUND");
+            var isStaff = await context.Set<PrincipalRoleRecord>()
+                .AnyAsync(r => r.UserId == targetUserId && r.Role == PrincipalRoles.Staff && r.IsActive, inner)
+                .ConfigureAwait(false);
+            if (!isStaff) return Fail<bool>(AdminStatus.NotFound, "NOT_FOUND");
+            var now = Now();
+            var updated = await context.Set<UserRecord>()
+                .Where(u => u.Id == targetUserId && u.IsActive)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(u => u.PasswordHash, temporaryPasswordHash)
+                    .SetProperty(u => u.MustChangePassword, true)
+                    .SetProperty(u => u.TokenVersion, u => u.TokenVersion + 1), inner)
+                .ConfigureAwait(false);
+            if (updated != 1) return Fail<bool>(AdminStatus.Conflict, "ACCOUNT_SUSPENDED");
+            await RevokeSessionsAsync(targetUserId, now, "temporary_password_issued", inner).ConfigureAwait(false);
+            SecurityEvents.Add(context, targetUserId, "TEMPORARY_PASSWORD_ISSUED", null, now);
+            await AdminAudit.AppendAsync(context, actor, "STAFF_TEMPORARY_PASSWORD_ISSUED", "USER", targetUserId.ToString("D"), null,
+                new { mustChangePassword = true }, now, inner).ConfigureAwait(false);
+            return AdminResult<bool>.Ok(true);
+        }, token);
+    }
+
     // ---------------------------------------------------------------- proposals
 
     private IProposalApplier? Applier(string? targetType) => appliers.FirstOrDefault(a => a.TargetType == targetType);

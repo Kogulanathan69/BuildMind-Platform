@@ -22,6 +22,10 @@ public sealed class User
     /// </summary>
     public long TokenVersion { get; private set; } = 1;
 
+    public DateTimeOffset? EmailVerifiedAtUtc { get; private set; }
+
+    public bool MustChangePassword { get; private set; }
+
     public DateTimeOffset CreatedAtUtc { get; init; }
         = DateTimeOffset.UtcNow;
 
@@ -34,7 +38,9 @@ public sealed class User
         string? phoneNumber,
         bool isActive,
         DateTimeOffset createdAtUtc,
-        long tokenVersion = 1)
+        long tokenVersion = 1,
+        DateTimeOffset? emailVerifiedAtUtc = null,
+        bool mustChangePassword = false)
     {
         if (id == Guid.Empty)
             throw new ArgumentException(
@@ -54,7 +60,9 @@ public sealed class User
             PhoneNumber = phoneNumber,
             IsActive = isActive,
             CreatedAtUtc = createdAtUtc,
-            TokenVersion = tokenVersion
+            TokenVersion = tokenVersion,
+            EmailVerifiedAtUtc = emailVerifiedAtUtc,
+            MustChangePassword = mustChangePassword
         };
     }
 }

@@ -94,13 +94,26 @@ public sealed class DeliverablesEndpointModule : IApiEndpointModule
         if (!Id(projectId, out var project) || !Id(reportId, out var report)) return Invalid("id");
         if (user.UserId is not { } actor) return Problem(401, "UNAUTHENTICATED");
         var result = await reader.DownloadAsync(actor, project, report, token);
-        return result.Outcome switch
+        if (result.Outcome != ReportAccessOutcome.Available)
         {
-            ReportAccessOutcome.Available => Results.File(result.Bytes!, result.ContentType, result.FileName),
-            ReportAccessOutcome.Hidden => Problem(404, "NOT_FOUND"),
-            ReportAccessOutcome.NotReady => Problem(409, "REPORT_NOT_READY"),
-            _ => Problem(503, "DEPENDENCY_UNAVAILABLE"),
-        };
+            return result.Outcome switch
+            {
+                ReportAccessOutcome.Hidden => Problem(404, "NOT_FOUND"),
+                ReportAccessOutcome.NotReady => Problem(409, "REPORT_NOT_READY"),
+                _ => Problem(503, "DEPENDENCY_UNAVAILABLE"),
+            };
+        }
+
+        if (context.RequestServices?.GetService<EntitlementService>() is { } entitlements)
+        {
+            var gate = await entitlements.AuthorizeReportDownloadAsync(actor, report, token).ConfigureAwait(false);
+            if (gate == EntitlementActionStatus.PaymentRequired)
+                return Problem(402, "ENTITLEMENT_REQUIRED");
+            if (gate != EntitlementActionStatus.Success)
+                return Problem(401, "UNAUTHENTICATED");
+        }
+
+        return Results.File(result.Bytes!, result.ContentType, result.FileName);
     }
 
     private static async Task<IResult> CreateRequestAsync(string projectId, HttpContext context, ICurrentUser user,

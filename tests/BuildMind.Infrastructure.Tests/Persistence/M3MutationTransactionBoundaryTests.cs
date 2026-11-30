@@ -58,6 +58,58 @@ public sealed class M3MutationTransactionBoundaryTests
         Assert.Equal(0, source.Begins);
     }
 
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(-1L)]
+    public void Terminal_invalid_session_never_starts_transaction(long version)
+    {
+        using var context = NewContext();
+        var source = new NoTransactionSource();
+        var boundary = new M3MutationTransactionBoundary(context, new TransactionRunner(source));
+        Assert.Throws<M3MutationAuthorizationDeniedException>((Action)(() =>
+        {
+            _ = boundary.ExecuteCandidateTerminalAsync(Scope(), version, _ => Task.FromResult(1), CancellationToken.None);
+        }));
+        Assert.Equal(0, source.Begins);
+    }
+
+    [Fact]
+    public async Task Terminal_cancelled_request_never_starts_transaction()
+    {
+        using var context = NewContext();
+        var source = new NoTransactionSource();
+        var boundary = new M3MutationTransactionBoundary(context, new TransactionRunner(source));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            boundary.ExecuteCandidateTerminalAsync(Scope(), 1, _ => Task.FromResult(1), new CancellationToken(true)));
+        Assert.Equal(0, source.Begins);
+    }
+
+    [Fact]
+    public void Terminal_missing_scope_never_starts_transaction()
+    {
+        using var context = NewContext();
+        var source = new NoTransactionSource();
+        var boundary = new M3MutationTransactionBoundary(context, new TransactionRunner(source));
+        Assert.Throws<ArgumentNullException>((Action)(() =>
+        {
+            _ = boundary.ExecuteCandidateTerminalAsync<int>(null!, 1, _ => Task.FromResult(1), CancellationToken.None);
+        }));
+        Assert.Equal(0, source.Begins);
+    }
+
+    [Fact]
+    public void Terminal_missing_operation_never_starts_transaction()
+    {
+        using var context = NewContext();
+        var source = new NoTransactionSource();
+        var boundary = new M3MutationTransactionBoundary(context, new TransactionRunner(source));
+        Assert.Throws<ArgumentNullException>((Action)(() =>
+        {
+            _ = boundary.ExecuteCandidateTerminalAsync<int>(Scope(), 1, null!, CancellationToken.None);
+        }));
+        Assert.Equal(0, source.Begins);
+    }
+
     private static BuildMindDbContext NewContext() =>
         new(new DbContextOptionsBuilder<BuildMindDbContext>().Options);
 

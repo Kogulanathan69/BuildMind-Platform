@@ -22,6 +22,9 @@ internal sealed class GenerationJobRecord
     public DateTimeOffset? CompletedAtUtc { get; set; }
     public required string DiagnosticsJson { get; set; }
     public string? EvidencePackId { get; init; }
+    public string? QueuedWorkJson { get; set; }
+    public string? ClaimedByInstance { get; set; }
+    public DateTimeOffset? ClaimedAtUtc { get; set; }
 }
 
 internal sealed class GenerationCandidateRecord

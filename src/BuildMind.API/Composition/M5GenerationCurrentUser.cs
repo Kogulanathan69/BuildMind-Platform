@@ -5,7 +5,7 @@ using BuildMind.Application.Features.Planning;
 
 namespace BuildMind.API.Composition;
 
-// Per-DI-scope identity for the in-memory, server-issued queue. No AsyncLocal, no request-header override,
+// Per-DI-scope identity for server-issued durable work. No AsyncLocal, no request-header override,
 // no elevated roles, no persisted credentials. The DB session/account and project version are rechecked on writes.
 internal sealed class M5GenerationCurrentUser(IHttpContextAccessor accessor) : ICurrentUser
 {

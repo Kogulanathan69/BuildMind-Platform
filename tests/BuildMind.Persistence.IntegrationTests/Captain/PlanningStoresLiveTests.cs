@@ -79,6 +79,93 @@ public sealed class PlanningStoresLiveTests
     }
 
     [Fact]
+    public async Task G03_queued_job_can_be_claimed_only_once()
+    {
+        await using var db = await SchemaAsync();
+        var (owner, project) = await SeedAsync(db);
+
+        await using var context = Context(db);
+        var land = Land(project, owner, 1);
+        var landStore = new MySqlLandRevisionStore(context, Transactions(context));
+        Assert.Equal(ProtectedWriteStatus.Written,
+            await landStore.TryAppendAsync(land, null, 1, default));
+
+        var jobs = new MySqlGenerationJobStore(context, Transactions(context));
+        var queued = Job(project, owner, land.Id, "key-queued-0001")
+            with { Status = GenerationJobStatus.Queued };
+
+        Assert.Equal(ProtectedWriteStatus.Written,
+            await jobs.TryStartAsync(queued, 1, default));
+
+        Assert.Equal(ProtectedWriteStatus.Written,
+            await jobs.TryMarkRunningAsync(project, queued.Id, owner, 1, default));
+
+        Assert.Equal(GenerationJobStatus.Running,
+            (await jobs.GetAsync(project, queued.Id, default))!.Status);
+
+        Assert.Equal(ProtectedWriteStatus.Conflict,
+            await jobs.TryMarkRunningAsync(project, queued.Id, owner, 1, default));
+
+        var completed = queued with
+        {
+            Status = GenerationJobStatus.Failed,
+            Outcome = "UNAVAILABLE",
+            CompletedAtUtc = Now
+        };
+
+        Assert.Equal(ProtectedWriteStatus.Written,
+            await jobs.TryCompleteAsync(completed, [], 1, default));
+
+        Assert.Equal(ProtectedWriteStatus.Conflict,
+            await jobs.TryMarkRunningAsync(project, queued.Id, owner, 1, default));
+
+        Assert.Equal(GenerationJobStatus.Failed,
+            (await jobs.GetAsync(project, queued.Id, default))!.Status);
+    }
+
+    [Fact]
+    public async Task G04_two_workers_cannot_claim_same_queued_job()
+    {
+        await using var db = await SchemaAsync();
+        var (owner, project) = await SeedAsync(db);
+
+        await using (var setup = Context(db))
+        {
+            var land = Land(project, owner, 1);
+            var landStore = new MySqlLandRevisionStore(setup, Transactions(setup));
+            Assert.Equal(ProtectedWriteStatus.Written,
+                await landStore.TryAppendAsync(land, null, 1, default));
+
+            var queued = Job(project, owner, land.Id, "key-queued-0004")
+                with { Status = GenerationJobStatus.Queued };
+
+            var store = new MySqlGenerationJobStore(setup, Transactions(setup));
+            Assert.Equal(ProtectedWriteStatus.Written,
+                await store.TryStartAsync(queued, 1, default));
+
+            await using var workerA = Context(db);
+            await using var workerB = Context(db);
+
+            var first = new MySqlGenerationJobStore(workerA, Transactions(workerA))
+                .TryMarkRunningAsync(project, queued.Id, owner, 1, default);
+
+            var second = new MySqlGenerationJobStore(workerB, Transactions(workerB))
+                .TryMarkRunningAsync(project, queued.Id, owner, 1, default);
+
+            var results = await Task.WhenAll(first, second);
+
+            Assert.Single(results, x => x == ProtectedWriteStatus.Written);
+            Assert.Single(results, x => x == ProtectedWriteStatus.Conflict);
+
+            await using var verify = Context(db);
+            var job = await new MySqlGenerationJobStore(verify, Transactions(verify))
+                .GetAsync(project, queued.Id, default);
+
+            Assert.Equal(GenerationJobStatus.Running, job!.Status);
+        }
+    }
+
+    [Fact]
     public async Task P01_plan_creation_writes_plan_revision_and_evidence_once()
     {
         await using var db = await SchemaAsync();

@@ -135,6 +135,8 @@ public sealed class UserRepository : IUserRepository
             record.PhoneNumber,
             record.IsActive,
             record.CreatedAtUtc,
-            record.TokenVersion);
+            record.TokenVersion,
+            record.EmailVerifiedAtUtc,
+            record.MustChangePassword);
     }
 }

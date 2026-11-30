@@ -24,10 +24,10 @@ public sealed class RequirementMutationMigrationLiveTests
             "20261126173737_AddRequirementMutationReceipts";
 
         const string previousHead =
-            "20261129075518_AddRegulationRuleCandidates";
+            "20261129152242_AddEmailOtpVerification";
 
         const string currentHead =
-            "20261129094444_AddM5ReconciledRequirementConfirmation";
+            "20261129181904_AddDurableJobsMustChangePasswordAndEntitlements";
 
         await using var db = await SchemaAsync();
 
@@ -96,9 +96,9 @@ public sealed class RequirementMutationMigrationLiveTests
             migrationHistory = (await observer.Database
                 .GetAppliedMigrationsAsync()).ToArray();
 
-            Assert.Equal(23, migrationHistory.Length);
-            Assert.Equal(previous, migrationHistory[^7]);
-            Assert.Equal(latest, migrationHistory[^6]);
+            Assert.Equal(25, migrationHistory.Length);
+            Assert.Equal(previous, migrationHistory[^9]);
+            Assert.Equal(latest, migrationHistory[^8]);
             Assert.Equal(previousHead, migrationHistory[^2]);
             Assert.Equal(currentHead, migrationHistory[^1]);
 
@@ -122,7 +122,7 @@ public sealed class RequirementMutationMigrationLiveTests
             await rollback.GetService<IMigrator>()
                 .MigrateAsync(previous);
 
-            Assert.Equal(migrationHistory[..^6],
+            Assert.Equal(migrationHistory[..^8],
                 await rollback.Database.GetAppliedMigrationsAsync());
 
             var receiptTableCount = await rollback.Database

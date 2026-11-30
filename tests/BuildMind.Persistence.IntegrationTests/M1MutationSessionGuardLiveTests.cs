@@ -1,4 +1,5 @@
 using BuildMind.Application.Abstractions;
+using BuildMind.Application.Features.Auth.Services;
 using BuildMind.Application.Features.PlanEditor.Integration;
 using BuildMind.Domain.Entities;
 using BuildMind.Infrastructure.Persistence;
@@ -62,6 +63,23 @@ public sealed class M1MutationSessionGuardLiveTests
             var guard = new M1MutationSessionGuard(context);
             Assert.False(await guard.LockAndCheckAsync(id, 1, default));
             Assert.True(await guard.LockAndCheckAsync(id, 2, default));
+            await tx.CommitAsync();
+        }
+
+        await using (var tx = await context.Database.BeginTransactionAsync())
+        {
+            var otpGuard = new M1MutationSessionGuard(context, new EmailOtpOptions { Enabled = true });
+            Assert.False(await otpGuard.LockAndCheckAsync(id, 2, default));
+            await tx.CommitAsync();
+        }
+
+        await context.Set<UserRecord>().Where(u => u.Id == id)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.EmailVerifiedAtUtc, DateTimeOffset.UtcNow));
+
+        await using (var tx = await context.Database.BeginTransactionAsync())
+        {
+            var otpGuard = new M1MutationSessionGuard(context, new EmailOtpOptions { Enabled = true });
+            Assert.True(await otpGuard.LockAndCheckAsync(id, 2, default));
             await tx.CommitAsync();
         }
     }

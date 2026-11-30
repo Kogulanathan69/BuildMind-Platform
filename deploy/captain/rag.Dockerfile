@@ -12,6 +12,7 @@ COPY rag-service/requirements.txt deploy/captain/rag.constraints.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -c rag.constraints.txt
 COPY rag-service/app ./app
 COPY rag-service/regulation_retrieval ./regulation_retrieval
+COPY rag-service/regulation_extraction ./regulation_extraction
 COPY rag-service/contract ./contract
 USER bmrag
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \

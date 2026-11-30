@@ -208,16 +208,29 @@ public sealed class SessionServiceTests
         Assert.Equal(fx.User.TokenVersion, fx.Tokens.IssuedVersion);
     }
 
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, true)]
+    public async Task OtpVerificationPolicyControlsRefresh(bool enabled, bool verified, bool expected)
+    {
+        var fx = new Fixture(enabled: true, otpEnabled: enabled, verified: verified);
+        fx.Refresh.NextResult = new(RefreshRotationStatus.Rotated, fx.User.Id, Now.AddDays(7), fx.User.TokenVersion);
+        var result = await fx.Service.RefreshAsync(RefreshTokenCodec.Generate(), default);
+        Assert.Equal(expected, result is not null);
+        Assert.Equal(expected ? 1 : 0, fx.Tokens.Issued);
+    }
+
     private sealed class Fixture
     {
-        public Fixture(bool enabled, bool active = true)
+        public Fixture(bool enabled, bool active = true, bool otpEnabled = false, bool verified = true)
         {
             User = global::BuildMind.Domain.Entities.User.Restore(Guid.NewGuid(), "dana@example.invalid", "DANA@EXAMPLE.INVALID",
-                "hash:" + Password, null, null, active, Now, 7);
+                "hash:" + Password, null, null, active, Now, 7, verified ? Now : null);
             Users = new Users(User);
             Service = new SessionService(
-                new AuthenticationService(Users, new Passwords(), Tokens),
-                Users, Tokens, Refresh, Sessions, new RefreshTokenOptions { Enabled = enabled }, new FixedTime());
+                new AuthenticationService(Users, new Passwords(), Tokens, new EmailOtpOptions { Enabled = otpEnabled }),
+                Users, Tokens, Refresh, Sessions, new RefreshTokenOptions { Enabled = enabled }, new FixedTime(), new EmailOtpOptions { Enabled = otpEnabled });
         }
 
         public User User { get; }

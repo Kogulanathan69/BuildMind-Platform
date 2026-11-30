@@ -507,9 +507,18 @@ public sealed partial class GenerationService
 
         var mode = evidence.Mode(policy);
         var initialStatus = command.Async && queue is not null ? GenerationJobStatus.Queued : GenerationJobStatus.Running;
-        var startedJob = new GenerationJob(Guid.NewGuid(), projectId, actor, key, land.Id, requirement.Id,
+        var jobId = Guid.NewGuid();
+        var workItem = initialStatus == GenerationJobStatus.Queued
+            ? new GenerationWorkItem(projectId, jobId, actor, version, input,
+                mode == PlanningSchemas.EvidenceModeSynthetic, resolved?.Constraints, access.SessionVersion)
+            : null;
+        var workJson = workItem is null
+            ? null
+            : System.Text.Json.JsonSerializer.Serialize(workItem,
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var startedJob = new GenerationJob(jobId, projectId, actor, key, land.Id, requirement.Id,
             initialStatus, null, null, null, mode, seed, PlanningClock.Now(time), null, [],
-            regulatory.EvidencePackId ?? resolved?.RuleSetVersion);
+            regulatory.EvidencePackId ?? resolved?.RuleSetVersion, workJson);
         switch (await jobs.TryStartAsync(startedJob, version, token).ConfigureAwait(false))
         {
             case ProtectedWriteStatus.Denied: return new(PlanningStatus.NotFound);
@@ -520,17 +529,17 @@ public sealed partial class GenerationService
 
         if (initialStatus == GenerationJobStatus.Queued)
         {
-            try
+            try { queue!.Enqueue(workItem!); }
+            catch (InvalidOperationException) when (jobs.SupportsDurableQueue)
             {
-                queue!.Enqueue(new GenerationWorkItem(projectId, startedJob.Id, actor, version, input,
-                    mode == PlanningSchemas.EvidenceModeSynthetic, resolved?.Constraints, access.SessionVersion));
+                // The committed DB work is authoritative. A full wake-up channel does not cancel it.
             }
             catch (InvalidOperationException)
             {
                 await jobs.TryAbandonAsync(startedJob, PlanningClock.Now(time), CancellationToken.None).ConfigureAwait(false);
                 return new(PlanningStatus.DependencyUnavailable, Code: "GENERATION_QUEUE_UNAVAILABLE");
             }
-            return PlanningResult<GenerationJobView>.Ok(new(startedJob, []));
+            return PlanningResult<GenerationJobView>.Ok(new(startedJob with { QueuedWorkJson = null }, []));
         }
 
         return await ExecuteAndCompleteJobAsync(startedJob, version, input, mode == PlanningSchemas.EvidenceModeSynthetic,
@@ -584,6 +593,30 @@ public sealed partial class GenerationService
 
         var running = existing with { Status = GenerationJobStatus.Running };
         return await ExecuteAndCompleteJobAsync(running, work.AuthorizationVersion, work.Input, work.SyntheticReviewedSetbacks,
+                work.ApplicableConstraints, token)
+            .ConfigureAwait(false);
+    }
+
+    public async Task<PlanningResult<GenerationJobView>> ExecuteClaimedAsync(GenerationWorkItem work, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        var existing = await jobs.GetAsync(work.ProjectId, work.JobId, token).ConfigureAwait(false);
+        if (existing is null) return new(PlanningStatus.NotFound);
+        if (existing.Status != GenerationJobStatus.Running)
+            return new(PlanningStatus.Conflict, new(existing, await jobs.GetCandidatesAsync(work.ProjectId, work.JobId, token).ConfigureAwait(false)));
+        if (existing.RequestedBy != work.ActorId || existing.ProjectId != work.ProjectId
+            || existing.Id != work.JobId || work.Input.ProjectId != existing.ProjectId
+            || work.Input.LandRevisionId != existing.LandRevisionId
+            || work.Input.RequirementsRevisionId != existing.RequirementsRevisionId
+            || work.Input.Seed != existing.Seed || work.SyntheticReviewedSetbacks != (existing.EvidenceMode == PlanningSchemas.EvidenceModeSynthetic))
+            return new(PlanningStatus.Conflict, Code: "QUEUED_INPUT_MISMATCH");
+        if (await jobs.TryAuthorizeClaimedAsync(existing, work.AuthorizationVersion, token).ConfigureAwait(false) != ProtectedWriteStatus.Written)
+        {
+            await jobs.TryAbandonAsync(existing, PlanningClock.Now(time), CancellationToken.None).ConfigureAwait(false);
+            return new(PlanningStatus.Conflict, Code: "GENERATION_AUTHORITY_REVOKED");
+        }
+
+        return await ExecuteAndCompleteJobAsync(existing, work.AuthorizationVersion, work.Input, work.SyntheticReviewedSetbacks,
                 work.ApplicableConstraints, token)
             .ConfigureAwait(false);
     }

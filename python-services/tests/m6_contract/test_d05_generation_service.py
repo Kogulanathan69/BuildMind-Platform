@@ -27,7 +27,7 @@ app = create_app(auth=InternalAuth((), required=False))
 FIXTURE = Path(__file__).parent / "fixtures" / "generation-input.v0.1-draft.json"
 REVIEWER = "20000000-0000-4000-8000-000000000001"
 SECOND_SLOT = "10000000-0000-4000-8000-000000000005"
-TEST_INTERNAL_TOKEN = "m6-d05-internal-test-token"
+TEST_INTERNAL_TOKEN = "m6-d05-internal-test-token-for-ci-2026"
 
 
 @pytest.fixture(autouse=True)
@@ -310,8 +310,8 @@ def test_http_generate_fails_closed_when_token_is_unconfigured(monkeypatch):
     response = TestClient(app).post(
         "/plans/generate", json=_valid_payload(), headers={AUTH_HEADER: TEST_INTERNAL_TOKEN}
     )
-    assert response.status_code == 401
-    assert response.json() == {"code": "UNAUTHENTICATED"}
+    assert response.status_code == 503
+    assert response.json() == {"code": "AUTH_NOT_CONFIGURED"}
 
 
 def test_http_generate_enforces_internal_token_when_configured(monkeypatch):
@@ -344,3 +344,40 @@ def test_http_generate_sanitizes_internal_exception(monkeypatch):
     assert response.status_code == 500
     assert response.json() == {"code": "INTERNAL_ERROR"}
     assert "secret-internal-host" not in response.text
+
+
+def test_http_generate_uses_captain_canonical_credentials(monkeypatch):
+    """Production-style app + one canonical token; no D05-specific secret needed."""
+    monkeypatch.setenv(TOKENS_ENV_VAR, TEST_INTERNAL_TOKEN)
+    from app.internal.auth import InternalAuth
+    protected_app = create_app(auth=InternalAuth.from_environment())
+    c = TestClient(protected_app)
+    assert c.post("/plans/generate", json=_valid_payload()).status_code == 401
+    response = c.post("/plans/generate", json=_valid_payload(), headers={AUTH_HEADER: TEST_INTERNAL_TOKEN})
+    assert response.status_code == 200
+    assert response.json()["outcome"] == "SUCCESS"
+    assert c.post("/internal/v1/generation/run", json={}, headers={AUTH_HEADER: TEST_INTERNAL_TOKEN}).status_code == 422
+
+
+def test_http_generate_honors_captain_token_file(monkeypatch, tmp_path):
+    """Container-secret-file configuration works without a second token variable."""
+    secret = tmp_path / "python-token"
+    secret.write_text(TEST_INTERNAL_TOKEN + "\n", encoding="ascii")
+    monkeypatch.delenv(TOKENS_ENV_VAR, raising=False)
+    monkeypatch.setenv(TOKENS_ENV_VAR + "_FILE", str(secret))
+    protected_app = create_app(auth=InternalAuth.from_environment())
+    response = TestClient(protected_app).post(
+        "/plans/generate", json=_valid_payload(), headers={AUTH_HEADER: TEST_INTERNAL_TOKEN}
+    )
+    assert response.status_code == 200
+
+
+def test_legacy_d05_secret_does_not_override_canonical_auth(monkeypatch):
+    """The removed D05-only setting must never unlock the protected route."""
+    monkeypatch.delenv(TOKENS_ENV_VAR, raising=False)
+    monkeypatch.setenv("BUILDMIND_PYTHON_INTERNAL_TOKENS", TEST_INTERNAL_TOKEN)
+    response = TestClient(app).post(
+        "/plans/generate", json=_valid_payload(), headers={AUTH_HEADER: TEST_INTERNAL_TOKEN}
+    )
+    assert response.status_code == 503
+    assert response.json() == {"code": "AUTH_NOT_CONFIGURED"}

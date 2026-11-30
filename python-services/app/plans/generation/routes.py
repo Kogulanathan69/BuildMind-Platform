@@ -1,12 +1,10 @@
 """Internal M6 plan generation FastAPI router."""
 
-import hmac
-import os
-
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
+from app.internal.auth import AUTH_HEADER, TOKENS_VARIABLE, InternalAuth
 from app.plans.generation.contracts import GenerationInput
 from app.plans.generation.service import generate_plans
 from app.validation.boundary import (
@@ -15,8 +13,8 @@ from app.validation.boundary import (
     parse_contract_json,
 )
 
-AUTH_HEADER = "X-BuildMind-Internal-Token"
-TOKENS_ENV_VAR = "BUILDMIND_PYTHON_INTERNAL_TOKENS"
+# Same canonical auth configuration as Captain /internal/* routes.
+TOKENS_ENV_VAR = TOKENS_VARIABLE
 MAX_BODY_BYTES = 1_048_576
 
 router = APIRouter(prefix="/plans", tags=["Plans"])
@@ -29,29 +27,33 @@ def _problem(status: int, code: str, errors: list[dict[str, str]] | None = None)
     return JSONResponse(status_code=status, content=content)
 
 
-def _check_internal_token(request: Request) -> bool:
-    configured = os.environ.get(TOKENS_ENV_VAR, "").strip()
-    if not configured:
-        # A missing server secret must never make an internal route public.
-        return False
-    tokens = [item.strip().encode("utf-8") for item in configured.split(",") if item.strip()]
-    if not tokens:
-        return False
+def _internal_auth_failure(request: Request) -> tuple[int, str] | None:
+    """Re-check central per-service credentials at the router boundary.
+
+    Both this D05 route and Captain's global middleware use the same secret
+    configuration, including token-file rotation and development-only bypass.
+    In production, absent or invalid configuration always fails closed.
+    """
+    try:
+        auth = InternalAuth.from_environment()
+    except (ValueError, RuntimeError):
+        return 503, "AUTH_NOT_CONFIGURED"
     presented = request.headers.getlist(AUTH_HEADER)
-    if len(presented) != 1:
-        return False
-    candidate = presented[0].encode("utf-8", errors="replace")
-    matched = False
-    for token in tokens:
-        matched |= hmac.compare_digest(candidate, token)
-    return matched
+    failure = (
+        "UNAUTHENTICATED" if len(presented) > 1
+        else auth.check(presented[0] if presented else None)
+    )
+    if failure is None:
+        return None
+    return (503 if failure == "AUTH_NOT_CONFIGURED" else 401), failure
 
 
 @router.post("/generate")
 async def generate(http: Request) -> JSONResponse:
     """Execute bounded 2D residential plan generation from a GenerationInput snapshot."""
-    if not _check_internal_token(http):
-        return _problem(401, "UNAUTHENTICATED")
+    auth_failure = _internal_auth_failure(http)
+    if auth_failure is not None:
+        return _problem(*auth_failure)
 
     media_type = http.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if media_type != "application/json":

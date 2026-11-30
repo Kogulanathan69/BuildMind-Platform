@@ -2,6 +2,7 @@ using BuildMind.API.Routing;
 using BuildMind.API.Security;
 using BuildMind.Application.Abstractions;
 using BuildMind.Application.Features.Administration;
+using BuildMind.Application.Features.Auth.Abstractions;
 using A = BuildMind.API.Endpoints.Administration.AdministrationEndpointModule;
 using P = BuildMind.API.Endpoints.Planning.PlanningEndpointModule;
 
@@ -35,6 +36,24 @@ public sealed class AccountSecurityEndpointModule : IApiEndpointModule
             var result = await s.ListEventsAsync(id, PageRequest.Normalize(page, pageSize, null, null, null), t);
             return Results.Ok(new { items = result.Items, page = result.Page, pageSize = result.PageSize, total = result.Total });
         });
+        me.MapGet("/access", GetAccessAsync).WithName("GetCurrentUserAccess").Produces<AccessProfile>();
+    }
+
+    /// <summary>
+    /// The caller's roles, viewable modules, temporary-password state and landing area, read fresh from the database so
+    /// one shared login page can route admin, staff, architect and customer users. Routing hint only; every privileged
+    /// endpoint still enforces access server-side. Allowed while a password change is pending.
+    /// </summary>
+    internal static async Task<IResult> GetAccessAsync(HttpContext c, ICurrentUser u, IPrincipalDirectory directory,
+        CancellationToken t)
+    {
+        c.Response.Headers.CacheControl = "no-store";
+        if (u.UserId is not { } id) return A.Problem(401, "UNAUTHENTICATED");
+        var principal = await directory.GetAsync(id, t);
+        var security = c.RequestServices.GetService<IUserSecurityStateReader>() is { } reader
+            ? await reader.GetAsync(id, t)
+            : null;
+        return Results.Ok(AccessProfile.Build(id, principal, security));
     }
 
     private static IResult Map(AccountSecurityOutcome outcome, int success) => outcome switch

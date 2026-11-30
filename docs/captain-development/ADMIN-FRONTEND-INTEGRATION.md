@@ -8,6 +8,7 @@ All routes are `/api/v1/admin/*` and need JWT plus an **active ADMIN role, read 
 
 | Screen | Calls |
 |---|---|
+| Login routing (all users) | One shared login page. After `POST /auth/login`, call `GET /api/v1/users/me/access` → `{userId, roles[], modules[], mustChangePassword, homeArea}`. `homeArea` is `ADMIN`, `STAFF`, `ARCHITECT` or `CUSTOMER` (that precedence). `modules` = every module for admin, assigned modules for staff, else empty. If `mustChangePassword`, go to the change-password screen first; this route stays reachable while it is pending. Read fresh per call; routing hint only, every endpoint still enforces access. |
 | First admin | Operator bootstrap only (`CaptainIntegration:AdminBootstrap:Email` on an existing account). There is no UI. |
 | Dashboard | `GET /dashboard` → counts by role/status, pending proposals, open tasks; `GET /modules` |
 | Customers / accounts | `GET /customers`, `GET /accounts` (`status=ACTIVE\|SUSPENDED`, `sort=email\|-email\|created`); `GET /accounts/{id}`; `POST /accounts/{id}/suspend\|activate {reason}` (all sessions end); `POST /accounts/{id}/roles {role: ADMIN\|ARCHITECT, granted}` |

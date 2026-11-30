@@ -15,7 +15,7 @@ public sealed class EmailOtpServiceTests
     private static readonly CancellationToken Ct = CancellationToken.None;
     private sealed class Users : IUserRepository
     {
-        public User? Current = new User { Email = Email, NormalizedEmail = Email.ToUpperInvariant(), PasswordHash = "SyntheticPassword123!" };
+        public User? Current = new User { Email = Email, NormalizedEmail = Email.ToUpperInvariant(), PasswordHash = "SynthPass!2026" };
         public Task<User?> GetByIdAsync(Guid id, CancellationToken ct) => Task.FromResult(Current?.Id == id ? Current : null);
         public Task<User?> GetByEmailAsync(string email, CancellationToken ct) => Task.FromResult(Current?.NormalizedEmail == email ? Current : null);
         public Task<bool> ExistsByEmailAsync(string email, CancellationToken ct) => Task.FromResult(Current?.NormalizedEmail == email);
@@ -60,7 +60,7 @@ public sealed class EmailOtpServiceTests
         public string HashPassword(string password) => password;
         public bool VerifyPassword(string password, string passwordHash) => password == passwordHash;
     }
-    private const string Password = "SyntheticPassword123!";
+    private const string Password = "SynthPass!2026";
     private readonly Users users = new();
     private readonly Repo repo = new();
     private readonly Sender sender = new();
@@ -68,14 +68,14 @@ public sealed class EmailOtpServiceTests
 
     [Fact] public async Task WrongPasswordCannotIssueOtp()
     {
-        await Service().SendAsync(Email, "WrongPassword123!", Ct);
+        await Service().SendAsync(Email, "WrongPass!2026", Ct);
         Assert.Equal(0, repo.Issues); Assert.Equal(0, sender.Sends);
     }
 
     [Fact] public async Task WrongPasswordCannotVerifyOtp()
     {
         var service = Service(); var id = await service.SendAsync(Email, Password, Ct);
-        Assert.False(await service.VerifyAsync(Email, "WrongPassword123!", id, sender.Code, Ct));
+        Assert.False(await service.VerifyAsync(Email, "WrongPass!2026", id, sender.Code, Ct));
         Assert.Equal(0, repo.Verifications);
     }
 
@@ -141,7 +141,9 @@ public sealed class EmailOtpServiceTests
         users.Current = new User { Email = Email, NormalizedEmail = Email.ToUpperInvariant(), PasswordHash = eightChar };
         var service = Service();
         var rejectedId = await service.SendAsync(Email, "Pass123", Ct);
+        var rejectedLongId = await service.SendAsync(Email, new string('a', 16), Ct);
         Assert.NotEqual(Guid.Empty, rejectedId);
+        Assert.NotEqual(Guid.Empty, rejectedLongId);
         Assert.Equal(0, repo.Issues);
         Assert.Equal(0, sender.Sends);
 

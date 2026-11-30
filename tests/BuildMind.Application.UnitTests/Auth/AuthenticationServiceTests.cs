@@ -13,7 +13,7 @@ public sealed class AuthenticationServiceTests
     private readonly FakePasswordService _passwords = new();
     private readonly FakeTokenIssuer _tokens = new();
 
-    private const string TestPassword = "SyntheticPassword123!";
+    private const string TestPassword = "SynthPass!2026";
 
     private AuthenticationService CreateService()
         => new(_users, _passwords, _tokens);
@@ -91,8 +91,8 @@ public sealed class AuthenticationServiceTests
     }
 
     [Theory]
-    [InlineData("", "SyntheticPassword123!")]
-    [InlineData("invalid-email", "SyntheticPassword123!")]
+    [InlineData("", "SynthPass!2026")]
+    [InlineData("invalid-email", "SynthPass!2026")]
     [InlineData("customer@example.com", "short")]
     public async Task InvalidRegistration_ShouldFail(
         string email, string password)
@@ -106,11 +106,12 @@ public sealed class AuthenticationServiceTests
     }
 
     [Fact]
-    public async Task EightCharacterPassword_CanRegisterAndLogin_WhileSevenFails()
+    public async Task EightToFifteenCharacterPasswords_CanRegisterAndLogin_WhileOutOfRangeFails()
     {
         var service = CreateService();
 
         Assert.Null(await service.RegisterAsync(Registration(password: "Pass123"), CancellationToken.None));
+        Assert.Null(await service.RegisterAsync(Registration(password: new string('a', 16)), CancellationToken.None));
         Assert.NotNull(await service.RegisterAsync(Registration(password: "Pass1234"), CancellationToken.None));
 
         var login = await service.LoginAsync(Login(password: "Pass1234"), CancellationToken.None);

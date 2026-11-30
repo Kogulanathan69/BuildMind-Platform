@@ -20,7 +20,7 @@ namespace BuildMind.Infrastructure.Tests.Identity;
 /// </summary>
 public sealed class M1ApiIntegrationTests
 {
-    internal const string Password = "correct-horse-battery-staple-2026";
+    internal const string Password = "ValidPass!2026";
 
     internal static readonly string[] ExpectedProductRoutes =
     [

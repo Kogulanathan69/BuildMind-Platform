@@ -10,7 +10,10 @@ public sealed class SmtpEmailOtpSender(EmailOtpSmtpOptions options) : IEmailOtpS
     public async Task SendAsync(string email, string code, DateTimeOffset expiresAtUtc, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        options.Validate();
+        if (!options.IsRecipientAllowed(email))
+            throw new SmtpException("SMTP recipient is not permitted.");
+
+        var password = options.ValidateAndResolvePassword();
         if (!EmailOtpCodec.IsWellFormed(code)) throw new ArgumentException("Invalid OTP format.");
         using var message = new MailMessage(new MailAddress(options.FromAddress), new MailAddress(email));
         message.Subject = "BuildMind email verification";
@@ -20,7 +23,7 @@ public sealed class SmtpEmailOtpSender(EmailOtpSmtpOptions options) : IEmailOtpS
         {
             EnableSsl = true,
             UseDefaultCredentials = false,
-            Credentials = new NetworkCredential(options.Username, options.Password),
+            Credentials = new NetworkCredential(options.Username, password),
             DeliveryMethod = SmtpDeliveryMethod.Network
         };
         await client.SendMailAsync(message, cancellationToken);

@@ -58,4 +58,261 @@ public sealed class EmailOtpConfigurationTests
         var options = new EmailOtpSmtpOptions { Host = "smtp.example.invalid", Username = "test", FromAddress = "test@example.invalid" };
         Assert.Throws<InvalidOperationException>(() => options.Validate());
     }
+
+    private static EmailOtpSmtpOptions FileSmtp(
+        string path, string password = "") => new()
+    {
+        Host = "smtp.example.invalid",
+        Port = 587,
+        Username = "synthetic",
+        Password = password,
+        PasswordFile = path,
+        FromAddress = "buildmind@example.invalid"
+    };
+
+    [Fact]
+    public void LegacyPasswordResolutionPreserved()
+    {
+        Assert.Equal("synthetic-test-only",
+            ValidSmtp().ResolvePassword());
+    }
+
+    [Fact]
+    public void ValidPasswordFileAccepted()
+    {
+        var path = System.IO.Path.GetTempFileName();
+        try
+        {
+            System.IO.File.WriteAllText(path, "synthetic-secret\n");
+            var options = FileSmtp(path);
+            options.Validate();
+            Assert.Equal("synthetic-secret",
+                options.ResolvePassword());
+        }
+        finally
+        {
+            System.IO.File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MissingPasswordFileRejected()
+    {
+        var path = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(),
+            Guid.NewGuid().ToString("N"));
+
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => FileSmtp(path).Validate());
+
+        Assert.DoesNotContain(path, ex.Message);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\r\n\t")]
+    public void EmptyPasswordFileRejected(string content)
+    {
+        var path = System.IO.Path.GetTempFileName();
+        try
+        {
+            System.IO.File.WriteAllText(path, content);
+            Assert.Throws<InvalidOperationException>(
+                () => FileSmtp(path).Validate());
+        }
+        finally
+        {
+            System.IO.File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ConflictingCredentialSourcesRejected()
+    {
+        var options = FileSmtp(
+            "synthetic-path", "synthetic-password");
+
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => options.Validate());
+
+        Assert.DoesNotContain("synthetic-password", ex.Message);
+        Assert.DoesNotContain("synthetic-path", ex.Message);
+    }
+
+    [Fact]
+    public void DirectoryInsteadOfPasswordFileRejected()
+    {
+        Assert.Throws<InvalidOperationException>(
+            () => FileSmtp(System.IO.Path.GetTempPath()).Validate());
+    }
+
+
+    private static EmailOtpSmtpOptions RestrictedSmtp(
+        string allowedRecipient, string host = "smtp.gmail.com") => new()
+    {
+        Host = host,
+        Port = 587,
+        Username = "synthetic",
+        Password = "synthetic-test-only",
+        FromAddress = "owner@example.invalid",
+        AllowedRecipient = allowedRecipient
+    };
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("invalid-address")]
+    [InlineData("Owner <owner@example.invalid>")]
+    [InlineData("owner@example.invalid,other@example.invalid")]
+    public void GmailRecipientRestrictionRequired(string recipient)
+    {
+        var options = RestrictedSmtp(recipient);
+
+        Assert.Throws<InvalidOperationException>(
+            () => options.Validate());
+
+        Assert.False(options.IsRecipientAllowed(
+            "owner@example.invalid"));
+    }
+
+    [Theory]
+    [InlineData("owner@example.invalid", true)]
+    [InlineData("OWNER@EXAMPLE.INVALID", true)]
+    [InlineData("other@example.invalid", false)]
+    [InlineData("owner@example.invalid,other@example.invalid", false)]
+    [InlineData("owner@example.invalid;other@example.invalid", false)]
+    [InlineData("Owner <owner@example.invalid>", false)]
+    [InlineData("invalid-address", false)]
+    [InlineData("", false)]
+    public void RestrictedRecipientPolicy(
+        string recipient, bool expected)
+    {
+        var options = RestrictedSmtp("owner@example.invalid");
+
+        options.Validate();
+
+        Assert.Equal(expected,
+            options.IsRecipientAllowed(recipient));
+    }
+
+    [Fact]
+    public void MailpitWithoutRecipientRestrictionPreserved()
+    {
+        var options = RestrictedSmtp("", "mailpit");
+
+        options.Validate();
+
+        Assert.True(options.IsRecipientAllowed(
+            "guest@example.invalid"));
+
+        Assert.True(options.IsRecipientAllowed(
+            "another@example.invalid"));
+    }
+
+    [Fact]
+    public void GmailHostComparisonIsCaseInsensitive()
+    {
+        var options = RestrictedSmtp("", "SMTP.GMAIL.COM");
+
+        Assert.Throws<InvalidOperationException>(
+            () => options.Validate());
+
+        Assert.False(options.IsRecipientAllowed(
+            "owner@example.invalid"));
+    }
+
+    [Fact]
+    public void ExplicitRestrictionAppliesToMailpit()
+    {
+        var options = RestrictedSmtp(
+            "owner@example.invalid", "mailpit");
+
+        options.Validate();
+
+        Assert.True(options.IsRecipientAllowed(
+            "owner@example.invalid"));
+
+        Assert.False(options.IsRecipientAllowed(
+            "other@example.invalid"));
+    }
+
+
+    [Theory]
+    [InlineData("other@example.invalid")]
+    [InlineData("owner@example.invalid,other@example.invalid")]
+    [InlineData("owner@example.invalid;other@example.invalid")]
+    [InlineData("Owner <owner@example.invalid>")]
+    [InlineData("")]
+    public async System.Threading.Tasks.Task
+        SenderRejectsUnauthorizedRecipientBeforeCredentialRead(
+            string recipient)
+    {
+        var options = new EmailOtpSmtpOptions
+        {
+            Host = "smtp.gmail.com",
+            Port = 587,
+            Username = "synthetic",
+            PasswordFile = System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(),
+                Guid.NewGuid().ToString("N")),
+            FromAddress = "owner@example.invalid",
+            AllowedRecipient = "owner@example.invalid"
+        };
+
+        var sender = new SmtpEmailOtpSender(options);
+
+        var ex = await Assert.ThrowsAsync<System.Net.Mail.SmtpException>(
+            () => sender.SendAsync(
+                recipient,
+                "123456",
+                DateTimeOffset.UtcNow.AddMinutes(5),
+                System.Threading.CancellationToken.None));
+
+        Assert.Equal("SMTP recipient is not permitted.", ex.Message);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task
+        SenderRejectsGmailWithoutAllowlist()
+    {
+        var sender = new SmtpEmailOtpSender(
+            RestrictedSmtp(""));
+
+        await Assert.ThrowsAsync<System.Net.Mail.SmtpException>(
+            () => sender.SendAsync(
+                "owner@example.invalid",
+                "123456",
+                DateTimeOffset.UtcNow.AddMinutes(5),
+                System.Threading.CancellationToken.None));
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task
+        AuthorizedRecipientWithMissingCredentialFileRejected()
+    {
+        var options = new EmailOtpSmtpOptions
+        {
+            Host = "smtp.gmail.com",
+            Port = 587,
+            Username = "synthetic",
+            PasswordFile = System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(),
+                Guid.NewGuid().ToString("N")),
+            FromAddress = "owner@example.invalid",
+            AllowedRecipient = "owner@example.invalid"
+        };
+
+        var sender = new SmtpEmailOtpSender(options);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => sender.SendAsync(
+                "owner@example.invalid",
+                "123456",
+                DateTimeOffset.UtcNow.AddMinutes(5),
+                System.Threading.CancellationToken.None));
+
+        Assert.DoesNotContain(options.PasswordFile, ex.Message);
+    }
+
 }

@@ -10,7 +10,7 @@ import time
 import urllib.error
 import urllib.request
 
-port = os.environ.get("BM_API_PORT", "5182")
+port = os.environ.get("BM_API_PORT", "5282")
 url = f"http://127.0.0.1:{port}/swagger/v1/swagger.json"
 required = {
     ("POST", "/api/v1/auth/register"),
@@ -55,7 +55,7 @@ if missing:
     print("INCOMPLETE_BACKEND_ROUTE_REGISTRATION", file=sys.stderr)
     for item in missing:
         print(f"MISSING: {item}", file=sys.stderr)
-    print("Start the configured Development portable stack (port 5182), "
+    print("Start the configured Development portable stack (port 5282), "
           "not a standalone dotnet run with default disabled features.",
           file=sys.stderr)
     sys.exit(2)

@@ -3,7 +3,7 @@ set -Eeuo pipefail
 umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-STATE="${HOME}/.local/share/buildmind-portable"
+STATE="${HOME}/.local/share/buildmind-integration-20261201"
 PKI="${STATE}/pki"
 SECRETS="${STATE}/secrets"
 HOST_UID="$(id -u)"

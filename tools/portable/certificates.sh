@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 umask 077
 
-STATE_DIR="${HOME}/.local/share/buildmind-portable"
+STATE_DIR="${HOME}/.local/share/buildmind-integration-20261201"
 PKI_DIR="${STATE_DIR}/pki"
 
 mkdir -p "$PKI_DIR"

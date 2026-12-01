@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 umask 077
 
-STATE_DIR="${HOME}/.local/share/buildmind-portable"
+STATE_DIR="${HOME}/.local/share/buildmind-integration-20261201"
 SECRET_DIR="${STATE_DIR}/secrets"
 
 for cmd in docker openssl flock; do
@@ -48,6 +48,7 @@ ensure_secret mysql_root_password hex
 ensure_secret mysql_runtime_password hex
 ensure_secret mysql_migrator_password hex
 ensure_secret jwt_signing_key base64
+ensure_secret email_otp_hmac_key base64
 ensure_secret python_internal_token hex
 ensure_secret rag_internal_token hex
 

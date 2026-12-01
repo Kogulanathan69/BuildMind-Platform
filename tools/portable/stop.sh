@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-STATE="$HOME/.local/share/buildmind-portable"
+STATE="$HOME/.local/share/buildmind-integration-20261201"
 
 mkdir -p "$STATE"
 chmod 700 "$STATE"

@@ -57,6 +57,7 @@ public sealed class CorsAndSwaggerTests
         Assert.Equal(AllowedOrigin, Single(response, "Access-Control-Allow-Origin"));
         Assert.False(response.Headers.Contains("Access-Control-Allow-Credentials"));
         Assert.Contains("PATCH", Single(response, "Access-Control-Allow-Methods"), StringComparison.Ordinal);
+        Assert.Contains("DELETE", Single(response, "Access-Control-Allow-Methods"), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -83,10 +84,10 @@ public sealed class CorsAndSwaggerTests
         await using var factory = CorsFactory();
         using var client = factory.CreateClient();
 
-        using var response = await client.SendAsync(Preflight(AllowedOrigin, "DELETE", "x-custom"));
+        using var response = await client.SendAsync(Preflight(AllowedOrigin, "TRACE", "x-custom"));
 
         Assert.False(response.Headers.Contains("Access-Control-Allow-Methods")
-            && Single(response, "Access-Control-Allow-Methods").Contains("DELETE", StringComparison.Ordinal));
+            && Single(response, "Access-Control-Allow-Methods").Contains("TRACE", StringComparison.Ordinal));
         Assert.False(response.Headers.Contains("Access-Control-Allow-Headers")
             && Single(response, "Access-Control-Allow-Headers").Contains("x-custom", StringComparison.OrdinalIgnoreCase));
     }

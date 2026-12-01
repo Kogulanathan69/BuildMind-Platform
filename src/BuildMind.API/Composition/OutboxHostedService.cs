@@ -3,10 +3,20 @@ using BuildMind.Application.Features.Administration;
 namespace BuildMind.API.Composition;
 
 /// <summary>Dispatches due outbox messages every few seconds (bounded batch; counts are logged, never content).</summary>
-public sealed class OutboxHostedService(IServiceScopeFactory scopes, ILogger<OutboxHostedService> logger, WorkerStatusRegistry status) : BackgroundService
+public sealed class OutboxHostedService(IServiceScopeFactory scopes, ILogger<OutboxHostedService> logger, WorkerStatusRegistry status,
+    Microsoft.Extensions.Configuration.IConfiguration configuration) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (bool.TryParse(
+                configuration["CaptainIntegration:Email:PauseOutbox"],
+                out var paused) && paused)
+        {
+            logger.LogInformation(
+                "Outbox dispatcher paused by configuration.");
+            return;
+        }
+
         status.Registered("outbox-dispatcher");
         while (!stoppingToken.IsCancellationRequested)
         {

@@ -27,11 +27,39 @@ internal sealed class SmtpEmailSender(IConfiguration configuration, ILogger<Smtp
 
     private bool Flag(string key) => bool.TryParse(configuration[Prefix + key], out var value) && value;
 
+    private string? AllowedRecipient =>
+        configuration[Prefix + "AllowedRecipient"];
+
+    private bool RequiresRecipientRestriction =>
+        string.Equals(Host, "smtp.gmail.com",
+            StringComparison.OrdinalIgnoreCase)
+        || !string.IsNullOrWhiteSpace(AllowedRecipient);
+
+    private bool HasValidRecipientRestriction =>
+        MailAddress.TryCreate(AllowedRecipient, out var allowed)
+        && string.Equals(AllowedRecipient, allowed.Address,
+            StringComparison.OrdinalIgnoreCase);
+
+    internal bool IsRecipientAllowed(string recipient)
+    {
+        if (!RequiresRecipientRestriction) return true;
+
+        return HasValidRecipientRestriction
+            && MailAddress.TryCreate(recipient, out var address)
+            && string.Equals(recipient, address.Address,
+                StringComparison.OrdinalIgnoreCase)
+            && string.Equals(address.Address, AllowedRecipient,
+                StringComparison.OrdinalIgnoreCase);
+    }
+
     public bool IsConfigured
     {
         get
         {
             if (string.IsNullOrWhiteSpace(Host) || string.IsNullOrWhiteSpace(From)) return false;
+            if (RequiresRecipientRestriction &&
+                !HasValidRecipientRestriction) return false;
+
             var loopback = Host is "localhost" || (IPAddress.TryParse(Host, out var ip) && IPAddress.IsLoopback(ip));
             if (loopback) return true;
             // External delivery: explicitly allowed AND encrypted (STARTTLS with platform certificate validation, never disabled).
@@ -41,7 +69,8 @@ internal sealed class SmtpEmailSender(IConfiguration configuration, ILogger<Smtp
 
     public async Task<bool> SendAsync(string recipient, string subject, string textBody, CancellationToken cancellationToken)
     {
-        if (!IsConfigured) return false;
+        if (!IsConfigured || !IsRecipientAllowed(recipient))
+            return false;
         try
         {
             using var client = new SmtpClient(Host, int.TryParse(configuration[Prefix + "SmtpPort"], out var port) && port is > 0 and < 65536 ? port : 25)
@@ -52,13 +81,34 @@ internal sealed class SmtpEmailSender(IConfiguration configuration, ILogger<Smtp
             };
             var userName = configuration[Prefix + "UserName"];
             var passwordFile = configuration[Prefix + "PasswordFile"];
-            if (!string.IsNullOrEmpty(userName) && !string.IsNullOrEmpty(passwordFile) && File.Exists(passwordFile))
-                client.Credentials = new NetworkCredential(userName, (await File.ReadAllTextAsync(passwordFile, cancellationToken).ConfigureAwait(false)).Trim());
+            var requiresCredentials = string.Equals(
+                Host, "smtp.gmail.com", StringComparison.OrdinalIgnoreCase);
+
+            var hasUserName = !string.IsNullOrWhiteSpace(userName);
+            var hasPasswordFile = !string.IsNullOrWhiteSpace(passwordFile);
+
+            if (requiresCredentials && (!hasUserName || !hasPasswordFile))
+                return false;
+
+            if (hasUserName != hasPasswordFile)
+                return false;
+
+            if (hasUserName && hasPasswordFile)
+            {
+                var password = (await File.ReadAllTextAsync(
+                    passwordFile!, cancellationToken).ConfigureAwait(false)).Trim();
+
+                if (string.IsNullOrWhiteSpace(password))
+                    return false;
+
+                client.UseDefaultCredentials = false;
+                client.Credentials = new NetworkCredential(userName, password);
+            }
             using var message = new MailMessage(From!, recipient, subject, textBody) { BodyEncoding = System.Text.Encoding.UTF8 };
             await client.SendMailAsync(message, cancellationToken).ConfigureAwait(false);
             return true;
         }
-        catch (Exception exception) when (exception is SmtpException or InvalidOperationException or FormatException or IOException)
+        catch (Exception exception) when (exception is SmtpException or InvalidOperationException or FormatException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             logger.LogWarning("Email delivery failed ({Type})", exception.GetType().Name);
             return false;

@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TOOLS="$ROOT/tools/portable"
-STATE="$HOME/.local/share/buildmind-portable"
+STATE="$HOME/.local/share/buildmind-integration-20261201"
 
 mkdir -p "$STATE"
 chmod 700 "$STATE"
@@ -41,7 +41,7 @@ python3 "$TOOLS/verify-api-routes.py"
 
 echo ""
 echo "BUILDMIND_PORTABLE_BACKEND_READY"
-echo "Swagger: http://localhost:${BM_API_PORT:-5182}/swagger/index.html"
-echo "Mailpit: http://localhost:${BM_MAIL_PORT:-8027}"
+echo "Swagger: http://localhost:${BM_API_PORT:-5282}/swagger/index.html"
+echo "Mailpit: http://localhost:${BM_MAIL_PORT:-8127}"
 echo "Mode: Local development"
 echo "Approved regulation corpus: Not configured"

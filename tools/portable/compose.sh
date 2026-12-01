@@ -3,11 +3,11 @@ set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-export BM_STATE="${HOME}/.local/share/buildmind-portable"
+export BM_STATE="${HOME}/.local/share/buildmind-integration-20261201"
 export BM_UID="$(id -u)"
 export BM_GID="$(id -g)"
-export BM_API_PORT="${BM_API_PORT:-5182}"
-export BM_MAIL_PORT="${BM_MAIL_PORT:-8027}"
+export BM_API_PORT="${BM_API_PORT:-5282}"
+export BM_MAIL_PORT="${BM_MAIL_PORT:-8127}"
 
 command -v docker >/dev/null 2>&1 || {
     echo "DOCKER_CLI_UNAVAILABLE" >&2
@@ -39,7 +39,60 @@ do
     echo "SAMPLE_FOUND: $file" >&2
 done
 
+email_mode="${BM_EMAIL_MODE:-mailpit}"
+api_env="$BM_STATE/secrets/api.env"
+
+if [[ ! -f "$api_env" ]]; then
+    echo "API_CONFIGURATION_REQUIRED" >&2
+    exit 1
+fi
+
+case "$email_mode" in
+    mailpit)
+        expected_host="mailpit"
+        ;;
+    gmail)
+        expected_host="smtp.gmail.com"
+        ;;
+    *)
+        echo "UNSUPPORTED_EMAIL_MODE" >&2
+        exit 1
+        ;;
+esac
+
+if ! grep -Fxq "Authentication__EmailOtp__Smtp__Host=$expected_host" "$api_env" ||
+   ! grep -Fxq "CaptainIntegration__Email__SmtpHost=$expected_host" "$api_env"; then
+    echo "EMAIL_MODE_CONFIGURATION_MISMATCH" >&2
+    exit 1
+fi
+
+if [[ "$email_mode" == "gmail" ]]; then
+    if ! grep -Fxq "CaptainIntegration__Email__PauseOutbox=true" "$api_env"; then
+        echo "GMAIL_OUTBOX_PAUSE_REQUIRED" >&2
+        exit 1
+    fi
+fi
+
+compose_files=(--file "$ROOT/deploy/portable/compose.yml")
+
+case "${BM_EMAIL_MODE:-mailpit}" in
+    mailpit)
+        ;;
+    gmail)
+        credential="$BM_STATE/secrets/gmail_app_password"
+        if [[ ! -f "$credential" || -L "$credential" || ! -s "$credential" ]]; then
+            echo "GMAIL_CREDENTIAL_FILE_REQUIRED" >&2
+            exit 1
+        fi
+        compose_files+=(--file "$ROOT/deploy/portable/compose.gmail.yml")
+        ;;
+    *)
+        echo "UNSUPPORTED_EMAIL_MODE" >&2
+        exit 1
+        ;;
+esac
+
 docker compose \
-    --project-name bm-portable \
-    --file "$ROOT/deploy/portable/compose.yml" \
+    --project-name bm-integration-20261201 \
+    "${compose_files[@]}" \
     "$@"

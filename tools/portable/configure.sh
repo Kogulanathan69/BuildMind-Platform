@@ -8,6 +8,7 @@ SECRETS="${STATE}/secrets"
 runtime_password="$(cat "$SECRETS/mysql_runtime_password")"
 migrator_password="$(cat "$SECRETS/mysql_migrator_password")"
 jwt_key="$(cat "$SECRETS/jwt_signing_key")"
+email_otp_key="$(cat "$SECRETS/email_otp_hmac_key")"
 python_token="$(cat "$SECRETS/python_internal_token")"
 rag_token="$(cat "$SECRETS/rag_internal_token")"
 
@@ -19,9 +20,18 @@ ConnectionStrings__BuildMind=Server=mysql;Port=3306;Database=buildmind_dev;User 
 Authentication__Enabled=true
 Authentication__RefreshTokens__Enabled=true
 Authentication__PasswordRecovery__Enabled=true
+Authentication__EmailOtp__Enabled=true
+Authentication__EmailOtp__HmacKey=${email_otp_key}
+Authentication__EmailOtp__Smtp__Host=mailpit
+Authentication__EmailOtp__Smtp__Port=1025
+Authentication__EmailOtp__Smtp__Username=buildmind
+Authentication__EmailOtp__Smtp__Password=mailpit-local
+Authentication__EmailOtp__Smtp__FromAddress=no-reply@buildmind.invalid
 Jwt__Issuer=buildmind-portable
 Jwt__Audience=buildmind-portable-api
 Jwt__SigningKey=${jwt_key}
+Cors__AllowedOrigins__0=http://localhost:4300
+Cors__AllowedOrigins__1=http://127.0.0.1:4300
 CaptainIntegration__Enabled=true
 CaptainIntegration__RequirementCatalogueFile=/app/samples/requirement-catalogue.synthetic.json
 CaptainIntegration__GenerationPolicyFile=/app/samples/generation-policy.synthetic.json

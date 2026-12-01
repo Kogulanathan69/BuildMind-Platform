@@ -17,10 +17,11 @@ public static class CorsConfiguration
     public const string PolicyName = "BuildMindFrontend";
 
     /// <summary>Methods used by the current public product API.</summary>
-    public static readonly IReadOnlyList<string> AllowedMethods = ["GET", "POST", "PUT", "PATCH"];
+    public static readonly IReadOnlyList<string> AllowedMethods = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
     /// <summary>Request headers the frontend needs to send.</summary>
-    public static readonly IReadOnlyList<string> AllowedHeaders = ["Authorization", "Content-Type"];
+    public static readonly IReadOnlyList<string> AllowedHeaders =
+        ["Authorization", "Content-Type", "Idempotency-Key", "If-Match", "X-Correlation-ID"];
 
     /// <summary>Response headers the frontend may read (created-resource location).</summary>
     public static readonly IReadOnlyList<string> ExposedHeaders = ["Location"];

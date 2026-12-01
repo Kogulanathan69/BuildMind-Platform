@@ -169,6 +169,7 @@ services:
       - --smtp-tls-key
       - /run/bm/mail/mailpit.key
       - --smtp-require-starttls
+      - --smtp-auth-accept-any
     volumes:
       - ${BM_STATE}/pki/mailpit.crt:/run/bm/mail/mailpit.crt:ro
       - ${BM_STATE}/pki/mailpit.key:/run/bm/mail/mailpit.key:ro

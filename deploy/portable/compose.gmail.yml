@@ -1,0 +1,9 @@
+services:
+  api:
+    volumes:
+      - type: bind
+        source: ${BM_STATE}/secrets/gmail_app_password
+        target: /run/bm/secrets/gmail_app_password
+        read_only: true
+        bind:
+          create_host_path: false

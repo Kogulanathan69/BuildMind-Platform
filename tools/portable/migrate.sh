@@ -3,7 +3,7 @@ set -Eeuo pipefail
 umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-STATE="${HOME}/.local/share/buildmind-portable"
+STATE="${HOME}/.local/share/buildmind-integration-20261201"
 
 exec 9>"$STATE/migration.lock"
 flock -x 9
@@ -14,7 +14,7 @@ compose() {
 
 mysql_query() {
     MYSQL_PWD="$(cat "$STATE/secrets/mysql_migrator_password")" \
-        docker exec -i -e MYSQL_PWD bm-portable-mysql-1 \
+        compose exec -T -e MYSQL_PWD mysql \
         mysql \
         --host=mysql \
         --user=bm_migrator \

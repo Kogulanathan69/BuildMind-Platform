@@ -1,4 +1,4 @@
-name: bm-portable
+name: bm-integration-20261201
 
 services:
   mysql:
@@ -27,7 +27,7 @@ services:
       start_period: 30s
 
   artifacts-init:
-    image: buildmind-api:portable
+    image: buildmind-api:integration-20261201
     user: "0:0"
     network_mode: none
     entrypoint:
@@ -41,7 +41,7 @@ services:
       - artifacts:/var/lib/buildmind
 
   python-services:
-    image: buildmind-python:portable
+    image: buildmind-python:integration-20261201
     build:
       context: ../..
       dockerfile: deploy/captain/python.Dockerfile
@@ -103,7 +103,7 @@ services:
       BUILDMIND_RAG_CORPUS_ROOT: ""
       BUILDMIND_RAG_MANIFEST: ""
       BUILDMIND_RAG_INDEX: ""
-    image: buildmind-rag:portable
+    image: buildmind-rag:integration-20261201
     build:
       context: ../..
       dockerfile: deploy/captain/rag.Dockerfile
@@ -174,7 +174,7 @@ services:
       - ${BM_STATE}/pki/mailpit.crt:/run/bm/mail/mailpit.crt:ro
       - ${BM_STATE}/pki/mailpit.key:/run/bm/mail/mailpit.key:ro
     ports:
-      - "127.0.0.1:${BM_MAIL_PORT:-8027}:8025"
+      - "127.0.0.1:${BM_MAIL_PORT:-8127}:8025"
     read_only: true
     tmpfs:
       - /tmp:size=64m
@@ -186,7 +186,7 @@ services:
       - edge
 
   api:
-    image: buildmind-api:portable
+    image: buildmind-api:integration-20261201
     build:
       context: ../..
       dockerfile: deploy/captain/api.Dockerfile
@@ -200,10 +200,11 @@ services:
       - ${BM_STATE}/pki/api-client.crt:/run/bm/pki/api-client.crt:ro
       - ${BM_STATE}/pki/api-client.key:/run/bm/pki/api-client.key:ro
       - ${BM_STATE}/ca-bundle.pem:/run/bm/ca-bundle.pem:ro
+      - ${BM_STATE}/secrets/openai_api_key:/run/bm/secrets/openai_api_key:ro
       - ${BM_SAMPLES}:/app/samples:ro
       - artifacts:/var/lib/buildmind
     ports:
-      - "127.0.0.1:${BM_API_PORT:-5182}:8080"
+      - "127.0.0.1:${BM_API_PORT:-5282}:8080"
     read_only: true
     tmpfs:
       - /tmp:size=128m
@@ -226,7 +227,7 @@ services:
         condition: service_completed_successfully
 
   migrator:
-    image: buildmind-migrator:portable
+    image: buildmind-migrator:integration-20261201
     build:
       context: ../..
       dockerfile: deploy/portable/migrator.Dockerfile

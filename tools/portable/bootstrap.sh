@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 umask 077
 
-STATE_DIR="${HOME}/.local/share/buildmind-portable"
+STATE_DIR="${HOME}/.local/share/buildmind-integration-20261201"
 SECRET_DIR="${STATE_DIR}/secrets"
 
 for cmd in docker openssl flock; do

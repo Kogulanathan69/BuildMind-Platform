@@ -363,6 +363,7 @@ def upgrade_v01(
     site_elements: list[SiteElement] | None = None,
     courtyards: list | None = None,
     footprint: str = "UNKNOWN",
+    furniture_set: str = "v1",
 ) -> GeometryV3:
     """Build the V3 document from a 0.1-draft PlanGeometry dict. Pure and deterministic."""
     from app.architecture.furniture import furnish
@@ -459,7 +460,31 @@ def upgrade_v01(
                 if _swing_target(owners.get(o["wallId"], [room]))["id"] != room["id"]:
                     continue
                 blocked.append(Rect(*_swing_square(walls[o["wallId"]], o["offset"], o["width"], rect)))
-            items, _missing = furnish(room["type"], Rect(*rect), interior_half, blocked, False)
+            if furniture_set == "v3":
+                from app.geometry.furniture_v3 import furnish_v3
+
+                spans = []
+                for o in floor["openings"]:
+                    if o["type"] == "window" and o["wallId"] in room["wallIds"]:
+                        w = walls[o["wallId"]]
+                        (sx, sy), (ex, ey) = (w["start"]["x"], w["start"]["y"]), (w["end"]["x"], w["end"]["y"])
+                        if abs(sy - ey) < 1e-9:
+                            lo = min(sx, ex) + o["offset"]
+                            spans.append((Rect(lo, sy, lo + o["width"], sy), o["id"]))
+                        else:
+                            lo = min(sy, ey) + o["offset"]
+                            spans.append((Rect(sx, lo, sx, lo + o["width"]), o["id"]))
+                # Per-side wall faces (exterior walls are thicker): furniture never enters a wall.
+                from types import SimpleNamespace
+
+                sp = SimpleNamespace(polygon=[_pt(p) for p in room["polygon"]], wallIds=room["wallIds"])
+                wall_objs = {wid: SimpleNamespace(thicknessM=w["thickness"], start=_pt(w["start"]), end=_pt(w["end"]))
+                             for wid, w in walls.items()}
+                from app.geometry.stairs_v3 import _clear_rect
+
+                items, _missing = furnish_v3(room["type"], Rect(*_clear_rect(sp, wall_objs)), 0.0, blocked, False, spans)
+            else:
+                items, _missing = furnish(room["type"], Rect(*rect), interior_half, blocked, False)
             for item in items:
                 furniture.append(Furniture(spaceId=room["id"], item=item.kind, x0=_r(item.rect.x0), y0=_r(item.rect.y0),
                                            x1=_r(item.rect.x1), y1=_r(item.rect.y1)))

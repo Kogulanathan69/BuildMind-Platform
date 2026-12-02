@@ -357,8 +357,13 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
     if document.get("outcome") != "SUCCESS":
         return document
     alternatives = []
+    from app.geometry.furniture_v3 import validate_furniture
+
     for alt, (concept, extras) in zip(document["alternatives"], chosen):
         geometry_v3 = build_geometry_v3(request, alt["geometry"], concept, run, env)
+        extras = dict(extras)
+        extras["furnitureValidation"] = validate_furniture(geometry_v3)
+        extras["quality"] = _furniture_adjusted(extras["quality"], extras["furnitureValidation"])
         alternatives.append({"alternativeId": alt["alternativeId"], "planId": alt["geometry"]["planId"],
                              "strategy": concept.strategy, "footprint": concept.footprint,
                              "courtyards": [[{"x": x, "y": y} for x, y in ring] for ring in concept.courtyards],
@@ -402,6 +407,23 @@ def assess_v3(concept, req, layout, facing, env) -> dict:
     return {"quality": quality, "requirements": results, "unmetMandatory": unmet_mandatory(results)}
 
 
+def _furniture_adjusted(quality: dict, furniture: dict) -> dict:
+    """Unresolved furniture conflicts lower furnitureUsability (WP04: invalid arrangements affect quality)."""
+    from app.architecture.quality_v3 import WEIGHTS
+
+    n = len(furniture["issues"])
+    if not n:
+        return quality
+    criteria = []
+    for c in quality["criteria"]:
+        if c["criterion"] == "furnitureUsability":
+            c = {**c, "score": round(max(0.0, c["score"] - min(0.6, 0.1 * n)), 4),
+                 "explanation": c["explanation"] + f" {n} unresolved furniture/clearance conflict(s) flagged."}
+        criteria.append(c)
+    total = round(sum(WEIGHTS[c["criterion"]] * c["score"] for c in criteria), 4)
+    return {**quality, "criteria": criteria, "total": total}
+
+
 def select_v3(accepted, preferred: tuple[str, ...]):
     """Up to three concepts: preferred footprints first, then by V3 quality; distinct footprints before repeats."""
     ranked = sorted(accepted, key=lambda ce: (ce[0].footprint not in preferred, -ce[1]["quality"]["total"], ce[0].strategy))
@@ -443,7 +465,7 @@ def build_geometry_v3(request, geometry: dict, concept, run, env) -> dict:
     design = {k: v for k, v in run.design.model_dump().items() if v is not None and k != "parkingSpaces"}
     doc = upgrade_v01(geometry, algorithm_version="bm-architectural-engine/3", site=site_model(request.land, run.site),
                       envelope=envelope, design=design, site_elements=elements, courtyards=concept.courtyards,
-                      footprint=concept.footprint)
+                      footprint=concept.footprint, furniture_set="v3")
     return json.loads(doc.model_dump_json())
 
 

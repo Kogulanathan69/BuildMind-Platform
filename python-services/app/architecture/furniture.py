@@ -56,7 +56,8 @@ def _candidates(clear: Rect, w: float, d: float):
                     yield r
 
 
-def furnish(room_type: str, room: Rect, wall_half: float, blocked: list[Rect], master: bool = False) -> tuple[list[FurnitureItem], list[str]]:
+def furnish(room_type: str, room: Rect, wall_half: float, blocked: list[Rect], master: bool = False,
+            tall_blocked: list[Rect] = (), tall: frozenset[str] = frozenset()) -> tuple[list[FurnitureItem], list[str]]:
     clear = Rect(room.x0 + wall_half, room.y0 + wall_half, room.x1 - wall_half, room.y1 - wall_half)
     items: list[FurnitureItem] = []
     missing: list[str] = []
@@ -68,6 +69,8 @@ def furnish(room_type: str, room: Rect, wall_half: float, blocked: list[Rect], m
         chosen = None
         for r in _candidates(clear, w, d):
             if any(_overlap(r, b) for b in blocked) or any(_overlap(r, it.rect, 0.05) for it in items):
+                continue
+            if kind in tall and any(_overlap(r, b) for b in tall_blocked):
                 continue
             if clearance and not _has_access(r, clear, clearance, blocked + [it.rect for it in items]):
                 continue

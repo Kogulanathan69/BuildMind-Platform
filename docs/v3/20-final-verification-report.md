@@ -41,3 +41,12 @@ Only executed results are recorded. Environment: cloud workspace, Python 3.13.18
 | DXF V3 sample (ezdxf) | 0 errors, 0 fixes, `$INSUNITS`=6; marks D1–D5, W1–W4 on A-ANNO-IDEN; all dimension texts integer mm |
 | PDF V3 sample | 8 A3 sheets; elevations and sections at exact 1:100; visual inspection of site, plan, elevations, sections, schedules |
 | .NET (`1207ad8`, `8b6e9ad`) | NOT RUN (BL-01); see doc 21 |
+
+## 2026-12-02, continuation 3 (backend 6c7d244+, frontend 9b5fbbc)
+| Suite | Result |
+| --- | --- |
+| python-services `pytest -q` (root) | **1495 passed**, 2 failed (OCR root guard) |
+| internal-secret kernel test (root-run, uid 10001 ± gid 10900) | passed |
+| Angular `npm run verify` | **938/938**, all gates, both builds: EXIT 0 |
+| PDF sample | site plan with parking bay + path from the python planner; schedules wrap (no truncation); inspected |
+| .NET | NOT RUN (BL-01) |

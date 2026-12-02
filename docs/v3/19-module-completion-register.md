@@ -25,6 +25,8 @@ programme (see `20-final-verification-report.md`). Baseline capability per modul
 | M25 API | IMPLEMENTED_UNVERIFIED (.NET) | `RunGenerationV3Async`, V3 DTOs (`1207ad8`); V2/V3 routing in `GenerationService` behind `BuildMind:V3:GenerationEngine` (`8b6e9ad`) |
 | M24 Database | IMPLEMENTED_UNVERIFIED | rule versions + publication audit entities/configuration/store (`8b6e9ad`); **migration must be generated on WSL** (doc 13) |
 | M04/M05 .NET | IMPLEMENTED_UNVERIFIED | approved-rule store with 8B hold; V3 context provider from persisted frame + reviewed edge roles (`8b6e9ad`) |
-| M11, M18–M21, M23, M24, M26–M32 | NOT_STARTED (V3 scope) | baseline capability per doc 01 |
+| M18 Parking/access | PARTIALLY_VERIFIED | bays with road access + pedestrian path in V3 generation and contract (`6c7d244`), drawn on site plan (`9b5fbbc`) |
+| M29 Security | PARTIALLY_VERIFIED | permanent group-based internal-token secret (`8c21999`, kernel permission test); .NET security suites unrun |
+| M11, M19–M21, M23, M26–M28, M30–M32 | NOT_STARTED in V3 (baseline per doc 01) | — |
 | M33 Benchmark | COMPLETE-VERIFIED | `02-reference-pdf-gap-analysis.md` |
 | M34 3D freeze | ENFORCED | No 3D files modified |

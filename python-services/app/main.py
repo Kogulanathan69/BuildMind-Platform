@@ -17,9 +17,11 @@ from app.internal.auth import AUTH_HEADER, REQUIRED_WITHOUT_TOKENS, InternalAuth
 from app.internal.generation import ExtendedGenerationRunRequest, GenerationRunRequest, run_generation
 from app.internal.generation_v3 import (
     EnvelopeEvaluationRequestV3,
+    GeometryUpgradeRequestV3,
     GenerationRunRequestV3,
     evaluate_envelope_request,
     run_generation_v3,
+    upgrade_geometry_request,
 )
 from app.plans.generation.routes import router as plans_generation_router
 from app.internal.land import DependencyUnavailable as LandDependencyUnavailable
@@ -176,6 +178,13 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
     @application.post("/internal/v3/envelope/evaluate")
     async def envelope_evaluate(request: Request):
         return await run_in_threadpool(evaluate_envelope_request, await body(request, EnvelopeEvaluationRequestV3))
+
+    @application.post("/internal/v3/geometry/upgrade")
+    async def geometry_upgrade(request: Request):
+        try:
+            return await run_in_threadpool(upgrade_geometry_request, await body(request, GeometryUpgradeRequestV3))
+        except (KeyError, TypeError, ValueError):
+            raise _Rejected(422, "VALIDATION_FAILED") from None
 
     @application.post("/internal/v1/plans/validate")
     async def plan_validate(request: Request):

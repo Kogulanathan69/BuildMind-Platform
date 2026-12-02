@@ -13,7 +13,9 @@ G06 is on hold, so the server refuses such rules even if a caller tries to send 
 
 from __future__ import annotations
 
+import json
 from datetime import date
+from math import hypot
 from typing import Annotated, Literal
 
 from pydantic import Field, StrictBool
@@ -281,3 +283,45 @@ def applied_rule_set_version(env: EnvelopeResult) -> str:
     digest = hashlib.sha256(repr(keys).encode()).hexdigest()[:16]
     prefix = "synthetic" if env.syntheticEvidence else "reviewed"
     return f"bm-rule/3.0:{prefix}:{digest}"
+
+
+# ------------------------------------------------------------------------------------------------ contract V3 route
+class GeometryUpgradeRequestV3(ContractModel):
+    """Read-side upgrade of a stored 0.1-draft revision to bm-geometry/3.0 (no persistence, no migration)."""
+
+    schemaVersion: Literal["captain-geometry-upgrade/3"]
+    geometry: dict
+    revision: int = Field(default=1, ge=1, le=100_000)
+    parentIntegrityHash: Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")] | None = None
+    sourceGeometryHash: Annotated[str, Field(max_length=80)] | None = None
+    algorithmVersion: Annotated[str, Field(max_length=120)] | None = None
+    land: MetricLand | None = None
+    site: SiteContextV3 | None = None
+    design: DesignInputsV3 = DesignInputsV3()
+
+
+def upgrade_geometry_request(req: GeometryUpgradeRequestV3) -> dict:
+    from shapely.geometry import Polygon
+
+    from app.geometry.contract_v3 import Pt, Site, SiteEdge, upgrade_v01
+
+    site = None
+    if req.land is not None and req.site is not None:
+        ring = _exterior(req.land)
+        if len(req.site.edgeRoles) == len(ring):
+            site = Site(
+                parcel=[Pt(x=x, y=y) for x, y in ring],
+                edges=[SiteEdge(index=i, role=role, lengthM=round(hypot(ring[(i + 1) % len(ring)][0] - ring[i][0],
+                                                                        ring[(i + 1) % len(ring)][1] - ring[i][1]), 6))
+                       for i, role in enumerate(req.site.edgeRoles)],
+                northBearingDeg=req.site.northBearingDeg,
+                northReference="GRID" if req.site.northBearingDeg is not None else None,
+                boundaryProvenance=req.site.boundaryProvenance,
+                landAreaM2=round(Polygon(ring).area, 6),
+            )
+    doc = upgrade_v01(
+        req.geometry, revision=req.revision, parent_integrity_hash=req.parentIntegrityHash,
+        source_geometry_hash=req.sourceGeometryHash, algorithm_version=req.algorithmVersion, site=site,
+        design={k: v for k, v in req.design.model_dump().items() if v is not None},
+    )
+    return json.loads(doc.model_dump_json())

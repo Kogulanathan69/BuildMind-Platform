@@ -107,3 +107,17 @@ def test_revision_chain(engine_alternative):
     first = upgrade_v01(engine_alternative["geometry"])
     second = upgrade_v01(engine_alternative["geometry"], revision=2, parent_integrity_hash=first.integrityHash)
     assert second.parentIntegrityHash == first.integrityHash and second.integrityHash != first.integrityHash
+
+
+def test_upgrade_route_is_authenticated_and_returns_verifiable_v3(engine_alternative):
+    from tests.v3.test_generation_v3 import _client, _post
+
+    c = _client()
+    body = {"schemaVersion": "captain-geometry-upgrade/3", "geometry": engine_alternative["geometry"],
+            "algorithmVersion": engine_alternative["algorithmVersion"],
+            "land": payload()["input"]["land"], "site": payload()["site"]}
+    assert _post(c, "/internal/v3/geometry/upgrade", body, token=None).status_code == 401
+    doc = _post(c, "/internal/v3/geometry/upgrade", body).json()
+    assert doc["schemaVersion"] == "bm-geometry/3.0" and verify(doc)
+    assert doc["site"]["edges"][0]["role"] == "FRONT" and doc["areas"]["landAreaM2"] == 600
+    assert _post(c, "/internal/v3/geometry/upgrade", {**body, "geometry": {"floors": "x"}}).status_code == 422

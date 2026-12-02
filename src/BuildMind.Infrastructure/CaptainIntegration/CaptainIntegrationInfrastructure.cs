@@ -120,6 +120,23 @@ public static class CaptainIntegrationInfrastructure
         services.TryAddScoped(p => new LandEdgeRoleService(p.GetRequiredService<BuildMind.Infrastructure.Persistence.BuildMindDbContext>(),
             p.GetRequiredService<BuildMind.Infrastructure.Persistence.Transactions.TransactionRunner>(), p.GetService<TimeProvider>() ?? TimeProvider.System,
             p.GetService<BuildMind.Application.Abstractions.ICurrentUser>()));
+        // V3 regulation-driven generation: approved rule store and context provider. Defaults keep V2 (rollback) and the
+        // STEP 8B / G06 hold (BuildMind:V3:GenerationEngine = v2, RealRuleActivationAuthorised = false).
+        services.TryAddSingleton(p =>
+        {
+            var cfg = p.GetRequiredService<IConfiguration>();
+            return new V3.V3Options
+            {
+                GenerationEngine = cfg[V3.V3Options.Section + ":GenerationEngine"] ?? "v2",
+                JurisdictionId = string.IsNullOrWhiteSpace(cfg[V3.V3Options.Section + ":JurisdictionId"]) ? null : cfg[V3.V3Options.Section + ":JurisdictionId"],
+                RealRuleActivationAuthorised = bool.TryParse(cfg[V3.V3Options.Section + ":RealRuleActivationAuthorised"], out var real) && real,
+            };
+        });
+        services.TryAddScoped(p => new V3.ApprovedRuleVersionStore(p.GetRequiredService<BuildMind.Infrastructure.Persistence.BuildMindDbContext>(),
+            p.GetRequiredService<V3.V3Options>(), p.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.TryAddScoped<BuildMind.Application.Features.Generation.Contracts.IV3GenerationContextProvider>(p => new V3.V3GenerationContextProvider(
+            p.GetRequiredService<BuildMind.Infrastructure.Persistence.BuildMindDbContext>(), p.GetRequiredService<V3.ApprovedRuleVersionStore>(),
+            p.GetRequiredService<V3.V3Options>(), p.GetService<TimeProvider>() ?? TimeProvider.System));
         services.TryAddScoped(p => new CaptainReadModels(p.GetRequiredService<BuildMind.Infrastructure.Persistence.BuildMindDbContext>(),
             p.GetService<TimeProvider>() ?? TimeProvider.System, new SurveyBlobReader(p.GetRequiredService<IConfiguration>())));
 

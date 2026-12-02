@@ -373,6 +373,7 @@ public sealed partial class GenerationService
     private readonly TimeProvider time;
     private readonly IGenerationJobQueue? queue;
     private readonly IApplicableRegulatoryConstraintResolver? constraintResolver;
+    private readonly IV3GenerationContextProvider? v3Context;
 
     public GenerationService(
         PlanningAccess access, ILandRevisionStore lands, IRequirementRevisionRepository requirements,
@@ -386,8 +387,10 @@ public sealed partial class GenerationService
         PlanningAccess access, ILandRevisionStore lands, IRequirementRevisionRepository requirements,
         IGenerationPolicyProvider policies, IRegulatoryEvidenceProvider evidence, IGenerationJobStore jobs,
         IPlanningComputeClient compute, TimeProvider time, IGenerationJobQueue? queue,
-        IApplicableRegulatoryConstraintResolver? constraintResolver = null)
+        IApplicableRegulatoryConstraintResolver? constraintResolver = null,
+        IV3GenerationContextProvider? v3Context = null)
     {
+        this.v3Context = v3Context;
         this.access = access;
         this.lands = lands;
         this.requirements = requirements;
@@ -628,7 +631,11 @@ public sealed partial class GenerationService
         GenerationResultDto result;
         try
         {
-            result = await compute.RunGenerationAsync(input, syntheticReviewedSetbacks, applicableConstraints, token).ConfigureAwait(false);
+            // V3 routing: only when the provider supplies a context (BuildMind:V3:GenerationEngine = v3). Rollback = v2.
+            var v3 = v3Context is null ? null : await v3Context.GetAsync(input, token).ConfigureAwait(false);
+            result = v3 is null
+                ? await compute.RunGenerationAsync(input, syntheticReviewedSetbacks, applicableConstraints, token).ConfigureAwait(false)
+                : await compute.RunGenerationV3Async(input, v3.Site, v3.Regulation, v3.Design, token).ConfigureAwait(false);
             if (result.ProjectId != running.ProjectId || result.LandRevisionId != running.LandRevisionId
                 || result.RequirementsRevisionId != running.RequirementsRevisionId || result.Seed != running.Seed
                 || result.Alternatives.Any(a => a.Geometry.ProjectId != running.ProjectId

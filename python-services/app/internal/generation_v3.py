@@ -366,6 +366,9 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
         geometry_v3 = build_geometry_v3(request, alt["geometry"], concept, run, env)
         extras = dict(extras)
         extras["furnitureValidation"] = validate_furniture(geometry_v3)
+        from app.architecture.site_layout import validate_site_access
+
+        extras["siteAccessValidation"] = validate_site_access(geometry_v3)
         extras["quality"] = _furniture_adjusted(extras["quality"], extras["furnitureValidation"])
         alternatives.append({"alternativeId": alt["alternativeId"], "planId": alt["geometry"]["planId"],
                              "strategy": concept.strategy, "footprint": concept.footprint,
@@ -527,6 +530,8 @@ def plan_site_elements(request, floors_doc: list[dict], run: "GenerationRunReque
                 for bay in layout.bays]
     if layout.path:
         elements.append(SiteElement(kind="PEDESTRIAN_PATH", polygon=[Pt(x=x, y=y) for x, y in layout.path], source="DESIGN_DEFAULT"))
+    for drive in layout.driveways:
+        elements.append(SiteElement(kind="DRIVEWAY", polygon=[Pt(x=x, y=y) for x, y in drive], source="DESIGN_DEFAULT"))
     return elements, layout
 
 

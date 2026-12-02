@@ -35,7 +35,7 @@ STYLE_FOOTPRINTS = {
     "ANY": (), "COMPACT_MODERN": ("RECTANGULAR", "STEPPED"), "LINEAR": ("LINEAR",), "L_SHAPED": ("L_SHAPED",),
     "COURTYARD": ("COURTYARD",), "U_SHAPED": ("U_SHAPED",),
 }
-SINGLE_STOREY_STYLES = frozenset({"L_SHAPED", "COURTYARD", "U_SHAPED"})
+SINGLE_STOREY_STYLES = frozenset({"COURTYARD", "U_SHAPED"})
 TARGET_AREA_MET = 0.10
 TARGET_AREA_PARTIAL = 0.25
 PROGRAMME_OVERHEAD = 1.15  # walls + minimum circulation over the sum of minimum room areas (concept default)

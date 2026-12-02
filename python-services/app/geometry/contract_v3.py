@@ -195,7 +195,7 @@ class Stair(_M):
 
 
 class SiteElement(_M):
-    kind: Literal["PARKING_BAY", "PEDESTRIAN_PATH"]
+    kind: Literal["PARKING_BAY", "PEDESTRIAN_PATH", "DRIVEWAY"]
     polygon: list[Pt]
     source: Source
 

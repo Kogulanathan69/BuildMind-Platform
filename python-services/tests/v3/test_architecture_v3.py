@@ -114,10 +114,24 @@ def test_narrow_site_rejects_unsuitable_strategies_and_reports_actual_count():
     assert doc["diagnostics"][0]["message"].startswith("Only 1 distinct feasible concept")
 
 
-def test_wing_strategies_refuse_multi_storey_programmes_honestly():
+def test_courtyard_and_u_strategies_refuse_multi_storey_programmes_honestly():
     result = engine(prog=TWO_STOREY, site=(30, 30))
-    for name in ("l-shaped-wings", "courtyard-house", "u-shaped-court"):
+    for name in ("courtyard-house", "u-shaped-court"):
         assert result.rejected[name] == "STRATEGY_SINGLE_STOREY_ONLY"
+
+
+def test_two_storey_l_shape_stacks_the_stair_and_supports_the_upper_floor():
+    prog = TWO_STOREY + [("veranda", 2, 2)]
+    c = by_strategy(engine(prog=prog, site=(30, 30)), "l-shaped-wings")
+    assert c.footprint == "L_SHAPED" and not c.quality.blocking
+    floors = {f["level"]: f for f in c.floors}
+    assert outline(floors[0]).buffer(0.01).contains(outline(floors[1]))
+    stairs = [next(Polygon([(p["x"], p["y"]) for p in r["polygon"]]) for r in floors[lv]["rooms"] if r["type"] == "staircase")
+              for lv in (0, 1)]
+    assert stairs[0].symmetric_difference(stairs[1]).area < 1e-6
+    doc = run(prog=prog, floors=2, parcel=[(0, 0), (30, 0), (30, 40), (0, 40)], requirements=req(storeys=2, style="L_SHAPED"))
+    alt = doc["v3"]["alternatives"][0]
+    assert alt["footprint"] == "L_SHAPED" and alt["geometryV3"]["stairs"] and alt["geometryV3"]["stairs"][0]["toLevel"] == 1
 
 
 def test_v3_success_alternatives_have_distinct_footprints_and_requirement_outcomes():

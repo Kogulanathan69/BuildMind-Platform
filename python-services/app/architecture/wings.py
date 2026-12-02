@@ -26,7 +26,7 @@ from app.architecture.program import PRIVATE, PUBLIC, DesignDefaults, Space
 WING_STRATEGIES = ("linear-gallery", "l-shaped-wings", "courtyard-house", "u-shaped-court")
 COURTYARD_MIN_M = 3.0      # concept-design default: smallest usable open court side
 L_ARM_MIN_M = 2.4          # concept-design default: an L arm must project at least this far
-SINGLE_STOREY_ONLY = frozenset({"l-shaped-wings", "courtyard-house", "u-shaped-court"})
+SINGLE_STOREY_ONLY = frozenset({"courtyard-house", "u-shaped-court"})
 FOOTPRINT_OF = {"linear-gallery": "LINEAR", "l-shaped-wings": "L_SHAPED", "courtyard-house": "COURTYARD",
                 "u-shaped-court": "U_SHAPED"}
 
@@ -114,10 +114,14 @@ def plan_wings(strategy: str, floors: dict[int, list[Space]], defaults: DesignDe
     if strategy == "linear-gallery":
         return _linear(floors, defaults, ensuites)
     stair, day, units = _zones(floors[0], ensuites)
+    if strategy == "l-shaped-wings":
+        if set(floors) != {0}:
+            return _l_multi(floors, defaults, ensuites)
+        if stair:
+            raise PlanningError("STAIR_WITHOUT_UPPER_FLOOR")
+        return [_l_shape(day, units, defaults, ensuites)]
     if stair:
         raise PlanningError("STRATEGY_SINGLE_STOREY_ONLY")
-    if strategy == "l-shaped-wings":
-        return [_l_shape(day, units, defaults, ensuites)]
     if strategy in ("courtyard-house", "u-shaped-court"):
         return [_court(day, units, defaults, ensuites, closed=strategy == "courtyard-house")]
     raise PlanningError("UNKNOWN_STRATEGY")
@@ -177,6 +181,62 @@ def _l_shape(day: list[Space], units: list[list[Space]], defaults: DesignDefault
     placed.append(corridor)
     return FloorLayout(0, tuple(placed), Rect(0.0, 0.0, length, _r(y_wing + reach)),
                        ensuites=_pairs(placed, ensuites), footprint="L_SHAPED")
+
+
+def _l_multi(floors: dict[int, list[Space]], defaults: DesignDefaults, ensuites: dict[str, str]) -> list[FloorLayout]:
+    """Multi-storey L: the day wing stays single-storey (its roof can serve as a terrace); upper floors stand on the
+    night wing. The staircase is the first room of the night wing on every level, so it stacks exactly; the ground
+    night wing is lengthened (living/sleeping rooms stretch) only as far as needed to carry the floors above."""
+    stair, day, units = _zones(floors[0], ensuites)
+    if not stair:
+        raise PlanningError("STAIR_REQUIRED_FOR_UPPER_FLOORS")
+    night = stair[:1] + [s for u in units for s in u]
+    uppers: dict[int, list[Space]] = {}
+    for level in sorted(l for l in floors if l > 0):
+        ustair, uday, uunits = _zones(floors[level], ensuites)
+        if not ustair:
+            raise PlanningError("STAIR_NOT_CONTINUOUS")
+        uppers[level] = ustair[:1] + uday + [s for u in uunits for s in u]
+    if not day:
+        raise PlanningError("L_SHAPE_NEEDS_DAY_AND_NIGHT_ZONES")
+    c = defaults.corridorWidthM
+    ds = band_depth(day, defaults)
+    dn = max(band_depth(night, defaults), *(band_depth(u, defaults) for u in uppers.values()))
+    arm = dn + c
+    stair_w = _width_for(stair[0], dn)
+    for spaces in uppers.values():
+        if abs(_width_for(spaces[0], dn) - stair_w) > 1e-6:
+            raise PlanningError("STAIR_NOT_CONTINUOUS")
+    upper_len = {lvl: _r(sum(_widths(u, dn))) for lvl, u in uppers.items()}
+    # The ground arm must carry the floors above. If its own rooms are too short, day rooms (service first, then
+    # dining) move under the bedrooms rather than inflating a bathroom or the stair.
+    movable = [s for s in reversed(day) if s.room_type in ("storeRoom", "utility", "kitchen", "diningRoom")]
+    while sum(_widths(night, dn)) < max(upper_len.values()) - 1e-6 and movable and len(day) > 1:
+        room = movable.pop(0)
+        day.remove(room)
+        night.insert(1, room)
+    day_w = _fit(day, ds, max(sum(_widths(day, ds)), arm + L_ARM_MIN_M), defaults, must=False)
+    length = _r(sum(day_w))
+    if length - arm < L_ARM_MIN_M - 1e-6:
+        raise PlanningError("L_SHAPE_ARM_TOO_SHORT")
+    reach = _r(max(sum(_widths(night, dn)), *upper_len.values()))
+    night_w = _fit(night, dn, reach, defaults, must=True)
+    if sum(night_w) < max(upper_len.values()) - 1e-6:
+        raise PlanningError("UPPER_FLOOR_LAYOUT_UNSATISFIABLE")
+    y_wing = _r(ds + c)
+    x_col = _r(length - c - dn)
+    ground = _row(day, day_w, ds, 0.0, 0.0, axis="x", band="south")
+    ground += _row(night, night_w, dn, y_wing, x_col, axis="y", band="west")
+    ground.append(PlacedSpace("corridor-0", "hallway", Rect(0.0, ds, length, y_wing), "corridor",
+                              extra=(Rect(_r(length - c), y_wing, length, _r(y_wing + sum(night_w))),)))
+    envelope = Rect(0.0, 0.0, length, _r(y_wing + sum(night_w)))
+    layouts = [FloorLayout(0, tuple(ground), envelope, ensuites=_pairs(ground, ensuites), footprint="L_SHAPED")]
+    for level, spaces in uppers.items():
+        widths = _widths(spaces, dn)
+        placed = _row(spaces, widths, dn, y_wing, x_col, axis="y", band="west")
+        placed.append(PlacedSpace(f"corridor-{level}", "hallway", Rect(_r(length - c), y_wing, length, _r(y_wing + sum(widths))), "corridor"))
+        layouts.append(FloorLayout(level, tuple(placed), envelope, ensuites=_pairs(placed, ensuites), footprint="L_SHAPED"))
+    return layouts
 
 
 # ------------------------------------------------------------------------------------------------ courtyard / U

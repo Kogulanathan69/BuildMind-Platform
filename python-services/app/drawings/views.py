@@ -622,7 +622,7 @@ def site_view(doc: dict, scale: int, evidence: dict | None = None) -> View:
         pts = tuple((p["x"], p["y"]) for p in el["polygon"])
         view.add(Poly(pts, "A-SITE-PARK", fill=None, weight=0.25))
         c = Polygon(pts).representative_point()
-        labels.place([(c.x, c.y)], [("P" if el["kind"] == "PARKING_BAY" else "PATH", True)], sizes=(SMALL,))
+        labels.place([(c.x, c.y)], [({"PARKING_BAY": "P", "DRIVEWAY": "DRIVEWAY"}.get(el["kind"], "PATH"), True)], sizes=(SMALL,))
     c = face.representative_point()
     labels.place([(c.x, c.y)], [("PROPOSED HOUSE", True), (f"{len(doc['floors'])} storey(s)", False)])
     _north_arrow(view, site)

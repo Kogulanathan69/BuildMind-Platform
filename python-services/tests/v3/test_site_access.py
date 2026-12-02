@@ -54,3 +54,31 @@ def test_too_many_bays_and_missing_frontage_are_reported():
 def test_insufficient_parking_fails_the_rule_honestly():
     result = run_generation_v3(request(parking=1, rules=[*NO_HEIGHT, rule("MIN_PARKING_SPACES", 2)]))
     assert result["alternatives"] == [] and result["outcome"] in ("INFEASIBLE", "NEEDS_REVIEW")
+
+
+def test_v3_alternatives_carry_independent_site_access_validation():
+    from tests.v3.test_architecture_v3 import req, run
+
+    doc = run(requirements=req(parkingSpaces=2))
+    for a in doc["v3"]["alternatives"]:
+        v = a["siteAccessValidation"]
+        bays = [c for c in v["checks"] if c["kind"] == "PARKING_BAY"]
+        assert len(bays) == 2 and all(c["access"] in ("DIRECT", "DRIVEWAY") and c["manoeuvring"] == "REVIEW_REQUIRED" for c in bays)
+        assert v["passed"], v["issues"]
+
+
+def test_site_access_validator_rejects_a_bay_without_road_access():
+    import copy
+
+    from app.architecture.site_layout import validate_site_access
+    from tests.v3.test_architecture_v3 import req, run
+
+    g = copy.deepcopy(run(requirements=req(parkingSpaces=1))["v3"]["alternatives"][0]["geometryV3"])
+    bay = next(e for e in g["siteElements"] if e["kind"] == "PARKING_BAY")
+    ys = [p["y"] for p in g["site"]["parcel"]]
+    shift = (max(ys) - 6.0) - min(p["y"] for p in bay["polygon"])  # move the bay to the rear, away from the road
+    for p in bay["polygon"]:
+        p["y"] += shift
+    codes = {i["code"] for i in validate_site_access(g)["issues"]}
+    assert "NO_ROAD_ACCESS" in codes
+

@@ -174,6 +174,84 @@ def meaningfully_distinct(a: dict, b: dict) -> bool:
     return topology_distance(adjacency_signature(a), adjacency_signature(b)) >= MIN_TOPOLOGY_DISTANCE
 
 
+# ---------------------------------------------------------------- circulation
+MIN_CORRIDOR_CLEAR_M = 0.9   # concept-design preference, not a statutory width
+MIN_DOOR_M = 0.7
+
+
+def circulation_problems(geometry: dict) -> tuple[list[str], list[str]]:
+    """Door-graph checks on the actual openings (not on residual space).
+
+    Returns (blocking, warnings): every space reachable from an exterior door (upper floors through the
+    staircase), no bathroom on the only route to another space, bedrooms flagged when they are a pass-through,
+    hallway clear width and door widths.
+    """
+    blocking: list[str] = []
+    warnings: list[str] = []
+    graph: dict[str, set[str]] = {}
+    kinds: dict[str, str] = {}
+    stairs_by_level: dict[int, list[str]] = {}
+    for floor in geometry["floors"]:
+        walls = {w["id"]: w for w in floor["walls"]}
+        by_wall: dict[str, list[str]] = {}
+        for room in floor["rooms"]:
+            graph.setdefault(room["id"], set())
+            kinds[room["id"]] = room["type"]
+            for wid in room["wallIds"]:
+                by_wall.setdefault(wid, []).append(room["id"])
+            if room["type"] == "staircase":
+                stairs_by_level.setdefault(floor["level"], []).append(room["id"])
+            if room["type"] in CIRCULATION_TYPES:
+                poly = _poly(room["polygon"])
+                minx, miny, maxx, maxy = poly.bounds
+                thickest = max((walls[w]["thickness"] for w in room["wallIds"] if w in walls), default=0.0)
+                if min(maxx - minx, maxy - miny) - thickest < MIN_CORRIDOR_CLEAR_M - 1e-9:
+                    blocking.append("CORRIDOR_TOO_NARROW")
+        for opening in floor["openings"]:
+            if opening["type"] != "door":
+                continue
+            if opening["width"] < MIN_DOOR_M - 1e-9:
+                warnings.append("DOOR_NARROWER_THAN_CONCEPT_MINIMUM")
+            sides = by_wall.get(opening["wallId"], [])
+            if len(sides) == 2:
+                graph[sides[0]].add(sides[1])
+                graph[sides[1]].add(sides[0])
+            elif len(sides) == 1 and floor["level"] == 0:
+                graph.setdefault("outside", set()).add(sides[0])
+                graph[sides[0]].add("outside")
+    levels = sorted(stairs_by_level)
+    for lower, upper in zip(levels, levels[1:]):
+        for a in stairs_by_level[lower]:
+            for b in stairs_by_level[upper]:
+                graph[a].add(b)
+                graph[b].add(a)
+
+    def reach(skip: str | None = None) -> set[str]:
+        seen, stack = {"outside"}, ["outside"]
+        while stack:
+            node = stack.pop()
+            for nxt in graph.get(node, ()):
+                if nxt not in seen and nxt != skip:
+                    seen.add(nxt)
+                    stack.append(nxt)
+        return seen
+
+    rooms = set(kinds)
+    if "outside" not in graph:
+        return sorted(set(blocking + ["NO_ENTRANCE"])), sorted(set(warnings))
+    if not rooms <= reach():
+        blocking.append("CIRCULATION_ROOM_UNREACHABLE")
+    else:
+        for room, kind in kinds.items():
+            if kind not in ("bathroom", "bedroom"):
+                continue
+            cut_off = rooms - reach(skip=room) - {room}
+            if cut_off:
+                (blocking if kind == "bathroom" else warnings).append(
+                    "BATHROOM_PASS_THROUGH" if kind == "bathroom" else "BEDROOM_PASS_THROUGH")
+    return sorted(set(blocking)), sorted(set(warnings))
+
+
 # ---------------------------------------------------------------- quality
 @dataclass
 class QualityReport:
@@ -197,6 +275,9 @@ def assess_quality(geometry: dict, *, furniture_missing: int = 0, furniture_requ
         blocking.append("NET_TO_GROSS_BELOW_CONCEPT_GATE")
     if metrics.circulation_share > gate_circulation:
         blocking.append("CIRCULATION_SHARE_ABOVE_CONCEPT_GATE")
+    circ_blocking, circ_warnings = circulation_problems(geometry)
+    blocking += circ_blocking
+    warnings += circ_warnings
 
     habitable = lit = 0
     bedrooms_next_to_living = bedrooms = 0

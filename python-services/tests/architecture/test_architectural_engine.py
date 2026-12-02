@@ -403,3 +403,65 @@ def test_legacy_engine_rollback_switch(monkeypatch):
     monkeypatch.setenv("BM_GENERATION_ENGINE", "legacy")
     legacy = run_generation(request())
     assert legacy["algorithmVersion"] == "captain-generation-adapter/1+d04"
+
+
+# ------------------------------------------------------------------ circulation (door graph)
+def test_generated_concepts_pass_the_door_graph_checks():
+    from app.architecture.assessment import circulation_problems
+    for concept in generate_concepts(slots=SCENARIO_A, buildable=BUILDABLE_20x30, id_factory=_ids).concepts:
+        assert circulation_problems({"floors": concept.floors}) == ([], [])
+
+
+def test_two_storey_upper_rooms_are_reached_through_the_stairs():
+    from app.architecture.assessment import circulation_problems
+    slots = [_slot("livingRoom", 4, 3), _slot("kitchen", 2.5, 2.5), _slot("staircase", 2.4, 2.4, 0),
+             _slot("bedroom", 3, 3, 1, 1), _slot("bathroom", 2, 2, 1, 1), _slot("staircase", 2.4, 2.4, 1)]
+    concept = generate_concepts(slots=slots, buildable=box(0, 0, 16, 20), id_factory=_ids).concepts[0]
+    assert circulation_problems({"floors": concept.floors})[0] == []
+    import copy
+    no_stair = copy.deepcopy({"floors": concept.floors})
+    for floor in no_stair["floors"]:
+        for room in floor["rooms"]:
+            if room["type"] == "staircase" and floor["level"] == 1:
+                room["type"] = "storeRoom"  # the upper floor loses its vertical connection
+    assert "CIRCULATION_ROOM_UNREACHABLE" in circulation_problems(no_stair)[0]
+
+
+def test_removing_a_room_door_makes_it_unreachable_and_bathroom_pass_through_is_blocking():
+    from app.architecture.assessment import circulation_problems
+    import copy
+    concept = generate_concepts(slots=SCENARIO_A, buildable=BUILDABLE_20x30, id_factory=_ids).concepts[0]
+    floor = concept.floors[0]
+    bedroom = next(r for r in floor["rooms"] if r["type"] == "bedroom")
+    hallway = next(r for r in floor["rooms"] if r["type"] == "hallway")
+    shared = set(bedroom["wallIds"]) & set(hallway["wallIds"])
+    cut = copy.deepcopy(concept.floors)
+    cut[0]["openings"] = [o for o in cut[0]["openings"] if o["wallId"] not in shared]
+    assert "CIRCULATION_ROOM_UNREACHABLE" in circulation_problems({"floors": cut})[0]
+    # a bathroom that is the only route to a bedroom
+    bath = next(r for r in floor["rooms"] if r["type"] == "bathroom")
+    via = copy.deepcopy(concept.floors)
+    via[0]["openings"] = [o for o in via[0]["openings"] if o["wallId"] not in shared]
+    bath_bed = set(bath["wallIds"]) & set(bedroom["wallIds"])
+    if bath_bed:
+        via[0]["openings"].append({"id": str(uuid4()), "type": "door", "wallId": next(iter(bath_bed)), "offset": 0.2, "width": 0.8})
+        assert "BATHROOM_PASS_THROUGH" in circulation_problems({"floors": via})[0]
+
+
+def test_a_narrow_hallway_is_rejected():
+    from app.architecture.assessment import circulation_problems
+    import copy
+    concept = generate_concepts(slots=SCENARIO_A, buildable=BUILDABLE_20x30, id_factory=_ids).concepts[0]
+    narrow = copy.deepcopy(concept.floors)
+    hall = next(r for r in narrow[0]["rooms"] if r["type"] == "hallway")
+    ys = sorted({p["y"] for p in hall["polygon"]})
+    xs = sorted({p["x"] for p in hall["polygon"]})
+    if ys[-1] - ys[0] < xs[-1] - xs[0]:
+        for p in hall["polygon"]:
+            if p["y"] == ys[-1]:
+                p["y"] = ys[0] + 0.8
+    else:
+        for p in hall["polygon"]:
+            if p["x"] == xs[-1]:
+                p["x"] = xs[0] + 0.8
+    assert "CORRIDOR_TOO_NARROW" in circulation_problems({"floors": narrow})[0]

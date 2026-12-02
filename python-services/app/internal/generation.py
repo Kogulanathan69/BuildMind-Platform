@@ -101,6 +101,8 @@ _MESSAGES = {
     "CIRCULATION_SHARE_ABOVE_CONCEPT_GATE": "Corridors would take too much of the building area.",
     "ENTRANCE_NOT_PLACEABLE": "No exterior wall can take an entrance door.",
     "ROOM_NOT_CONNECTED_TO_CIRCULATION": "A room cannot be reached from the corridor.",
+    "BEDROOM_PASS_THROUGH": "Another space can only be reached through a bedroom.",
+    "DOOR_NARROWER_THAN_CONCEPT_MINIMUM": "A door is narrower than the concept-design minimum width.",
 }
 
 _D04_OUTCOME = {

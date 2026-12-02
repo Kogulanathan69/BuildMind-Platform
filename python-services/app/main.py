@@ -15,6 +15,12 @@ from pydantic import Field, RootModel, ValidationError
 from typing import Annotated, Union
 from app.internal.auth import AUTH_HEADER, REQUIRED_WITHOUT_TOKENS, InternalAuth
 from app.internal.generation import ExtendedGenerationRunRequest, GenerationRunRequest, run_generation
+from app.internal.generation_v3 import (
+    EnvelopeEvaluationRequestV3,
+    GenerationRunRequestV3,
+    evaluate_envelope_request,
+    run_generation_v3,
+)
 from app.plans.generation.routes import router as plans_generation_router
 from app.internal.land import DependencyUnavailable as LandDependencyUnavailable
 from app.internal.land import LandFeasibilityRequest, LandValidationRequest, assess_land_feasibility, validate_land
@@ -47,7 +53,10 @@ EXACT_PLAN_MAX_BODY_BYTES = 8 * 1024 * 1024
 
 
 GenerationRunEnvelope = RootModel[
-    Annotated[Union[GenerationRunRequest, ExtendedGenerationRunRequest], Field(discriminator="schemaVersion")]
+    Annotated[
+        Union[GenerationRunRequest, ExtendedGenerationRunRequest, GenerationRunRequestV3],
+        Field(discriminator="schemaVersion"),
+    ]
 ]
 
 
@@ -159,7 +168,14 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
 
     @application.post("/internal/v1/generation/run")
     async def generation_run(request: Request):
-        return run_generation((await body(request, GenerationRunEnvelope)).root)
+        run = (await body(request, GenerationRunEnvelope)).root
+        if isinstance(run, GenerationRunRequestV3):
+            return await run_in_threadpool(run_generation_v3, run)
+        return run_generation(run)
+
+    @application.post("/internal/v3/envelope/evaluate")
+    async def envelope_evaluate(request: Request):
+        return await run_in_threadpool(evaluate_envelope_request, await body(request, EnvelopeEvaluationRequestV3))
 
     @application.post("/internal/v1/plans/validate")
     async def plan_validate(request: Request):

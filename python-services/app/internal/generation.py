@@ -603,7 +603,6 @@ def _legacy_engine_requested() -> bool:
 
 
 def _run_architectural(run: Union[GenerationRunRequest, ExtendedGenerationRunRequest]) -> dict:
-    from app.architecture.assessment import plan_metrics
     from app.architecture.engine import generate_concepts
 
     request = run.input
@@ -665,10 +664,20 @@ def _run_architectural(run: Union[GenerationRunRequest, ExtendedGenerationRunReq
         outcome = "INFEASIBLE" if result.failure in _ARCH_INFEASIBLE else "NEEDS_REVIEW"
         return _failure(request, outcome, result.failure)
 
+    return _architectural_document(request, float(parcel.polygon.area), result.concepts, slots, run.applicableConstraints)
+
+
+
+def _architectural_document(request, land_area: float, concepts, slots, applicable_constraints,
+                            extra_warnings: tuple[tuple[str, str | None], ...] = (),
+                            rule_set_version: str | None = None) -> dict:
+    """Shared V2/V3 builder: concept floors -> validated GenerationResult (or a failure document)."""
+    from app.architecture.assessment import plan_metrics
+
+    revision = (request.projectId, request.landRevisionId, request.requirementsRevisionId)
     validated_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
-    land_area = float(parcel.polygon.area)
     alternatives = []
-    for concept in result.concepts:
+    for concept in concepts:
         plan_id = _id(*revision, request.seed, ARCH_ALGORITHM_VERSION, concept.strategy)
         geometry = {
             "schemaVersion": GEOMETRY_SCHEMA,
@@ -679,8 +688,8 @@ def _run_architectural(run: Union[GenerationRunRequest, ExtendedGenerationRunReq
             "coordinateSystem": request.land.coordinateSystem.model_dump(mode="json"),
             "floors": concept.floors,
         }
-        if run.applicableConstraints is not None:
-            comp = evaluate_plan_compliance(land_area_m2=land_area, floors=concept.floors, constraints=run.applicableConstraints)
+        if applicable_constraints is not None:
+            comp = evaluate_plan_compliance(land_area_m2=land_area, floors=concept.floors, constraints=applicable_constraints)
             if comp.review_codes:
                 return _failure(request, "NEEDS_REVIEW", comp.review_codes[0])
             if comp.blocking_codes:
@@ -694,6 +703,7 @@ def _run_architectural(run: Union[GenerationRunRequest, ExtendedGenerationRunReq
             _diagnostic("ARCHITECTURAL_DESIGN_DEFAULTS", "WARNING"),
             _diagnostic("CONCEPT_REQUIRES_PROFESSIONAL_REVIEW", "WARNING"),
             *[_diagnostic(code, "WARNING") for code in concept.warnings],
+            *[_diagnostic(code, "WARNING", message) for code, message in extra_warnings],
         ]
         alternatives.append({
             "projectId": str(request.projectId),
@@ -718,7 +728,7 @@ def _run_architectural(run: Union[GenerationRunRequest, ExtendedGenerationRunReq
                 "regulatoryEvidenceStatus": "REVIEWED",
                 "hasBlockingIssues": False,
                 "validatorVersion": "bm-architectural-validation/2",
-                "ruleSetVersion": request.regulatoryEvidence.ruleSetVersion,
+                "ruleSetVersion": rule_set_version or request.regulatoryEvidence.ruleSetVersion,
                 "validatedAtUtc": validated_at,
                 "diagnostics": [d.model_dump(mode="json") for d in warnings],
             },

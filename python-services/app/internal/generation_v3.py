@@ -1,0 +1,283 @@
+"""V3 regulation-driven generation (Modules 01, 05, 07, 10 integration).
+
+``captain-generation-run/3`` adds the confirmed site context (north bearing, boundary provenance, a role per
+parcel edge, road centrelines, declared exclusions), approved ``bm-rule/3.0`` rules with the project facts
+needed to resolve them, and optional design inputs (floor heights). The pipeline is:
+
+    parcel → applicability (V3 resolver) → buildable envelope V3 → road-facing generation → capacity check
+
+The legacy ``regulatoryEvidence`` block of the input is not used for setbacks on this path; V3 rules are.
+Real (non-synthetic) rules cannot be activated here: the activation flag is fixed to False while STEP 8B /
+G06 is on hold, so the server refuses such rules even if a caller tries to send them as authorised.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Annotated, Literal
+
+from pydantic import Field, StrictBool
+
+from app.architecture.site_orientation import (
+    angular_error_deg,
+    entrance_facing,
+    front_frontage,
+    quarter_turns_towards_road,
+    turn_floors,
+    turn_geometry,
+)
+from app.geometry.envelope_v3 import (
+    MESSAGES as ENVELOPE_MESSAGES,
+    EnvelopeInput,
+    EnvelopeResult,
+    Exclusion,
+    RequestedProgramme,
+    compute_envelope,
+)
+from app.geometry.footprint.contracts import ContractModel, CoordinatePoint, MetricLand
+from app.geometry.footprint.parcel import ConfirmedMetricParcel, ParcelError, validate_confirmed_parcel
+from app.internal.generation import ExtendedGenerationInput
+from app.regulations.v3 import ApprovedRule, ProjectContext, authoritative_rules, resolve_applicability
+
+EdgeRoleV3 = Literal["FRONT", "REAR", "SIDE", "UNKNOWN"]
+Provenance = Literal["USER_ESTIMATED", "MAP_DERIVED", "SURVEY_EXTRACTED", "PROFESSIONALLY_VERIFIED"]
+Text = Annotated[str, Field(min_length=1, max_length=200)]
+
+
+class ExclusionV3(ContractModel):
+    kind: Literal["EASEMENT", "NO_BUILD_ZONE", "ACCESS_RESTRICTION"]
+    polygon: list[CoordinatePoint] = Field(min_length=3, max_length=512)
+    provenance: Literal["USER_DECLARED", "SURVEY_EXTRACTED", "PROFESSIONALLY_VERIFIED"]
+    label: str = Field(default="", max_length=120)
+
+
+class SiteContextV3(ContractModel):
+    northBearingDeg: float | None = Field(default=None, ge=0, lt=360, allow_inf_nan=False)
+    boundaryProvenance: Provenance
+    edgeRoles: list[EdgeRoleV3] = Field(min_length=3, max_length=128)
+    roadCentrelines: list[list[CoordinatePoint]] = Field(default_factory=list, max_length=8)
+    exclusions: list[ExclusionV3] = Field(default_factory=list, max_length=32)
+
+
+class RegulationContextV3(ContractModel):
+    jurisdictionId: Text | None = None
+    onDate: date
+    zone: Text | None = None
+    buildingUse: Text | None = None
+    buildingType: Text | None = None
+    roadClass: Text | None = None
+    rules: list[ApprovedRule] = Field(default_factory=list, max_length=500)
+    # Hold: STEP 8B / G06. The only accepted value is False.
+    realRuleActivationAuthorised: Literal[False] = False
+
+
+class DesignInputsV3(ContractModel):
+    floorToFloorM: float | None = Field(default=None, gt=2.0, le=6.0, allow_inf_nan=False)
+    plinthM: float | None = Field(default=None, ge=0, le=3.0, allow_inf_nan=False)
+    parapetM: float | None = Field(default=None, ge=0, le=3.0, allow_inf_nan=False)
+
+
+class EnvelopeEvaluationRequestV3(ContractModel):
+    schemaVersion: Literal["captain-envelope-evaluate/3"]
+    projectId: Annotated[str, Field(min_length=1, max_length=64)]
+    landRevisionId: Annotated[str, Field(min_length=1, max_length=64)]
+    land: MetricLand
+    site: SiteContextV3
+    regulation: RegulationContextV3
+    design: DesignInputsV3 = DesignInputsV3()
+    floors: int | None = Field(default=None, ge=1, le=3)
+
+
+class GenerationRunRequestV3(ContractModel):
+    schemaVersion: Literal["captain-generation-run/3"]
+    input: ExtendedGenerationInput
+    site: SiteContextV3
+    regulation: RegulationContextV3
+    design: DesignInputsV3 = DesignInputsV3()
+    syntheticReviewedSetbacks: StrictBool = False  # ignored on V3 (kept for envelope symmetry with v1/v2)
+
+
+# Most decisive first: the reason a customer must resolve before anything else can be evaluated.
+REVIEW_PRIORITY = (
+    "PARCEL_INVALID", "EDGE_ROLES_INCOMPLETE", "RULE_UNRESOLVED", "RULE_CONFLICT", "EDGE_ROLE_UNRESOLVED",
+    "SETBACK_NOT_ESTABLISHED", "CAPACITY_NOT_ESTABLISHED", "ROAD_CENTRELINE_NOT_ESTABLISHED",
+    "ENVELOPE_DISCONNECTED", "FLOOR_HEIGHT_NOT_ESTABLISHED", "RULE_EXCEPTIONS_REVIEW", "HEIGHT_DATUM_REVIEW",
+    "CATEGORY_NOT_EVALUATED",
+)
+
+
+def decisive_review_code(diagnostics: tuple[str, ...]) -> str:
+    for code in REVIEW_PRIORITY:
+        if code in diagnostics:
+            return code
+    return "REGULATION_REVIEW_REQUIRED"
+
+
+# ------------------------------------------------------------------------------------------------ helpers
+def _exterior(land) -> list[tuple[float, float]]:
+    pts = [(p.x, p.y) for p in land.boundary.exterior]
+    return pts[:-1] if pts and pts[0] == pts[-1] else pts
+
+
+def evaluate_envelope(land, site: SiteContextV3, regulation: RegulationContextV3, design: DesignInputsV3,
+                      floors: int | None) -> EnvelopeResult:
+    from shapely.geometry import Polygon
+
+    ring = _exterior(land)
+    usable, _refused = authoritative_rules(regulation.rules, real_rule_activation_authorised=False)
+    plot_area = Polygon(ring).area if len(ring) >= 3 else None
+    ctx = ProjectContext(
+        jurisdictionId=regulation.jurisdictionId, onDate=regulation.onDate, zone=regulation.zone,
+        buildingUse=regulation.buildingUse, buildingType=regulation.buildingType, roadClass=regulation.roadClass,
+        floors=floors, plotAreaM2=plot_area,
+    )
+    applicability = resolve_applicability(usable, ctx)
+    return compute_envelope(EnvelopeInput(
+        parcel=tuple(ring),
+        edgeRoles=tuple(site.edgeRoles),
+        applicability=applicability,
+        roadCentrelines=tuple(tuple((p.x, p.y) for p in line) for line in site.roadCentrelines if len(line) >= 2),
+        exclusions=tuple(Exclusion(e.kind, tuple((p.x, p.y) for p in e.polygon), e.provenance, e.label)
+                         for e in site.exclusions),
+        programme=RequestedProgramme(floors=floors, floorToFloorM=design.floorToFloorM, plinthM=design.plinthM,
+                                     parapetM=design.parapetM),
+    ))
+
+
+def envelope_document(result: EnvelopeResult, site: SiteContextV3) -> dict:
+    return {
+        "schemaVersion": "captain-envelope-result/3",
+        "status": result.status,
+        "policyVersion": result.policyVersion,
+        "landAreaM2": result.landAreaM2,
+        "envelope": [[{"x": x, "y": y} for x, y in part] for part in result.envelopeParts],
+        "envelopeAreaM2": result.envelopeAreaM2,
+        "maxFootprintM2": result.maxFootprintM2,
+        "maxGrossFloorAreaM2": result.maxGrossFloorAreaM2,
+        "maxFloors": result.maxFloors,
+        "evidence": [e.__dict__ | {"edges": list(e.edges)} for e in result.evidence],
+        "diagnostics": [{"code": c, "message": result.messages[c]} for c in result.diagnostics],
+        "notEvaluated": list(result.notEvaluated),
+        "syntheticEvidence": result.syntheticEvidence,
+        "site": {
+            "northBearingDeg": site.northBearingDeg,
+            "northEstablished": site.northBearingDeg is not None,
+            "boundaryProvenance": site.boundaryProvenance,
+            "legallyCertifiedBoundary": site.boundaryProvenance == "PROFESSIONALLY_VERIFIED",
+            "edgeRoles": list(site.edgeRoles),
+        },
+    }
+
+
+def evaluate_envelope_request(req: EnvelopeEvaluationRequestV3) -> dict:
+    return envelope_document(evaluate_envelope(req.land, req.site, req.regulation, req.design, req.floors), req.site)
+
+
+# ------------------------------------------------------------------------------------------------ generation
+def run_generation_v3(run: GenerationRunRequestV3) -> dict:
+    from shapely.geometry import Polygon
+
+    from app.architecture.assessment import plan_metrics
+    from app.architecture.engine import generate_concepts
+    from app.architecture.program import DesignDefaults
+    from app.internal.generation import (
+        _ARCH_INFEASIBLE,
+        ARCH_ALGORITHM_VERSION,
+        _architectural_document,
+        _failure,
+        _id,
+    )
+
+    request = run.input
+    try:
+        validate_confirmed_parcel(
+            ConfirmedMetricParcel(projectId=request.projectId, landRevisionId=request.landRevisionId, land=request.land),
+            request.projectId, request.landRevisionId,
+        )
+    except ParcelError as error:
+        code = str(error)
+        return _failure(request, "UNSUPPORTED" if code.endswith("_UNSUPPORTED") else "INFEASIBLE", code)
+
+    floors = request.floorCount
+    env = evaluate_envelope(request.land, run.site, run.regulation, run.design, floors)
+    if env.status == "INFEASIBLE":
+        blocking = [c for c in env.diagnostics if c in (
+            "ENVELOPE_EMPTY", "PLOT_BELOW_MINIMUM", "FLOORS_EXCEED_CAPACITY", "FOOTPRINT_EXCEEDS_CAPACITY",
+            "GFA_EXCEEDS_CAPACITY")]
+        return _failure(request, "INFEASIBLE", blocking[0] if blocking else env.diagnostics[0])
+    if not env.envelopeParts:
+        return _failure(request, "NEEDS_REVIEW", decisive_review_code(env.diagnostics))
+    if len(env.envelopeParts) > 1:
+        return _failure(request, "NEEDS_REVIEW", "ENVELOPE_DISCONNECTED")
+
+    slots = list(request.roomProgram.rooms)
+    if any(getattr(s, "floorLevel", 0) >= floors for s in slots):
+        return _failure(request, "INFEASIBLE", "UPPER_FLOOR_LAYOUT_UNSATISFIABLE")
+
+    ring = _exterior(request.land)
+    parcel = Polygon(ring)
+    frontage = front_frontage(parcel, ring, tuple(run.site.edgeRoles))
+    k = quarter_turns_towards_road(frontage.outwardNormal) if frontage else 0
+    buildable = turn_geometry(Polygon(env.envelopeParts[0]), k)
+
+    revision = (request.projectId, request.landRevisionId, request.requirementsRevisionId)
+
+    def id_factory(strategy: str):
+        plan_id = _id(*revision, request.seed, ARCH_ALGORITHM_VERSION, strategy)
+        return lambda *parts: str(_id(plan_id, *parts))
+
+    defaults = DesignDefaults()
+    result = generate_concepts(slots=slots, buildable=buildable, defaults=defaults, id_factory=id_factory)
+    if result.failure is not None:
+        outcome = "INFEASIBLE" if result.failure in _ARCH_INFEASIBLE else "NEEDS_REVIEW"
+        return _failure(request, outcome, result.failure)
+
+    kept = []
+    capacity_failures: list[str] = []
+    for concept in result.concepts:
+        concept.floors = turn_floors(concept.floors, (4 - k) % 4)
+        metrics = plan_metrics({"floors": concept.floors})
+        if env.maxFootprintM2 is not None and metrics.footprintM2 - env.maxFootprintM2 > 1e-6:
+            capacity_failures.append("FOOTPRINT_EXCEEDS_CAPACITY")
+            continue
+        if env.maxGrossFloorAreaM2 is not None and metrics.grossFloorAreaM2 - env.maxGrossFloorAreaM2 > 1e-6:
+            capacity_failures.append("GFA_EXCEEDS_CAPACITY")
+            continue
+        if frontage is not None:
+            facing = entrance_facing(concept.floors, frontage.outwardNormal, defaults.exteriorWallM)
+            if facing is False:
+                concept.warnings.append("ENTRANCE_NOT_ROAD_FACING")
+        kept.append(concept)
+    if not kept:
+        return _failure(request, "INFEASIBLE", capacity_failures[0] if capacity_failures else "GENERATION_FAILED")
+    if len(kept) < len(result.concepts):
+        # Dropping concepts must not be hidden; fewer than three is honest insufficient diversity.
+        return _failure(request, "NEEDS_REVIEW", "INSUFFICIENT_DIVERSITY")
+
+    extra: list[tuple[str, str | None]] = []
+    review_codes = [c for c in env.diagnostics if c not in ("SYNTHETIC_REGULATORY_EVIDENCE",)]
+    for code in review_codes:
+        extra.append((code, ENVELOPE_MESSAGES[code]))
+    if frontage is None:
+        extra.append(("ROAD_FRONTAGE_NOT_ESTABLISHED",
+                      "No parcel edge is confirmed as road frontage; entrance orientation is not road-aware."))
+    elif angular_error_deg(frontage.outwardNormal, k) > 1.0:
+        extra.append(("FRONTAGE_ORIENTATION_APPROXIMATED",
+                      "The road frontage is not parallel to the land frame; the plan is oriented to the nearest axis."))
+    if run.site.northBearingDeg is None:
+        extra.append(("NORTH_NOT_ESTABLISHED", "North bearing is not confirmed; drawings cannot show a north arrow."))
+    if run.site.boundaryProvenance != "PROFESSIONALLY_VERIFIED":
+        extra.append(("BOUNDARY_NOT_SURVEY_VERIFIED",
+                      "The parcel boundary is not professionally verified; it is not a certified survey boundary."))
+    return _architectural_document(request, float(parcel.area), kept, slots, None, tuple(extra),
+                                   rule_set_version=applied_rule_set_version(env))
+
+
+def applied_rule_set_version(env: EnvelopeResult) -> str:
+    """Deterministic identity of the exact rule versions the envelope applied (synthetic marked)."""
+    import hashlib
+
+    keys = sorted({(e.ruleId, e.ruleVersion, bool(e.synthetic)) for e in env.evidence if e.ruleId and e.status == "APPLIED"})
+    digest = hashlib.sha256(repr(keys).encode()).hexdigest()[:16]
+    prefix = "synthetic" if env.syntheticEvidence else "reviewed"
+    return f"bm-rule/3.0:{prefix}:{digest}"

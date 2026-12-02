@@ -222,3 +222,27 @@ def test_two_storey_stair_geometry_is_complete_contained_and_review_required():
             Polygon([(p["x"], p["y"]) for p in void["polygon"]]))
         for landing in st["landings"]:
             assert 0 < landing["heightM"] < st["floorToFloorM"]
+
+
+def test_v3_results_report_the_v3_engine_explicitly():
+    doc = run()
+    assert doc["algorithmVersion"] == "bm-architectural-engine/3"
+    assert all(a["algorithmVersion"] == "bm-architectural-engine/3" for a in doc["alternatives"])
+
+
+def test_requirements_check_route_reports_conflicts_without_generating():
+    from fastapi.testclient import TestClient
+
+    from app.internal.auth import AUTH_HEADER, InternalAuth
+    from app.main import create_app
+    from tests.v3.test_generation_v3 import TOKEN
+
+    client = TestClient(create_app(InternalAuth.from_tokens([TOKEN])), raise_server_exceptions=False)
+    rooms = [{"slotId": S(i), "roomType": p[0], "dimensions": {"minWidthM": p[1], "minDepthM": p[2]}, "floorLevel": 0}
+             for i, p in enumerate(HOUSE)]
+    body = {"schemaVersion": "captain-requirements-check/3", "rooms": rooms, "floorCount": 1,
+            "requirements": req(adjacency=[{"fromSlotId": S(0), "toSlotId": S(3), "relationship": "ADJACENT"},
+                                           {"fromSlotId": S(0), "toSlotId": S(3), "relationship": "SEPARATED"}])}
+    assert client.post("/internal/v3/requirements/check", json=body).status_code == 401
+    out = client.post("/internal/v3/requirements/check", json=body, headers={AUTH_HEADER: TOKEN}).json()
+    assert out["valid"] is False and out["conflicts"][0]["code"] == "ADJACENCY_CONTRADICTION"

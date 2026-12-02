@@ -204,6 +204,15 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
         except (KeyError, TypeError, ValueError):
             raise _Rejected(422, "VALIDATION_FAILED") from None
 
+    @application.post("/internal/v3/requirements/check")
+    async def requirements_check_v3(request: Request):
+        from app.architecture.requirements_v3 import RequirementsCheckRequestV3, check_requirements_request
+
+        try:
+            return check_requirements_request(await body(request, RequirementsCheckRequestV3))
+        except (KeyError, TypeError, ValueError):
+            raise _Rejected(422, "VALIDATION_FAILED") from None
+
     @application.post("/internal/v3/plans/edit")
     async def plan_edit_v3(request: Request):
         from app.editing.v3 import EditRequestV3, edit

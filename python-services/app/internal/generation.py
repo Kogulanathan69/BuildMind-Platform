@@ -670,7 +670,7 @@ def _run_architectural(run: Union[GenerationRunRequest, ExtendedGenerationRunReq
 
 def _architectural_document(request, land_area: float, concepts, slots, applicable_constraints,
                             extra_warnings: tuple[tuple[str, str | None], ...] = (),
-                            rule_set_version: str | None = None) -> dict:
+                            rule_set_version: str | None = None, algorithm_version: str = ARCH_ALGORITHM_VERSION) -> dict:
     """Shared V2/V3 builder: concept floors -> validated GenerationResult (or a failure document)."""
     from app.architecture.assessment import plan_metrics
 
@@ -733,7 +733,7 @@ def _architectural_document(request, land_area: float, concepts, slots, applicab
                 "diagnostics": [d.model_dump(mode="json") for d in warnings],
             },
             "diversitySignature": {"version": ARCH_DIVERSITY_VERSION, "value": _canonical_hash(repr(concept.signature))[:40]},
-            "algorithmVersion": ARCH_ALGORITHM_VERSION,
+            "algorithmVersion": algorithm_version,
         })
         if placed != len(slots):
             return _failure(request, "NEEDS_REVIEW", "GENERATION_FAILED")
@@ -744,7 +744,7 @@ def _architectural_document(request, land_area: float, concepts, slots, applicab
         "requirementsRevisionId": str(request.requirementsRevisionId),
         "outcome": "SUCCESS",
         "reasonCode": None,
-        "algorithmVersion": ARCH_ALGORITHM_VERSION,
+        "algorithmVersion": algorithm_version,
         "seed": request.seed,
         "alternatives": alternatives,
         "diagnostics": [_diagnostic("SYNTHETIC_REGULATORY_EVIDENCE", "WARNING").model_dump(mode="json")],

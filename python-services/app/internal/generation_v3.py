@@ -353,7 +353,8 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
         extra.append(("REQUIREMENTS_" + c["code"], c["message"]))
     _apply_role_names(kept, req)
     document = _architectural_document(request, float(parcel.area), kept, slots, None, tuple(extra),
-                                       rule_set_version=applied_rule_set_version(env))
+                                       rule_set_version=applied_rule_set_version(env),
+                                       algorithm_version=V3_ALGORITHM_VERSION)
     if document.get("outcome") != "SUCCESS":
         return document
     alternatives = []
@@ -376,6 +377,7 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
     return document
 
 
+V3_ALGORITHM_VERSION = "bm-architectural-engine/3"  # explicit engine reporting: never the V2 string on this path
 V3_ENGINE = {"engineVersion": "v3", "architecturalEngine": "bm-architectural-engine/3",
              "strategies": list(__import__("app.architecture.engine", fromlist=["ALL_STRATEGIES"]).ALL_STRATEGIES)}
 

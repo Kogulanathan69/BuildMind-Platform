@@ -343,3 +343,23 @@ def satisfaction_score(results: list[dict]) -> float:
 
 def unmet_mandatory(results: list[dict]) -> list[str]:
     return [r["requirement"] for r in results if r["priority"] == "MANDATORY" and r["status"] == "NOT_MET"]
+
+
+class RequirementsCheckRequestV3(ContractModel):
+    """Pre-generation conflict check for the requirements step (no generation, no persistence)."""
+
+    schemaVersion: Literal["captain-requirements-check/3"]
+    requirements: RequirementsV3
+    rooms: list[dict] = Field(min_length=1, max_length=100)  # ExtendedRoomSlot payloads
+    floorCount: int = Field(ge=1, le=3)
+    maxGrossFloorAreaM2: Annotated[float, Field(gt=0, le=100000)] | None = None
+    plinthM: Annotated[float, Field(ge=0, le=3)] | None = None
+
+
+def check_requirements_request(req: RequirementsCheckRequestV3) -> dict:
+    from app.internal.generation import ExtendedRoomSlot
+
+    slots = [ExtendedRoomSlot.model_validate(r) for r in req.rooms]
+    conflicts = detect_conflicts(req.requirements, slots, req.floorCount, req.maxGrossFloorAreaM2, req.plinthM)
+    return {"schemaVersion": "captain-requirements-check-result/3", "valid": not any(c["severity"] == "BLOCKING" for c in conflicts),
+            "conflicts": conflicts}

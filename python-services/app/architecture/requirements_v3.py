@@ -85,6 +85,10 @@ class RequirementsV3(ContractModel):
     budget: Literal["ECONOMY", "STANDARD", "PREMIUM"] = "STANDARD"
     parkingSpaces: int | None = Field(default=None, ge=0, le=10)
     parkingPriority: Priority = "PREFERRED"
+    # Slot-independent form used by clients that do not know slot ids: the engine pairs this many bedrooms with
+    # bathrooms on the same floor (deterministic slot order) and adds them to attachedBathrooms.
+    ensuiteBedrooms: int = Field(default=0, ge=0, le=10)
+    ensuitePriority: Priority = "PREFERRED"
 
     @model_validator(mode="after")
     def _unique_rooms(self) -> "RequirementsV3":
@@ -195,6 +199,31 @@ def detect_conflicts(req: RequirementsV3, slots, floor_count: int, max_gfa_m2: f
     if req.parkingSpaces == 0 and any(s.roomType == "garage" for s in slots):
         out.append(_conflict("GARAGE_WITHOUT_PARKING", "WARNING", "A garage is requested with zero parking spaces."))
     return out
+
+
+def resolve_slot_free(req: RequirementsV3 | None, slots) -> tuple[RequirementsV3 | None, list[dict]]:
+    """Expand ``ensuiteBedrooms`` into explicit attachedBathrooms against the actual slots (and report shortfalls)."""
+    if req is None or req.ensuiteBedrooms == 0:
+        return req, []
+    taken_baths = {a.bathroomSlotId for a in req.attachedBathrooms}
+    taken_beds = {a.bedroomSlotId for a in req.attachedBathrooms}
+    ordered = sorted(slots, key=lambda s: (getattr(s, "floorLevel", 0), s.roomType, str(s.slotId)))
+    pairs: list[AttachedBathroomV3] = []
+    for bed in (s for s in ordered if s.roomType == "bedroom" and str(s.slotId) not in taken_beds):
+        if len(pairs) >= req.ensuiteBedrooms:
+            break
+        bath = next((s for s in ordered if s.roomType == "bathroom" and str(s.slotId) not in taken_baths
+                     and getattr(s, "floorLevel", 0) == getattr(bed, "floorLevel", 0)), None)
+        if bath is None:
+            continue
+        taken_baths.add(str(bath.slotId))
+        pairs.append(AttachedBathroomV3(bedroomSlotId=str(bed.slotId), bathroomSlotId=str(bath.slotId), priority=req.ensuitePriority))
+    conflicts = []
+    if len(pairs) < req.ensuiteBedrooms:
+        conflicts.append(_conflict("ENSUITE_BATHROOMS_INSUFFICIENT", "BLOCKING" if req.ensuitePriority == "MANDATORY" else "WARNING",
+                                   f"{req.ensuiteBedrooms} en-suite bedroom(s) requested but only {len(pairs)} bedroom/bathroom "
+                                   "pair(s) exist on the same floor."))
+    return req.model_copy(update={"attachedBathrooms": [*req.attachedBathrooms, *pairs]}), conflicts
 
 
 def engine_preferences(req: RequirementsV3 | None, strategies: tuple[str, ...]):
@@ -360,6 +389,7 @@ def check_requirements_request(req: RequirementsCheckRequestV3) -> dict:
     from app.internal.generation import ExtendedRoomSlot
 
     slots = [ExtendedRoomSlot.model_validate(r) for r in req.rooms]
-    conflicts = detect_conflicts(req.requirements, slots, req.floorCount, req.maxGrossFloorAreaM2, req.plinthM)
+    resolved, extra = resolve_slot_free(req.requirements, slots)
+    conflicts = extra + detect_conflicts(resolved, slots, req.floorCount, req.maxGrossFloorAreaM2, req.plinthM)
     return {"schemaVersion": "captain-requirements-check-result/3", "valid": not any(c["severity"] == "BLOCKING" for c in conflicts),
             "conflicts": conflicts}

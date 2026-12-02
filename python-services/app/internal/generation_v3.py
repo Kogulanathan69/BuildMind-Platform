@@ -263,8 +263,10 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
     from app.architecture.engine import ALL_STRATEGIES
     from app.architecture.requirements_v3 import detect_conflicts, engine_preferences
 
-    req = run.requirements
-    conflicts = detect_conflicts(req, slots, floors, env.maxGrossFloorAreaM2, run.design.plinthM) if req else []
+    from app.architecture.requirements_v3 import resolve_slot_free
+
+    req, slot_free_conflicts = resolve_slot_free(run.requirements, slots)
+    conflicts = slot_free_conflicts + (detect_conflicts(req, slots, floors, env.maxGrossFloorAreaM2, run.design.plinthM) if req else [])
     blocking = [c for c in conflicts if c["severity"] == "BLOCKING"]
     if blocking:
         from app.internal.generation import _diagnostic

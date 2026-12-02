@@ -246,3 +246,13 @@ def test_requirements_check_route_reports_conflicts_without_generating():
     assert client.post("/internal/v3/requirements/check", json=body).status_code == 401
     out = client.post("/internal/v3/requirements/check", json=body, headers={AUTH_HEADER: TOKEN}).json()
     assert out["valid"] is False and out["conflicts"][0]["code"] == "ADJACENCY_CONTRADICTION"
+
+
+def test_slot_free_ensuite_count_is_resolved_against_real_slots():
+    doc = run(requirements=req(ensuiteBedrooms=1, ensuitePriority="MANDATORY"))
+    assert doc["outcome"] == "SUCCESS"
+    for a in doc["v3"]["alternatives"]:
+        assert [r["status"] for r in a["requirements"] if r["requirement"] == "ATTACHED_BATHROOM"] == ["MET"]
+    too_many = run(requirements=req(ensuiteBedrooms=3, ensuitePriority="MANDATORY"))
+    assert too_many["reasonCode"] == "REQUIREMENTS_CONFLICT"
+    assert "ENSUITE_BATHROOMS_INSUFFICIENT" in {c["code"] for c in too_many["v3"]["requirementsConflicts"]}

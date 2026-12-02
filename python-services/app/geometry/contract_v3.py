@@ -146,6 +146,12 @@ class Floor(_M):
     furniture: list[Furniture]
 
 
+class SiteElement(_M):
+    kind: Literal["PARKING_BAY", "PEDESTRIAN_PATH"]
+    polygon: list[Pt]
+    source: Source
+
+
 class Roof(_M):
     form: Literal["FLAT_CONCEPT"]
     parapetM: float
@@ -213,6 +219,7 @@ class GeometryV3(_M):
     floors: list[Floor]
     roof: Roof
     sectionCuts: list[SectionCut]
+    siteElements: list[SiteElement] = []
     areas: Areas
     provenance: Provenance
     integrityHash: str = ""
@@ -302,6 +309,7 @@ def upgrade_v01(
     site: Site | None = None,
     envelope: Envelope | None = None,
     design: dict | None = None,
+    site_elements: list[SiteElement] | None = None,
 ) -> GeometryV3:
     """Build the V3 document from a 0.1-draft PlanGeometry dict. Pure and deterministic."""
     from app.architecture.furniture import furnish
@@ -465,7 +473,7 @@ def upgrade_v01(
         coordinateSystem=geometry.get("coordinateSystem") or {},
         site=site, envelope=envelope, levels=levels, floors=out_floors,
         roof=Roof(form="FLAT_CONCEPT", parapetM=_r(parapet), source=parapet_src),
-        sectionCuts=cuts, areas=areas,
+        sectionCuts=cuts, siteElements=site_elements or [], areas=areas,
         provenance=Provenance(
             sourceSchemaVersion=str(geometry.get("schemaVersion", "0.1-draft")), sourceGeometryHash=source_geometry_hash,
             algorithmVersion=algorithm_version, legacyFloorAreaM2Meaning=meaning, derived=derived,

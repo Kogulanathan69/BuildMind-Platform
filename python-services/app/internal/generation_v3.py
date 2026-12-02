@@ -77,6 +77,7 @@ class DesignInputsV3(ContractModel):
     floorToFloorM: float | None = Field(default=None, gt=2.0, le=6.0, allow_inf_nan=False)
     plinthM: float | None = Field(default=None, ge=0, le=3.0, allow_inf_nan=False)
     parapetM: float | None = Field(default=None, ge=0, le=3.0, allow_inf_nan=False)
+    parkingSpaces: int | None = Field(default=None, ge=0, le=10)  # customer requirement (site parking bays)
 
 
 class EnvelopeEvaluationRequestV3(ContractModel):
@@ -272,7 +273,7 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
         if env.maxGrossFloorAreaM2 is not None and metrics.grossFloorAreaM2 - env.maxGrossFloorAreaM2 > 1e-6:
             capacity_failures.append("GFA_EXCEEDS_CAPACITY")
             continue
-        report = validate_concept(request, concept.floors, run, applicability, slots)
+        report, layout = validate_concept(request, concept.floors, run, applicability, slots)
         if report.overall == "FAILURES_FOUND":
             failed = next(c for c in report.checks if c.outcome == "FAIL")
             capacity_failures.append(f"REGULATION_CHECK_FAILED_{failed.category}")
@@ -281,6 +282,9 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
             concept.warnings.append("REGULATION_CHECKS_REVIEW_REQUIRED")
         if report.counts["INSUFFICIENT_EVIDENCE"]:
             concept.warnings.append("REGULATION_CHECKS_INSUFFICIENT_EVIDENCE")
+        if run.design.parkingSpaces:
+            concept.warnings.extend(c for c in layout.diagnostics if c != "SITE_ACCESS_DESIGN_DEFAULTS")
+            concept.warnings.append("SITE_ACCESS_DESIGN_DEFAULTS")
         if frontage is not None:
             facing = entrance_facing(concept.floors, frontage.outwardNormal, defaults.exteriorWallM)
             if facing is False:
@@ -321,6 +325,52 @@ def applied_rule_set_version(env: EnvelopeResult) -> str:
     return f"bm-rule/3.0:{prefix}:{digest}"
 
 
+def _ground_outline_and_entrance(floors_doc: list[dict]):
+    from shapely.geometry import Polygon
+
+    ground = min(floors_doc, key=lambda f: f["level"])
+    pts = [(p["x"], p["y"]) for r in ground["rooms"] for p in r["polygon"]]
+    x0, y0 = min(x for x, _ in pts), min(y for _, y in pts)
+    x1, y1 = max(x for x, _ in pts), max(y for _, y in pts)
+    t = max((w["thickness"] for w in ground["walls"]), default=0.0) / 2
+    outline = Polygon([(x0 - t, y0 - t), (x1 + t, y0 - t), (x1 + t, y1 + t), (x0 - t, y1 + t)])
+    owners: dict[str, int] = {}
+    for r in ground["rooms"]:
+        for wid in r["wallIds"]:
+            owners[wid] = owners.get(wid, 0) + 1
+    walls = {w["id"]: w for w in ground["walls"]}
+    entrance = None
+    for o in ground["openings"]:
+        if o["type"] == "door" and owners.get(o["wallId"], 0) == 1:
+            w = walls[o["wallId"]]
+            (sx, sy), (ex, ey) = (w["start"]["x"], w["start"]["y"]), (w["end"]["x"], w["end"]["y"])
+            length = ((ex - sx) ** 2 + (ey - sy) ** 2) ** 0.5 or 1.0
+            m = (o["offset"] + o["width"] / 2) / length
+            px, py = sx + (ex - sx) * m, sy + (ey - sy) * m
+            # step out past the outer wall face so the path starts outside the building
+            cx, cy = outline.centroid.x, outline.centroid.y
+            if abs(sy - ey) < 1e-9:
+                entrance = (px, py + (t + 0.05) * (1 if py > cy else -1))
+            else:
+                entrance = (px + (t + 0.05) * (1 if px > cx else -1), py)
+            break
+    return outline, entrance
+
+
+def plan_site_elements(request, floors_doc: list[dict], run: "GenerationRunRequestV3"):
+    from app.architecture.site_layout import plan_site_access
+    from app.geometry.contract_v3 import Pt, SiteElement
+
+    spaces = run.design.parkingSpaces or 0
+    outline, entrance = _ground_outline_and_entrance(floors_doc)
+    layout = plan_site_access(_exterior(request.land), tuple(run.site.edgeRoles), outline, entrance, spaces)
+    elements = [SiteElement(kind="PARKING_BAY", polygon=[Pt(x=x, y=y) for x, y in bay], source="DESIGN_DEFAULT")
+                for bay in layout.bays]
+    if layout.path:
+        elements.append(SiteElement(kind="PEDESTRIAN_PATH", polygon=[Pt(x=x, y=y) for x, y in layout.path], source="DESIGN_DEFAULT"))
+    return elements, layout
+
+
 def validate_concept(request, floors_doc: list[dict], run: "GenerationRunRequestV3", applicability, slots):
     from app.geometry.contract_v3 import upgrade_v01
     from app.regulations.v3.validation import validate_geometry
@@ -328,10 +378,13 @@ def validate_concept(request, floors_doc: list[dict], run: "GenerationRunRequest
     geometry = {"projectId": str(request.projectId), "planId": "00000000-0000-4000-8000-000000000000",
                 "landRevisionId": str(request.landRevisionId), "requirementsRevisionId": str(request.requirementsRevisionId),
                 "coordinateSystem": request.land.coordinateSystem.model_dump(mode="json"), "floors": floors_doc}
-    design = {k: v for k, v in run.design.model_dump().items() if v is not None}
-    doc = upgrade_v01(geometry, site=site_model(request.land, run.site), design=design)
-    parking = sum(1 for s in slots if s.roomType == "garage") or None
-    return validate_geometry(json.loads(doc.model_dump_json()), applicability, parking_spaces=parking)
+    design = {k: v for k, v in run.design.model_dump().items() if v is not None and k != "parkingSpaces"}
+    elements, layout = plan_site_elements(request, floors_doc, run)
+    doc = upgrade_v01(geometry, site=site_model(request.land, run.site), design=design, site_elements=elements)
+    bays = len(layout.bays)
+    parking = bays if run.design.parkingSpaces is not None else (sum(1 for s in slots if s.roomType == "garage") or None)
+    report = validate_geometry(json.loads(doc.model_dump_json()), applicability, parking_spaces=parking)
+    return report, layout
 
 
 class RegulationValidationRequestV3(ContractModel):
@@ -378,6 +431,6 @@ def upgrade_geometry_request(req: GeometryUpgradeRequestV3) -> dict:
     doc = upgrade_v01(
         req.geometry, revision=req.revision, parent_integrity_hash=req.parentIntegrityHash,
         source_geometry_hash=req.sourceGeometryHash, algorithm_version=req.algorithmVersion, site=site,
-        design={k: v for k, v in req.design.model_dump().items() if v is not None},
+        design={k: v for k, v in req.design.model_dump().items() if v is not None and k != "parkingSpaces"},
     )
     return json.loads(doc.model_dump_json())

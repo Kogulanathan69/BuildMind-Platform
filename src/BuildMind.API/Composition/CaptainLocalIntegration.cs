@@ -85,6 +85,7 @@ public static class CaptainLocalIntegration
         services.AddHostedService<GenerationJobHostedService>();
         // V3 plans, edits, refinement and server-side artifacts (WP09-WP13); STATUS: IMPLEMENTED_UNVERIFIED.
         services.AddSingleton<IApiEndpointModule, BuildMind.API.Endpoints.V3.PlanV3EndpointModule>();
+        services.AddSingleton<IApiEndpointModule, BuildMind.API.Endpoints.V3.RuleReviewV3EndpointModule>();
         services.AddHostedService<ArtifactJobHostedService>();
         // V3 AI refinement: the existing authorized OpenAI-compatible client and keys; inactive unless
         // CaptainIntegration:AiEdit:BaseUrl is configured (the rule interpreter is then the labelled fallback).

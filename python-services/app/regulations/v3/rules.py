@@ -176,3 +176,28 @@ def authoritative_rules(
             )
         usable[rule.ruleId] = rule
     return tuple(sorted(usable.values(), key=lambda r: r.key)), tuple(refused)
+
+
+def check_rule_payload(payload: dict) -> dict:
+    """Structural check of one bm-rule/3.0 payload before an administrator registers it (WP15 rule review).
+
+    Returns ``{"valid": bool, "errors": [...], "synthetic": bool | None}``. A payload is checked as UNPUBLISHED:
+    publication is an audited store action, never a field the author sets. Real (non-synthetic) rules are reported
+    as ``REAL_RULE_ACTIVATION_ON_HOLD`` (STEP 8B / G06). Passing this check is not legal verification.
+    """
+    from pydantic import ValidationError
+
+    if not isinstance(payload, dict):
+        return {"valid": False, "errors": [{"code": "PAYLOAD_NOT_OBJECT"}], "synthetic": None}
+    if payload.get("publication") not in (None, "UNPUBLISHED"):
+        return {"valid": False, "errors": [{"code": "PUBLICATION_NOT_AUTHOR_SETTABLE"}], "synthetic": None}
+    try:
+        rule = ApprovedRule.model_validate({**payload, "publication": "UNPUBLISHED"})
+    except ValidationError as error:
+        return {"valid": False, "synthetic": None, "errors": [
+            {"code": "SCHEMA_INVALID", "path": ".".join(str(p) for p in e["loc"]), "message": e["msg"][:200]}
+            for e in error.errors()[:20]]}
+    if not rule.synthetic:
+        return {"valid": False, "errors": [{"code": "REAL_RULE_ACTIVATION_ON_HOLD"}], "synthetic": False}
+    return {"valid": True, "errors": [], "synthetic": True, "ruleId": rule.ruleId, "version": rule.version,
+            "category": rule.category}

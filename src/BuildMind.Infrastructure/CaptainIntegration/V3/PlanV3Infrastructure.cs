@@ -468,3 +468,14 @@ internal sealed class PrincipalArchitectDirectory(BuildMind.Application.Features
     public async Task<bool> IsActiveArchitectAsync(Guid userId, CancellationToken ct) =>
         (await principals.GetAsync(userId, ct).ConfigureAwait(false))?.IsArchitect == true;
 }
+
+/// <summary>Structural pre-registration check of a bm-rule/3.0 payload by the Python V3 contract (not legal verification).</summary>
+public sealed class V3RuleChecker
+{
+    private readonly PythonServiceClient _python;
+
+    internal V3RuleChecker(PythonServiceClient python) => _python = python;
+
+    public async Task<JsonElement> CheckAsync(JsonElement payload, CancellationToken ct) =>
+        (await _python.PostJsonVerifiedAsync<object, JsonElement>("internal/v3/rules/check", payload, (_, _) => true, ct).ConfigureAwait(false)).Clone();
+}

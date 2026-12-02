@@ -28,7 +28,14 @@ public sealed class V3Options
     public bool UseV3 => string.Equals(GenerationEngine, "v3", StringComparison.OrdinalIgnoreCase);
 }
 
-public enum RuleVersionWriteStatus { Written, Duplicate, Invalid, RealRuleActivationOnHold, NotFound, Conflict }
+public enum RuleVersionWriteStatus { Written, Duplicate, Invalid, RealRuleActivationOnHold, NotFound, Conflict, SamePersonReview }
+
+/// <summary>Administration view of one stored rule version and its audited publication history.</summary>
+public sealed record RuleVersionSummary(Guid Id, string RuleId, int Version, string Category, string PayloadSha256, bool Synthetic,
+    string Publication, DateOnly EffectiveFrom, DateOnly? EffectiveTo, string DeclaredReviewerId, DateOnly DeclaredReviewedOn, Guid CreatedBy,
+    DateTime CreatedAtUtc, IReadOnlyList<RulePublicationEvent> Events);
+
+public sealed record RulePublicationEvent(string Action, Guid Actor, DateTime AtUtc, string? Note);
 
 /// <summary>
 /// Approved bm-rule/3.0 versions: immutable payloads, audited publication. Structural validation of a payload is
@@ -90,6 +97,8 @@ public sealed class ApprovedRuleVersionStore
         var record = await _context.Set<RegulationRuleVersionRecord>().FirstOrDefaultAsync(r => r.Id == id, token).ConfigureAwait(false);
         if (record is null) return RuleVersionWriteStatus.NotFound;
         if (publish && !record.Synthetic && !_options.RealRuleActivationAuthorised) return RuleVersionWriteStatus.RealRuleActivationOnHold;
+        // Human review: the administrator who registered a version cannot also publish it (two-person rule).
+        if (publish && record.CreatedBy == actor) return RuleVersionWriteStatus.SamePersonReview;
         var target = publish ? "PUBLISHED" : "UNPUBLISHED";
         if (record.Publication == target) return RuleVersionWriteStatus.Conflict;
         record.Publication = target;
@@ -108,6 +117,19 @@ public sealed class ApprovedRuleVersionStore
             return RuleVersionWriteStatus.Conflict;
         }
         return RuleVersionWriteStatus.Written;
+    }
+
+    public async Task<IReadOnlyList<RuleVersionSummary>> ListAsync(CancellationToken token)
+    {
+        var rows = await _context.Set<RegulationRuleVersionRecord>().AsNoTracking()
+            .OrderBy(r => r.RuleId).ThenBy(r => r.Version).Take(500).ToListAsync(token).ConfigureAwait(false);
+        var ids = rows.Select(r => r.Id).ToList();
+        var events = (await _context.Set<RegulationRulePublicationEventRecord>().AsNoTracking()
+                .Where(e => ids.Contains(e.RuleVersionId)).OrderBy(e => e.AtUtc).ToListAsync(token).ConfigureAwait(false))
+            .GroupBy(e => e.RuleVersionId).ToDictionary(g => g.Key, g => g.Select(e => new RulePublicationEvent(e.Action, e.Actor, e.AtUtc, e.Note)).ToList());
+        return rows.Select(r => new RuleVersionSummary(r.Id, r.RuleId, r.Version, r.Category, r.PayloadSha256, r.Synthetic, r.Publication,
+            r.EffectiveFrom, r.EffectiveTo, r.ReviewerId, r.ReviewedOn, r.CreatedBy, r.CreatedAtUtc,
+            events.GetValueOrDefault(r.Id) ?? [])).ToList();
     }
 
     /// <summary>

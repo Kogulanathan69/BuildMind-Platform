@@ -188,6 +188,17 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
         except (KeyError, TypeError, ValueError):
             raise _Rejected(422, "VALIDATION_FAILED") from None
 
+    @application.post("/internal/v3/rules/check")
+    async def rule_check(request: Request):
+        from app.regulations.v3.rules import check_rule_payload
+
+        raw = await raw_json(request)
+        try:
+            payload = json.loads(raw)
+        except ValueError:
+            raise _Rejected(422, "VALIDATION_FAILED") from None
+        return check_rule_payload(payload)
+
     @application.post("/internal/v3/geometry/upgrade")
     async def geometry_upgrade(request: Request):
         try:

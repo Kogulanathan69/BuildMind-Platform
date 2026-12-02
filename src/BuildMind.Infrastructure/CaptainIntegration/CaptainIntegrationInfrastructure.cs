@@ -181,6 +181,7 @@ public static class CaptainIntegrationInfrastructure
             p.GetRequiredService<BuildMind.Application.Features.V3.IV3RefinementProposalStore>(),
             p.GetRequiredService<BuildMind.Application.Features.V3.V3PlanEditingService>(), p.GetService<TimeProvider>() ?? TimeProvider.System,
             p.GetService<BuildMind.Application.Features.V3.IV3AiProposalProvider>()));
+        services.TryAddScoped(p => new V3.V3RuleChecker(p.GetRequiredService<BuildMind.Infrastructure.Integration.PythonServiceClient>()));
         services.TryAddScoped<BuildMind.Application.Features.V3.IV3ArchitectReviewStore, V3.EfArchitectReviewStore>();
         services.TryAddScoped<BuildMind.Application.Features.V3.IV3ArchitectDirectory, V3.PrincipalArchitectDirectory>();
         services.TryAddScoped(p => new BuildMind.Application.Features.V3.V3ArchitectReviewService(

@@ -63,6 +63,10 @@ services:
     environment:
       BUILDMIND_PY_AUTH: required
       BUILDMIND_PY_INTERNAL_TOKENS_FILE: /run/bm/secrets/python-internal.token
+    # Permanent secret access (no ACL): the token file is 0440 and group-owned by BM_SECRETS_GID; the non-root
+    # service joins only that group. Provision with deploy/portable/provision-python-secret.sh.
+    group_add:
+      - "${BM_SECRETS_GID:-10900}"
     volumes:
       - ${BM_STATE}/pki/python-server.key:/run/bm/pki/python-server.key:ro
       - ${BM_STATE}/pki/python-server.crt:/run/bm/pki/python-server.crt:ro

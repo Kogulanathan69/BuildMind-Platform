@@ -33,7 +33,7 @@ def test_upgrade_of_engine_output_is_complete_and_consistent(engine_alternative)
     geo = engine_alternative["geometry"]
     doc = upgrade_v01(geo, algorithm_version=engine_alternative["algorithmVersion"],
                       source_geometry_hash=engine_alternative["validation"]["geometryHash"], site=_site())
-    assert doc.schemaVersion == "bm-geometry/3.0" and verify(doc)
+    assert doc.schemaVersion == "bm-geometry/3.1" and verify(doc)
     assert [lv.level for lv in doc.levels] == [0, 1]
     assert doc.levels[1].finishedFloorLevelM == pytest.approx(DESIGN_DEFAULTS["plinthM"] + DESIGN_DEFAULTS["floorToFloorM"])
     assert doc.levels[0].source == "DESIGN_DEFAULT" and "floorToFloorM" in doc.provenance.designDefaultsUsed
@@ -118,6 +118,6 @@ def test_upgrade_route_is_authenticated_and_returns_verifiable_v3(engine_alterna
             "land": payload()["input"]["land"], "site": payload()["site"]}
     assert _post(c, "/internal/v3/geometry/upgrade", body, token=None).status_code == 401
     doc = _post(c, "/internal/v3/geometry/upgrade", body).json()
-    assert doc["schemaVersion"] == "bm-geometry/3.0" and verify(doc)
+    assert doc["schemaVersion"] == "bm-geometry/3.1" and verify(doc)
     assert doc["site"]["edges"][0]["role"] == "FRONT" and doc["areas"]["landAreaM2"] == 600
     assert _post(c, "/internal/v3/geometry/upgrade", {**body, "geometry": {"floors": "x"}}).status_code == 422

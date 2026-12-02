@@ -67,6 +67,7 @@ class DesignDefaults:
     bandStretchLimit: float = 1.25
     minNetToGross: float = 0.62
     maxCirculationShare: float = 0.25
+    minDoorWidthM: float = 0.0  # accessibility requirement: raises every door to at least this width
 
 
 @dataclass(frozen=True)

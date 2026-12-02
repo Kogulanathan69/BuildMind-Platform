@@ -42,6 +42,7 @@ class FloorMetrics:
     wallM2: float
     unassignedM2: float
     roomCount: int
+    openVoidM2: float = 0.0  # courtyards: holes of the footprint enclosed by exterior walls (not floor area)
 
 
 @dataclass
@@ -71,7 +72,7 @@ class PlanMetrics:
 
 
 def floor_metrics(floor: dict) -> FloorMetrics:
-    from shapely.geometry import LineString
+    from shapely.geometry import LineString, Polygon
     from shapely.ops import unary_union
 
     walls = {w["id"]: w for w in floor["walls"]}
@@ -102,12 +103,16 @@ def floor_metrics(floor: dict) -> FloorMetrics:
     from shapely.ops import polygonize
 
     lines = unary_union([LineString([(w["start"]["x"], w["start"]["y"]), (w["end"]["x"], w["end"]["y"])]) for w in floor["walls"]])
-    enclosed = unary_union(list(polygonize(lines))) if floor["walls"] else envelope
+    faces = list(polygonize(lines)) if floor["walls"] else [envelope]
+    holes = [Polygon(h) for part in getattr(envelope, "geoms", [envelope]) for h in part.interiors]
+    open_void = [f for f in faces if any(f.symmetric_difference(h).area < 1e-6 for h in holes)]
+    enclosed = unary_union([f for f in faces if f not in open_void]) if faces else envelope
     unassigned = max(0.0, enclosed.area - enclosed.intersection(envelope).area)
     return FloorMetrics(
         level=floor["level"], grossM2=gross, netRoomM2=net, circulationM2=circ, stairM2=stair,
         wallM2=max(0.0, gross - clear_total), unassignedM2=unassigned,
         roomCount=sum(1 for _, r in polys if r["type"] not in NON_ROOM_TYPES),
+        openVoidM2=sum(f.area for f in open_void),
     )
 
 
@@ -205,7 +210,10 @@ def circulation_problems(geometry: dict) -> tuple[list[str], list[str]]:
                 poly = _poly(room["polygon"])
                 minx, miny, maxx, maxy = poly.bounds
                 thickest = max((walls[w]["thickness"] for w in room["wallIds"] if w in walls), default=0.0)
-                if min(maxx - minx, maxy - miny) - thickest < MIN_CORRIDOR_CLEAR_M - 1e-9:
+                rectangular = abs(poly.area - (maxx - minx) * (maxy - miny)) < 1e-6
+                if rectangular and min(maxx - minx, maxy - miny) - thickest < MIN_CORRIDOR_CLEAR_M - 1e-9:
+                    blocking.append("CORRIDOR_TOO_NARROW")
+                elif not rectangular and poly.buffer(-(thickest + MIN_CORRIDOR_CLEAR_M) / 2 + 1e-6, join_style="mitre").is_empty:
                     blocking.append("CORRIDOR_TOO_NARROW")
         for opening in floor["openings"]:
             if opening["type"] != "door":
@@ -246,6 +254,8 @@ def circulation_problems(geometry: dict) -> tuple[list[str], list[str]]:
             if kind not in ("bathroom", "bedroom"):
                 continue
             cut_off = rooms - reach(skip=room) - {room}
+            if kind == "bedroom" and cut_off and all(kinds[r] == "bathroom" for r in cut_off):
+                continue  # an en-suite bathroom behind its bedroom is a dead end, not a pass-through
             if cut_off:
                 (blocking if kind == "bathroom" else warnings).append(
                     "BATHROOM_PASS_THROUGH" if kind == "bathroom" else "BEDROOM_PASS_THROUGH")

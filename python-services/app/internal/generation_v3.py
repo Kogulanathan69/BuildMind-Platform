@@ -39,6 +39,7 @@ from app.geometry.envelope_v3 import (
 from app.geometry.footprint.contracts import ContractModel, CoordinatePoint, MetricLand
 from app.geometry.footprint.parcel import ConfirmedMetricParcel, ParcelError, validate_confirmed_parcel
 from app.internal.generation import ExtendedGenerationInput
+from app.architecture.requirements_v3 import RequirementsV3
 from app.regulations.v3 import ApprovedRule, ProjectContext, authoritative_rules, resolve_applicability
 
 EdgeRoleV3 = Literal["FRONT", "REAR", "SIDE", "UNKNOWN"]
@@ -98,6 +99,7 @@ class GenerationRunRequestV3(ContractModel):
     regulation: RegulationContextV3
     design: DesignInputsV3 = DesignInputsV3()
     syntheticReviewedSetbacks: StrictBool = False  # ignored on V3 (kept for envelope symmetry with v1/v2)
+    requirements: RequirementsV3 | None = None  # bm-requirements/3.0 (WP01); None = programme only
 
 
 # Most decisive first: the reason a customer must resolve before anything else can be evaluated.
@@ -256,16 +258,38 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
         plan_id = _id(*revision, request.seed, ARCH_ALGORITHM_VERSION, strategy)
         return lambda *parts: str(_id(plan_id, *parts))
 
-    defaults = DesignDefaults()
-    result = generate_concepts(slots=slots, buildable=buildable, defaults=defaults, id_factory=id_factory)
-    if result.failure is not None:
-        outcome = "INFEASIBLE" if result.failure in _ARCH_INFEASIBLE else "NEEDS_REVIEW"
-        return _failure(request, outcome, result.failure)
+    from dataclasses import replace
 
-    kept = []
+    from app.architecture.engine import ALL_STRATEGIES
+    from app.architecture.requirements_v3 import detect_conflicts, engine_preferences
+
+    req = run.requirements
+    conflicts = detect_conflicts(req, slots, floors, env.maxGrossFloorAreaM2, run.design.plinthM) if req else []
+    blocking = [c for c in conflicts if c["severity"] == "BLOCKING"]
+    if blocking:
+        from app.internal.generation import _diagnostic
+
+        return _failure(request, "NEEDS_REVIEW", "REQUIREMENTS_CONFLICT",
+                        [_diagnostic("REQUIREMENTS_CONFLICT", "CRITICAL", "; ".join(c["message"] for c in blocking))]) | {
+            "v3": {"engine": V3_ENGINE, "requirementsConflicts": conflicts}}
+    if req is not None and run.design.parkingSpaces is None and req.parkingSpaces is not None:
+        run = run.model_copy(update={"design": run.design.model_copy(update={"parkingSpaces": req.parkingSpaces})})
+
+    defaults = DesignDefaults()
+    if req is not None and req.accessibility.minDoorWidthM:
+        defaults = replace(defaults, minDoorWidthM=req.accessibility.minDoorWidthM)
+    prefs = engine_preferences(req, ALL_STRATEGIES)
+    result = generate_concepts(slots=slots, buildable=buildable, defaults=defaults, id_factory=id_factory,
+                               preferences=prefs)
+    if not result.ranked:
+        outcome = "INFEASIBLE" if (result.failure or "GENERATION_FAILED") in _ARCH_INFEASIBLE else "NEEDS_REVIEW"
+        return _with_v3(_failure(request, outcome, result.failure or "GENERATION_FAILED"), result, conflicts)
+
+    accepted = []
     capacity_failures: list[str] = []
-    for concept in result.concepts:
+    for concept in result.ranked:
         concept.floors = turn_floors(concept.floors, (4 - k) % 4)
+        concept.courtyards = _turn_rings(concept.courtyards, (4 - k) % 4)
         metrics = plan_metrics({"floors": concept.floors})
         if env.maxFootprintM2 is not None and metrics.footprintM2 - env.maxFootprintM2 > 1e-6:
             capacity_failures.append("FOOTPRINT_EXCEEDS_CAPACITY")
@@ -285,16 +309,30 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
         if run.design.parkingSpaces:
             concept.warnings.extend(c for c in layout.diagnostics if c != "SITE_ACCESS_DESIGN_DEFAULTS")
             concept.warnings.append("SITE_ACCESS_DESIGN_DEFAULTS")
+        facing = None
         if frontage is not None:
             facing = entrance_facing(concept.floors, frontage.outwardNormal, defaults.exteriorWallM)
             if facing is False:
                 concept.warnings.append("ENTRANCE_NOT_ROAD_FACING")
-        kept.append(concept)
-    if not kept:
-        return _failure(request, "INFEASIBLE", capacity_failures[0] if capacity_failures else "GENERATION_FAILED")
-    if len(kept) < len(result.concepts):
-        # Dropping concepts must not be hidden; fewer than three is honest insufficient diversity.
-        return _failure(request, "NEEDS_REVIEW", "INSUFFICIENT_DIVERSITY")
+        extras = assess_v3(concept, req, layout, facing, env)
+        if extras["unmetMandatory"]:
+            capacity_failures.append("MANDATORY_REQUIREMENT_NOT_MET_" + extras["unmetMandatory"][0])
+            continue
+        accepted.append((concept, extras))
+    chosen = select_v3(accepted, prefs.preferredFootprints)
+    if len(chosen) < 3:
+        code = "INSUFFICIENT_DIVERSITY" if accepted or len(result.ranked) > 0 and not capacity_failures else (
+            capacity_failures[0] if capacity_failures else "GENERATION_FAILED")
+        if not accepted and capacity_failures:
+            code = capacity_failures[0]
+        from app.internal.generation import _diagnostic
+
+        message = (f"Only {len(chosen)} distinct feasible concept(s) could be produced for this site and programme "
+                   f"(strategies tried: {len(prefs.strategies)}); fewer than three are not padded.")
+        outcome = "INFEASIBLE" if code in _ARCH_INFEASIBLE or code.endswith("_EXCEEDS_CAPACITY") else "NEEDS_REVIEW"
+        failure = _failure(request, outcome, code, [_diagnostic(code, "CRITICAL", message if code == "INSUFFICIENT_DIVERSITY" else None)])
+        return _with_v3(failure, result, conflicts, feasible=len(chosen), rejected_after=capacity_failures)
+    kept = [c for c, _ in chosen]
 
     extra: list[tuple[str, str | None]] = []
     review_codes = [c for c in env.diagnostics if c not in ("SYNTHETIC_REGULATORY_EVIDENCE",)]
@@ -311,8 +349,102 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
     if run.site.boundaryProvenance != "PROFESSIONALLY_VERIFIED":
         extra.append(("BOUNDARY_NOT_SURVEY_VERIFIED",
                       "The parcel boundary is not professionally verified; it is not a certified survey boundary."))
-    return _architectural_document(request, float(parcel.area), kept, slots, None, tuple(extra),
-                                   rule_set_version=applied_rule_set_version(env))
+    for c in conflicts:
+        extra.append(("REQUIREMENTS_" + c["code"], c["message"]))
+    _apply_role_names(kept, req)
+    document = _architectural_document(request, float(parcel.area), kept, slots, None, tuple(extra),
+                                       rule_set_version=applied_rule_set_version(env))
+    if document.get("outcome") != "SUCCESS":
+        return document
+    alternatives = []
+    for alt, (concept, extras) in zip(document["alternatives"], chosen):
+        geometry_v3 = build_geometry_v3(request, alt["geometry"], concept, run, env)
+        alternatives.append({"alternativeId": alt["alternativeId"], "planId": alt["geometry"]["planId"],
+                             "strategy": concept.strategy, "footprint": concept.footprint,
+                             "courtyards": [[{"x": x, "y": y} for x, y in ring] for ring in concept.courtyards],
+                             **{k: v for k, v in extras.items() if k != "unmetMandatory"},
+                             "geometryV3": geometry_v3})
+    document["v3"] = {"engine": V3_ENGINE, "requirementsConflicts": conflicts, "alternatives": alternatives,
+                      "feasibleDistinctConcepts": len(accepted), "rejectedStrategies": result.rejected,
+                      "rejectedAfterValidation": capacity_failures}
+    return document
+
+
+V3_ENGINE = {"engineVersion": "v3", "architecturalEngine": "bm-architectural-engine/3",
+             "strategies": list(__import__("app.architecture.engine", fromlist=["ALL_STRATEGIES"]).ALL_STRATEGIES)}
+
+
+def _with_v3(document: dict, result, conflicts, feasible: int = 0, rejected_after=()) -> dict:
+    return document | {"v3": {"engine": V3_ENGINE, "requirementsConflicts": conflicts, "feasibleDistinctConcepts": feasible,
+                              "rejectedStrategies": result.rejected, "rejectedAfterValidation": list(rejected_after)}}
+
+
+def _turn_rings(rings, quarter_turns: int):
+    if not rings or quarter_turns % 4 == 0:
+        return rings
+    from app.architecture.site_orientation import turn_point
+
+    return [[turn_point(quarter_turns, x, y) for x, y in ring] for ring in rings]
+
+
+def assess_v3(concept, req, layout, facing, env) -> dict:
+    from shapely.geometry import Polygon
+
+    from app.architecture.quality_v3 import score
+    from app.architecture.requirements_v3 import evaluate, satisfaction_score, unmet_mandatory
+
+    results = evaluate(req, concept.floors, footprint=concept.footprint, gross_m2=concept.grossM2,
+                       slot_of_room=concept.slot_of_room, parking_bays=len(layout.bays) if layout else None)
+    env_area = sum(Polygon(p).area for p in env.envelopeParts) if env.envelopeParts else None
+    quality = score(concept.floors, furniture_missing=concept.furniture_missing,
+                    furniture_required=concept.furniture_required, requirements_score=satisfaction_score(results),
+                    entrance_road_facing=facing, envelope_area_m2=env_area, footprint=concept.footprint)
+    return {"quality": quality, "requirements": results, "unmetMandatory": unmet_mandatory(results)}
+
+
+def select_v3(accepted, preferred: tuple[str, ...]):
+    """Up to three concepts: preferred footprints first, then by V3 quality; distinct footprints before repeats."""
+    ranked = sorted(accepted, key=lambda ce: (ce[0].footprint not in preferred, -ce[1]["quality"]["total"], ce[0].strategy))
+    chosen, seen = [], set()
+    for ce in ranked:
+        if ce[0].footprint not in seen and len(chosen) < 3:
+            chosen.append(ce)
+            seen.add(ce[0].footprint)
+    for ce in ranked:
+        if ce not in chosen and len(chosen) < 3:
+            chosen.append(ce)
+    return sorted(chosen, key=lambda ce: ranked.index(ce))
+
+
+def _apply_role_names(concepts, req) -> None:
+    if req is None:
+        return
+    from app.architecture.requirements_v3 import ROLE_LABELS
+
+    roles = {r.slotId: r.role for r in req.rooms if r.role}
+    for concept in concepts:
+        for floor in concept.floors:
+            for room in floor["rooms"]:
+                role = roles.get(concept.slot_of_room.get(room["id"], ""))
+                if role:
+                    same = [r for f in concept.floors for r in f["rooms"]
+                            if roles.get(concept.slot_of_room.get(r["id"], "")) == role]
+                    room["name"] = ROLE_LABELS[role] + (f" {same.index(room) + 1}" if len(same) > 1 else "")
+
+
+def build_geometry_v3(request, geometry: dict, concept, run, env) -> dict:
+    """Authoritative bm-geometry document for an accepted concept (site, envelope, site elements, courtyards)."""
+    from app.geometry.contract_v3 import Envelope, Pt, upgrade_v01
+
+    elements, _layout = plan_site_elements(request, concept.floors, run)
+    envelope = Envelope(parts=[[Pt(x=x, y=y) for x, y in part] for part in env.envelopeParts], status=env.status,
+                        policyVersion=env.policyVersion, ruleSetVersion=applied_rule_set_version(env),
+                        syntheticEvidence=env.syntheticEvidence)
+    design = {k: v for k, v in run.design.model_dump().items() if v is not None and k != "parkingSpaces"}
+    doc = upgrade_v01(geometry, algorithm_version="bm-architectural-engine/3", site=site_model(request.land, run.site),
+                      envelope=envelope, design=design, site_elements=elements, courtyards=concept.courtyards,
+                      footprint=concept.footprint)
+    return json.loads(doc.model_dump_json())
 
 
 def applied_rule_set_version(env: EnvelopeResult) -> str:
@@ -401,8 +533,8 @@ def validate_regulation_request(req: RegulationValidationRequestV3) -> dict:
     from app.geometry.contract_v3 import verify
     from app.regulations.v3.validation import report_document, validate_geometry
 
-    if req.geometry.get("schemaVersion") != "bm-geometry/3.0" or not verify(req.geometry):
-        raise ValueError("geometry must be an intact bm-geometry/3.0 document")
+    if req.geometry.get("schemaVersion") not in ("bm-geometry/3.0", "bm-geometry/3.1") or not verify(req.geometry):
+        raise ValueError("geometry must be an intact bm-geometry/3.x document")
     room_types = tuple(s["type"] for f in req.geometry["floors"] for s in f["spaces"] if s["category"] == "ROOM")
     applicability = resolve_v3(req.land, req.regulation, len(req.geometry["levels"]), room_types)
     return report_document(validate_geometry(req.geometry, applicability, parking_spaces=req.parkingSpaces)) | {

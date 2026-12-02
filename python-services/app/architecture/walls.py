@@ -39,8 +39,9 @@ def _edges(key: str, r: Rect):
 def build_walls(layout: FloorLayout) -> list[WallSegment]:
     lines: dict[tuple[str, float], list[tuple[float, float, str]]] = {}
     for space in layout.spaces:
-        for orient, at, a, b, key in _edges(space.key, space.rect):
-            lines.setdefault((orient, round(at, 6)), []).append((a, b, key))
+        for rect in space.rects:
+            for orient, at, a, b, key in _edges(space.key, rect):
+                lines.setdefault((orient, round(at, 6)), []).append((a, b, key))
     walls: list[WallSegment] = []
     for (orient, at), spans in sorted(lines.items()):
         cuts = sorted({round(v, 6) for a, b, _ in spans for v in (a, b)})
@@ -48,7 +49,9 @@ def build_walls(layout: FloorLayout) -> list[WallSegment]:
         for lo, hi in zip(cuts, cuts[1:]):
             if hi - lo < EPS:
                 continue
-            owners = frozenset(k for a, b, k in spans if a <= lo + EPS and b >= hi - EPS)
+            covering = [k for a, b, k in spans if a <= lo + EPS and b >= hi - EPS]
+            # A key on both sides is the internal seam of a compound space: no wall there.
+            owners = frozenset(k for k in covering if covering.count(k) == 1)
             if owners:
                 pieces.append((lo, hi, owners))
         merged: list[tuple[float, float, frozenset[str]]] = []
@@ -78,10 +81,15 @@ def check_wall_network(layout: FloorLayout, walls: list[WallSegment]) -> list[st
         if wall.exterior and wall.length < 0.3 - 1e-9:
             problems.append("ENVELOPE_SLIVER")
     # Closed envelope: the exterior walls trace exactly the footprint outline (no gaps, no holes).
+    from shapely.geometry import Polygon
+
     from app.architecture.planner import outline
 
     shape = outline(layout)
     perimeter = sum(w.length for w in walls if w.exterior)
-    if shape.geom_type != "Polygon" or shape.interiors or abs(perimeter - shape.exterior.length) > 1e-3:
+    declared = sorted((round(c.x0, 3), round(c.y0, 3), round(c.x1, 3), round(c.y1, 3)) for c in layout.courtyards)
+    holes = sorted(tuple(round(v, 3) for v in Polygon(h).bounds) for h in getattr(shape, "interiors", ()))
+    enclosed = [d for d in declared if d in holes]
+    if shape.geom_type != "Polygon" or holes != enclosed or abs(perimeter - shape.length) > 1e-3:
         problems.append("ENVELOPE_NOT_CLOSED")
     return sorted(set(problems))

@@ -34,7 +34,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.architecture.assessment import CIRCULATION_TYPES, plan_metrics
 
-SCHEMA_VERSION = "bm-geometry/3.0"
+SCHEMA_VERSION = "bm-geometry/3.1"  # 3.1 adds footprint, voids, stairs; readers accept 3.0
+ACCEPTED_SCHEMA_VERSIONS = ("bm-geometry/3.0", "bm-geometry/3.1")
 ROUND = 6
 
 DESIGN_DEFAULTS = {
@@ -146,6 +147,53 @@ class Floor(_M):
     furniture: list[Furniture]
 
 
+class Void(_M):
+    """Open space that is NOT floor area: a courtyard (open to the sky) or a stair opening in a floor slab."""
+    id: str
+    kind: Literal["COURTYARD", "STAIR_OPENING"]
+    level: int
+    polygon: list[Pt]
+    areaM2: float
+
+
+class StairFlight(_M):
+    id: str
+    startCentre: Pt   # centreline point at the first (bottom) riser
+    endCentre: Pt     # centreline point at the last riser
+    widthM: float
+    risers: int
+    treadLines: list[list[Pt]]  # nosing lines, bottom to top
+    baseHeightM: float  # height of the flight's bottom above the lower finished floor
+
+
+class StairLanding(_M):
+    id: str
+    polygon: list[Pt]
+    heightM: float  # above the lower finished floor
+
+
+class Stair(_M):
+    id: str
+    type: Literal["STRAIGHT", "L_SHAPED", "U_SHAPED"]
+    fromLevel: int
+    toLevel: int
+    lowerSpaceId: str
+    upperSpaceId: str
+    floorToFloorM: float
+    riserCount: int
+    riserHeightM: float
+    goingM: float
+    widthM: float
+    flights: list[StairFlight]
+    landings: list[StairLanding]
+    openingVoidId: str
+    arrival: Pt
+    headroomM: float | None
+    source: Source
+    legalStatus: Literal["REVIEW_REQUIRED"] = "REVIEW_REQUIRED"
+    assumptions: list[str]
+
+
 class SiteElement(_M):
     kind: Literal["PARKING_BAY", "PEDESTRIAN_PATH"]
     polygon: list[Pt]
@@ -204,7 +252,7 @@ class Provenance(_M):
 
 
 class GeometryV3(_M):
-    schemaVersion: Literal["bm-geometry/3.0"] = SCHEMA_VERSION
+    schemaVersion: Literal["bm-geometry/3.0", "bm-geometry/3.1"] = SCHEMA_VERSION
     projectId: str
     planId: str
     landRevisionId: str
@@ -220,6 +268,9 @@ class GeometryV3(_M):
     roof: Roof
     sectionCuts: list[SectionCut]
     siteElements: list[SiteElement] = []
+    footprint: Literal["RECTANGULAR", "STEPPED", "LINEAR", "L_SHAPED", "COURTYARD", "U_SHAPED", "UNKNOWN"] = "UNKNOWN"
+    voids: list[Void] = []
+    stairs: list[Stair] = []
     areas: Areas
     provenance: Provenance
     integrityHash: str = ""
@@ -310,6 +361,8 @@ def upgrade_v01(
     envelope: Envelope | None = None,
     design: dict | None = None,
     site_elements: list[SiteElement] | None = None,
+    courtyards: list | None = None,
+    footprint: str = "UNKNOWN",
 ) -> GeometryV3:
     """Build the V3 document from a 0.1-draft PlanGeometry dict. Pure and deterministic."""
     from app.architecture.furniture import furnish
@@ -461,6 +514,20 @@ def upgrade_v01(
     if metrics.unassignedM2 > 0.5:
         warnings.append("UNASSIGNED_ENCLOSED_AREA")
 
+    # ---- voids (courtyards, stair openings) and staircase geometry (WP03)
+    from app.geometry.stairs_v3 import derive_stairs
+
+    voids: list[Void] = []
+    for i, ring in enumerate(courtyards or []):
+        poly = Polygon(ring)
+        voids.append(Void(id=f"court-{i + 1}", kind="COURTYARD", level=0,
+                          polygon=[Pt(x=_r(x), y=_r(y)) for x, y in list(poly.exterior.coords)[:-1]], areaM2=_r(poly.area)))
+    stairs, stair_voids, stair_warnings = derive_stairs(out_floors, levels, f2f, f2f_src)
+    voids += stair_voids
+    warnings += stair_warnings
+    if stairs:
+        derived.append("stairs")
+
     algo = algorithm_version or ""
     meaning = ("GROSS_FLOOR_AREA" if algo.startswith("bm-architectural-engine")
                else "ROOM_POLYGON_SUM" if algo.startswith("captain-generation-adapter") else "UNKNOWN")
@@ -473,7 +540,8 @@ def upgrade_v01(
         coordinateSystem=geometry.get("coordinateSystem") or {},
         site=site, envelope=envelope, levels=levels, floors=out_floors,
         roof=Roof(form="FLAT_CONCEPT", parapetM=_r(parapet), source=parapet_src),
-        sectionCuts=cuts, siteElements=site_elements or [], areas=areas,
+        sectionCuts=cuts, siteElements=site_elements or [], areas=areas, footprint=footprint,
+        voids=voids, stairs=stairs,
         provenance=Provenance(
             sourceSchemaVersion=str(geometry.get("schemaVersion", "0.1-draft")), sourceGeometryHash=source_geometry_hash,
             algorithmVersion=algorithm_version, legacyFloorAreaM2Meaning=meaning, derived=derived,

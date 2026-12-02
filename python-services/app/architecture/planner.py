@@ -45,8 +45,17 @@ class PlacedSpace:
     key: str  # slot id, or a synthetic key for generated circulation
     room_type: str
     rect: Rect
-    band: str  # "south" | "north" | "corridor"
+    band: str  # "south" | "north" | "corridor" | "west" | "east"
     master: bool = False
+    extra: tuple["Rect", ...] = ()  # further rectangles of a compound space (L/U corridors); seams carry no wall
+
+    @property
+    def rects(self) -> tuple["Rect", ...]:
+        return (self.rect, *self.extra)
+
+    @property
+    def area(self) -> float:
+        return sum(r.area for r in self.rects)
 
     @property
     def slot_id(self) -> UUID | None:
@@ -60,7 +69,10 @@ class PlacedSpace:
 class FloorLayout:
     level: int
     spaces: tuple[PlacedSpace, ...]
-    envelope: Rect
+    envelope: Rect  # bounding rectangle of the footprint
+    courtyards: tuple[Rect, ...] = ()  # declared open voids enclosed or embraced by the building (not floor area)
+    ensuites: tuple[tuple[str, str], ...] = ()  # (bathroom key, bedroom key): door from the bedroom only
+    footprint: str = "RECTANGULAR"  # RECTANGULAR | L_SHAPED | COURTYARD | U_SHAPED | LINEAR (classification)
 
 
 class PlanningError(Exception):
@@ -223,14 +235,16 @@ def band_widths(spaces: list[Space], depth: float, recess: bool = False) -> list
     return [_width_for(s, room_depth(s, depth, recess)) for s in spaces]
 
 
-def plan_floors(strategy: str, floors: dict[int, list[Space]], defaults: DesignDefaults) -> list[FloorLayout]:
+def plan_floors(strategy: str, floors: dict[int, list[Space]], defaults: DesignDefaults,
+                ensuites: dict[str, str] | None = None) -> list[FloorLayout]:
     """Plan every floor with shared band depths (walls stack).
 
     The shorter band keeps (almost) its natural length: it may stretch by at most `bandStretchLimit`, and the rest
     becomes an outdoor notch, giving an L-shaped footprint instead of oversized rooms. Upper-floor bands never
     exceed the ground-floor band below them, so upper floors are always supported by the ground floor.
     """
-    bands = {level: assign_bands(strategy, spaces, level == 0) for level, spaces in floors.items()}
+    ensuites = ensuites or {}
+    bands = {level: group_ensuites(*assign_bands(strategy, spaces, level == 0), ensuites) for level, spaces in floors.items()}
     ds = max(band_depth(s, defaults) for s, _ in bands.values())
     dn = max(band_depth(n, defaults) for _, n in bands.values())
     if ds <= 0 or dn <= 0:
@@ -278,7 +292,10 @@ def plan_floors(strategy: str, floors: dict[int, list[Space]], defaults: DesignD
             x += w
         length = _r(max(sum(ws), sum(wn)))
         placed.append(PlacedSpace(f"corridor-{level}", "hallway", Rect(0.0, ds, length, y_north), "corridor"))
-        layouts.append(FloorLayout(level, tuple(placed), Rect(0.0, 0.0, length, _r(ds + c + dn))))
+        keys = {p.key for p in placed}
+        pairs = tuple(sorted((b, d) for b, d in ensuites.items() if b in keys and d in keys))
+        layouts.append(FloorLayout(level, tuple(placed), Rect(0.0, 0.0, length, _r(ds + c + dn)), ensuites=pairs,
+                                   footprint="RECTANGULAR"))
     return layouts
 
 
@@ -324,4 +341,25 @@ def outline(layout: FloorLayout):
     from shapely.geometry import box
     from shapely.ops import unary_union
 
-    return unary_union([box(s.rect.x0, s.rect.y0, s.rect.x1, s.rect.y1) for s in layout.spaces])
+    return unary_union([box(r.x0, r.y0, r.x1, r.y1) for s in layout.spaces for r in s.rects])
+
+
+def group_ensuites(south: list, north: list, pairs: dict[str, str]) -> tuple[list, list]:
+    """Move every attached bathroom directly after its bedroom, in the bedroom's band (shared wall => en-suite door)."""
+    if not pairs:
+        return south, north
+    baths = {str(s.slot_id): s for s in south + north if str(s.slot_id) in pairs}
+    south = [s for s in south if str(s.slot_id) not in baths]
+    north = [s for s in north if str(s.slot_id) not in baths]
+    for band in (south, north):
+        i = 0
+        while i < len(band):
+            bed = str(band[i].slot_id)
+            for bath_key, bed_key in sorted(pairs.items()):
+                if bed_key == bed and bath_key in baths:
+                    band.insert(i + 1, baths.pop(bath_key))
+                    i += 1
+            i += 1
+    for bath in baths.values():  # bedroom on another floor: keep the bath with the night band
+        north.append(bath)
+    return south, north

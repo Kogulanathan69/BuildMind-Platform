@@ -17,6 +17,9 @@ from app.architecture.openings import plan_openings, swing_zone
 from app.architecture.planner import STRATEGIES, FloorLayout, PlanningError, Rect, outline, plan_floors
 from app.architecture.program import SIZING_LEVELS, DesignDefaults, build_programme, scaled
 from app.architecture.walls import build_walls, check_wall_network
+from app.architecture.wings import FOOTPRINT_OF, WING_STRATEGIES, plan_wings
+
+ALL_STRATEGIES = STRATEGIES + WING_STRATEGIES
 
 ENGINE_VERSION = "bm-architectural-engine/2"
 ROOM_LABELS = {
@@ -34,6 +37,13 @@ class Concept:
     quality: QualityReport
     signature: tuple
     warnings: list[str] = field(default_factory=list)
+    footprint: str = "RECTANGULAR"
+    grossM2: float = 0.0
+    courtyards: list[list[tuple[float, float]]] = field(default_factory=list)  # site coordinates, closed rings
+    sizing: float = 1.0
+    slot_of_room: dict[str, str] = field(default_factory=dict)  # room id -> requirement slot id
+    furniture_missing: int = 0
+    furniture_required: int = 0
 
 
 @dataclass
@@ -42,6 +52,34 @@ class EngineResult:
     failure: str | None
     rejected: dict[str, str]
     assumptions: list[str]
+    ranked: list[Concept] = field(default_factory=list)  # every valid, mutually distinct concept, best first
+
+
+@dataclass(frozen=True)
+class EnginePreferences:
+    """Requirement-derived steering (V3). Defaults reproduce the V2 engine exactly."""
+    strategies: tuple[str, ...] = STRATEGIES
+    ensuites: tuple[tuple[str, str], ...] = ()  # (bathroom slot id, bedroom slot id)
+    preferredFootprints: tuple[str, ...] = ()
+    targetGrossM2: float | None = None
+    economy: bool = False  # budget preference: smallest sizing that satisfies the programme
+
+
+def _plan(strategy: str, floors, defaults: DesignDefaults, ensuites: dict[str, str]):
+    if strategy in WING_STRATEGIES:
+        return plan_wings(strategy, floors, defaults, ensuites)
+    return plan_floors(strategy, floors, defaults, ensuites)
+
+
+def _gross(layouts, exterior_wall: float) -> float:
+    return sum(outline(l).buffer(exterior_wall / 2, join_style="mitre").area for l in layouts)
+
+
+def _footprint_class(layout: FloorLayout) -> str:
+    if layout.footprint != "RECTANGULAR":
+        return layout.footprint
+    shape = outline(layout)
+    return "RECTANGULAR" if abs(shape.area - shape.envelope.area) < 1e-6 else "STEPPED"
 
 
 def _transform(rotate: bool, depth: float, dx: float, dy: float):
@@ -92,7 +130,7 @@ def fit_envelope(buildable, layout: FloorLayout, exterior_wall: float):
 def _floor_geometry(layout: FloorLayout, fn, defaults: DesignDefaults, make_id: Callable[..., str], ground: bool):
     walls = build_walls(layout)
     problems = check_wall_network(layout, walls)
-    openings, opening_problems = plan_openings(layout, walls, ground)
+    openings, opening_problems = plan_openings(layout, walls, ground, defaults.minDoorWidthM)
     spaces = {s.key: s for s in layout.spaces}
     wall_ids = [make_id(layout.level, "wall", i) for i in range(len(walls))]
     wall_docs = []
@@ -104,8 +142,16 @@ def _floor_geometry(layout: FloorLayout, fn, defaults: DesignDefaults, make_id: 
     rooms = []
     for space in sorted(layout.spaces, key=lambda s: (s.band, s.rect.x0, s.key)):
         counters[space.room_type] = counters.get(space.room_type, 0) + 1
-        r = space.rect
-        ring = [fn(r.x0, r.y0), fn(r.x1, r.y0), fn(r.x1, r.y1), fn(r.x0, r.y1)]
+        if space.extra:
+            from shapely.geometry import box
+            from shapely.geometry.polygon import orient
+            from shapely.ops import unary_union
+
+            shape = orient(unary_union([box(q.x0, q.y0, q.x1, q.y1) for q in space.rects]).simplify(0), 1.0)
+            ring = [fn(x, y) for x, y in list(shape.exterior.coords)[:-1]]
+        else:
+            r = space.rect
+            ring = [fn(r.x0, r.y0), fn(r.x1, r.y0), fn(r.x1, r.y1), fn(r.x0, r.y1)]
         ring.append(ring[0])
         label = ROOM_LABELS.get(space.room_type, space.room_type)
         same = sum(1 for s in layout.spaces if s.room_type == space.room_type)
@@ -127,39 +173,58 @@ def _floor_geometry(layout: FloorLayout, fn, defaults: DesignDefaults, make_id: 
         required += sum(1 for _, req in ROOM_SETS.get(space.room_type, ()) if req)
         missing += len(miss)
     floor = {"id": make_id(layout.level, "floor"), "level": layout.level, "rooms": rooms, "walls": wall_docs, "openings": opening_docs}
-    return floor, problems + opening_problems, missing, required
+    slots = {make_id(layout.level, "room", s.key): s.key for s in layout.spaces if s.slot_id is not None}
+    return floor, problems + opening_problems, missing, required, slots
+
+
+def _choose_sizing(strategy, programme, buildable, defaults, ensuites, prefs: EnginePreferences):
+    """Largest sizing that fits (V2). With a target area or economy budget, the fitting sizing closest to the
+    target (economy: the smallest) is chosen instead. Returns (layouts, placement, sizing) or raises."""
+    options = []
+    for sizing in SIZING_LEVELS:
+        layouts = _plan(strategy, scaled(programme, sizing).floors, defaults, ensuites)
+        ground = next(l for l in layouts if l.level == 0)
+        placement = fit_envelope(buildable, ground, defaults.exteriorWallM)
+        if placement is None:
+            continue
+        options.append((layouts, placement, sizing))
+        if prefs.targetGrossM2 is None and not prefs.economy:
+            break
+    if not options:
+        return layouts, None, SIZING_LEVELS[-1]
+    if prefs.economy:
+        return options[-1]
+    if prefs.targetGrossM2 is not None:
+        return min(options, key=lambda o: (abs(_gross(o[0], defaults.exteriorWallM) - prefs.targetGrossM2), -o[2]))
+    return options[0]
 
 
 def generate_concepts(*, slots, buildable, defaults: DesignDefaults = DesignDefaults(),
-                      id_factory: Callable[[str], Callable[..., str]], cancelled: Callable[[], bool] = lambda: False) -> EngineResult:
+                      id_factory: Callable[[str], Callable[..., str]], cancelled: Callable[[], bool] = lambda: False,
+                      preferences: EnginePreferences = EnginePreferences()) -> EngineResult:
     programme = build_programme(slots)
     if 0 not in programme.floors:
         return EngineResult([], "ROOM_PROGRAM_SIZE_UNSUPPORTED", {}, programme.assumptions)
+    ensuites = dict(preferences.ensuites)
     kept: list[Concept] = []
     valid: list[Concept] = []
     rejected: dict[str, str] = {}
-    for strategy in STRATEGIES:
+    for strategy in preferences.strategies:
         if cancelled():
             return EngineResult([], "GENERATION_CANCELLED", rejected, programme.assumptions)
-        layouts = placement = None
-        for sizing in SIZING_LEVELS:  # largest sizing that fits the buildable region wins
-            try:
-                layouts = plan_floors(strategy, scaled(programme, sizing).floors, defaults)
-            except PlanningError as error:
-                rejected[strategy] = str(error)
-                layouts = None
-                break
-            ground = next(l for l in layouts if l.level == 0)
-            placement = fit_envelope(buildable, ground, defaults.exteriorWallM)
-            if placement is not None:
-                break
+        try:
+            layouts, placement, sizing = _choose_sizing(strategy, programme, buildable, defaults, ensuites, preferences)
+        except PlanningError as error:
+            rejected[strategy] = str(error)
+            continue
+        ground = next(l for l in layouts if l.level == 0)
         if layouts is None:
             continue
         if placement is None:
             rejected[strategy] = "BUILDABLE_AREA_INSUFFICIENT"
             if len(programme.floors) > 1:  # does the ground floor fit on its own? then the upper floors are the problem
                 try:
-                    ground_only = plan_floors(strategy, {0: scaled(programme, 0.0).floors[0]}, defaults)[0]
+                    ground_only = _plan(strategy, {0: scaled(programme, 0.0).floors[0]}, defaults, ensuites)[0]
                     if fit_envelope(buildable, ground_only, defaults.exteriorWallM) is not None:
                         rejected[strategy] = "UPPER_FLOOR_LAYOUT_UNSATISFIABLE"
                 except PlanningError:
@@ -168,14 +233,16 @@ def generate_concepts(*, slots, buildable, defaults: DesignDefaults = DesignDefa
         rotate, dx, dy = placement
         fn = _transform(rotate, ground.envelope.d, dx, dy)
         make_id = id_factory(strategy)
-        floors, problems, missing, required = [], [], 0, 0
+        floors, problems, missing, required, slot_map = [], [], 0, 0, {}
         for layout in layouts:
-            floor, p, m, r = _floor_geometry(layout, fn, defaults, make_id, layout.level == 0)
+            floor, p, m, r, sm = _floor_geometry(layout, fn, defaults, make_id, layout.level == 0)
+            slot_map.update(sm)
             floors.append(floor)
             problems += p
             missing += m
             required += r
-        blocking = [p for p in problems if p != "ROOM_WITHOUT_EXTERNAL_WINDOW"]
+        soft = ("ROOM_WITHOUT_EXTERNAL_WINDOW", "ATTACHED_BATHROOM_NOT_ACHIEVED")
+        blocking = [p for p in problems if p not in soft]
         if blocking:
             rejected[strategy] = blocking[0]
             continue
@@ -185,14 +252,37 @@ def generate_concepts(*, slots, buildable, defaults: DesignDefaults = DesignDefa
             rejected[strategy] = quality.blocking[0]
             continue
         signature = adjacency_signature({"floors": floors})
-        warnings = sorted(set(quality.warnings + [p for p in problems if p == "ROOM_WITHOUT_EXTERNAL_WINDOW"]))
-        valid.append(Concept(strategy, floors, quality, signature, warnings))
-    # Best quality first; a concept is kept only if its room topology differs meaningfully from every kept one.
-    for concept in sorted(valid, key=lambda c: (-round(c.quality.total, 6), STRATEGIES.index(c.strategy))):
-        if any(topology_distance(concept.signature, c.signature) < MIN_TOPOLOGY_DISTANCE for c in kept):
+        warnings = sorted(set(quality.warnings + [p for p in problems if p in soft]))
+        courts = [[fn(x, y) for x, y in ((c.x0, c.y0), (c.x1, c.y0), (c.x1, c.y1), (c.x0, c.y1), (c.x0, c.y0))]
+                  for c in ground.courtyards]
+        valid.append(Concept(strategy, floors, quality, signature, warnings, _footprint_class(ground),
+                             round(_gross(layouts, defaults.exteriorWallM), 4), courts, sizing, slot_map, missing, required))
+    # Best quality first (customer-preferred footprints ahead); a concept is kept only if its room topology differs
+    # meaningfully from every kept one. Distinct footprint classes are taken before a second of the same class.
+    order = list(preferences.strategies)
+    ranked_all = sorted(valid, key=lambda c: (c.footprint not in preferences.preferredFootprints,
+                                              -round(c.quality.total, 6), order.index(c.strategy)))
+    v2 = preferences.strategies == STRATEGIES
+    distinct: list[Concept] = []
+    for concept in ranked_all:
+        same = [c for c in distinct if topology_distance(concept.signature, c.signature) < MIN_TOPOLOGY_DISTANCE]
+        # V3: a different building footprint is itself a meaningful difference (WP02 2.4).
+        if same and (v2 or any(c.footprint == concept.footprint for c in same)):
             rejected[concept.strategy] = "NOT_MEANINGFULLY_DISTINCT"
-        elif len(kept) < 3:
-            kept.append(concept)
+        else:
+            distinct.append(concept)
+    if preferences.strategies == STRATEGIES:  # V2: unchanged selection
+        kept = distinct[:3]
+    else:
+        seen: set[str] = set()
+        for concept in distinct:
+            if concept.footprint not in seen and len(kept) < 3:
+                kept.append(concept)
+                seen.add(concept.footprint)
+        for concept in distinct:
+            if concept not in kept and len(kept) < 3:
+                kept.append(concept)
+    ranked = kept + [c for c in distinct if c not in kept]
     failure = None
     if len(kept) < 3:
         reasons = set(rejected.values())
@@ -204,4 +294,4 @@ def generate_concepts(*, slots, buildable, defaults: DesignDefaults = DesignDefa
             failure = "UPPER_FLOOR_LAYOUT_UNSATISFIABLE"
         else:
             failure = sorted(reasons)[0] if reasons else "GENERATION_FAILED"
-    return EngineResult(kept, failure, rejected, programme.assumptions)
+    return EngineResult(kept, failure, rejected, programme.assumptions, ranked)

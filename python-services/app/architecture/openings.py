@@ -40,7 +40,7 @@ def swing_target(wall: WallSegment, spaces: dict[str, PlacedSpace]) -> str:
     non_circ = [r for r in rooms if r.room_type not in CIRCULATION]
     if len(non_circ) == 1:
         return non_circ[0].key
-    return max(rooms, key=lambda r: (r.rect.area, r.key)).key
+    return max(rooms, key=lambda r: (r.area, r.key)).key
 
 
 def _place(wall: WallSegment, width: float, where: str) -> float | None:
@@ -63,7 +63,8 @@ def _free(existing: list[PlannedOpening], wall: int, offset: float, width: float
     )
 
 
-def plan_openings(layout: FloorLayout, walls: list[WallSegment], ground: bool) -> tuple[list[PlannedOpening], list[str]]:
+def plan_openings(layout: FloorLayout, walls: list[WallSegment], ground: bool,
+                  min_door_m: float = 0.0) -> tuple[list[PlannedOpening], list[str]]:
     spaces = {s.key: s for s in layout.spaces}
     openings: list[PlannedOpening] = []
     problems: list[str] = []
@@ -72,6 +73,8 @@ def plan_openings(layout: FloorLayout, walls: list[WallSegment], ground: bool) -
 
     def add(kind: str, wall_index: int, width: float, prefs: tuple[str, ...], serves: str) -> bool:
         wall = walls[wall_index]
+        if kind == "door" and width < min_door_m:
+            width = round(min_door_m, 3)
         for where in prefs:
             offset = _place(wall, width, where)
             if offset is not None and _free(openings, wall_index, offset, width):
@@ -95,9 +98,17 @@ def plan_openings(layout: FloorLayout, walls: list[WallSegment], ground: bool) -
                                   for i in hall_ends for width in (ENTRANCE_DOOR_M, DEFAULT_DOOR_M))
         if not placed_entrance:
             problems.append("ENTRANCE_NOT_PLACEABLE")
-    # Every room opens onto the corridor directly (no pass-through rooms).
+    # Attached (en-suite) bathrooms open only from their bedroom, through the shared wall.
+    ensuite_of = dict(layout.ensuites)
+    for bath_key, bed_key in layout.ensuites:
+        shared = [i for i, w in enumerate(walls) if w.rooms == frozenset((bath_key, bed_key))]
+        if not any(add("door", i, DOOR_WIDTH_M["bathroom"], ("end", "start", "middle"), bath_key)
+                   for i in sorted(shared, key=lambda i: -walls[i].length)):
+            problems.append("ATTACHED_BATHROOM_NOT_ACHIEVED")
+            ensuite_of.pop(bath_key, None)
+    # Every other room opens onto the corridor directly (no pass-through rooms).
     for space in layout.spaces:
-        if space.key in corridor_keys:
+        if space.key in corridor_keys or space.key in ensuite_of:
             continue
         shared = [i for i, w in enumerate(walls) if space.key in w.rooms and w.rooms & corridor_keys]
         width = DOOR_WIDTH_M.get(space.room_type, DEFAULT_DOOR_M)
@@ -113,6 +124,22 @@ def plan_openings(layout: FloorLayout, walls: list[WallSegment], ground: bool) -
         if len(wall.rooms) == 2 and frozenset(spaces[k].room_type for k in wall.rooms) in pairs:
             add("door", i, 1.2 if "livingRoom" in {spaces[k].room_type for k in wall.rooms} else DEFAULT_DOOR_M,
                 ("middle", "start"), swing_target(wall, spaces))
+    # Courtyard: one door from the circulation, glazing on circulation walls, rooms lit from the courtyard first.
+    court_walls = {i for i, w in enumerate(walls) if w.exterior and any(_on_rect_edge(w, c) for c in layout.courtyards)}
+    if court_walls and ground:
+        circ = sorted((i for i in court_walls if walls[i].rooms & corridor_keys), key=lambda i: -walls[i].length)
+        if not any(add("door", i, DEFAULT_DOOR_M, ("middle",), next(iter(walls[i].rooms))) for i in circ):
+            problems.append("COURTYARD_NOT_ACCESSIBLE")
+    for i in sorted(court_walls):
+        if walls[i].rooms & corridor_keys:
+            for width in (1.5, 1.2, 0.9):
+                if add("window", i, width, ("start", "end", "middle"), next(iter(walls[i].rooms))):
+                    break
+    for space in layout.spaces:
+        width = WINDOW_WIDTH_M.get(space.room_type, 0.0)
+        mine = [i for i in court_walls if walls[i].rooms == {space.key}]
+        if width > 0 and mine:
+            add("window", max(mine, key=lambda i: walls[i].length), width, ("middle", "start", "end"), space.key)
     # Windows on exterior walls only.
     for space in layout.spaces:
         width = WINDOW_WIDTH_M.get(space.room_type, 0.0)
@@ -120,7 +147,7 @@ def plan_openings(layout: FloorLayout, walls: list[WallSegment], ground: bool) -
             continue
         exterior = sorted((i for i, w in enumerate(walls) if w.exterior and w.rooms == {space.key}),
                           key=lambda i: -walls[i].length)
-        done = False
+        done = any(o.kind == "window" and o.serves == space.key for o in openings)
         for i in exterior:
             w = width
             while w >= 0.6 - 1e-9 and not done:
@@ -133,11 +160,25 @@ def plan_openings(layout: FloorLayout, walls: list[WallSegment], ground: bool) -
     return openings, problems
 
 
+def _on_rect_edge(wall: WallSegment, r: Rect) -> bool:
+    (x0, y0), (x1, y1) = wall.start, wall.end
+    if wall.horizontal:
+        return (abs(y0 - r.y0) < 1e-6 or abs(y0 - r.y1) < 1e-6) and min(x0, x1) >= r.x0 - 1e-6 and max(x0, x1) <= r.x1 + 1e-6
+    return (abs(x0 - r.x0) < 1e-6 or abs(x0 - r.x1) < 1e-6) and min(y0, y1) >= r.y0 - 1e-6 and max(y0, y1) <= r.y1 + 1e-6
+
+
+def _touching_rect(space: PlacedSpace, wall: WallSegment) -> Rect:
+    for r in space.rects:
+        if _on_rect_edge(wall, r):
+            return r
+    return space.rect
+
+
 def swing_zone(opening: PlannedOpening, wall: WallSegment, spaces: dict[str, PlacedSpace]) -> Rect | None:
     """The square swept by a door leaf inside the room it serves (used for clearance checks)."""
     if opening.kind != "door":
         return None
-    room = spaces[opening.serves].rect
+    room = _touching_rect(spaces[opening.serves], wall)
     (x0, y0), (x1, y1) = wall.start, wall.end
     a = opening.offset
     b = opening.offset + opening.width

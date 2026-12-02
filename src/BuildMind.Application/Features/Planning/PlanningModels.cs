@@ -218,6 +218,13 @@ public interface IPlanningComputeClient
     Task<GenerationResultDto> RunGenerationAsync(GenerationInputDto input, bool syntheticReviewedSetbacks,
         ApplicableRegulatoryConstraintsDto? applicableConstraints, CancellationToken cancellationToken) =>
         RunGenerationAsync(input, syntheticReviewedSetbacks, cancellationToken);
+    /// <summary>
+    /// V3 regulation-driven generation (<c>captain-generation-run/3</c>): site context, approved rules, design inputs.
+    /// Default implementation refuses so existing fakes and clients keep compiling; the Python client implements it.
+    /// </summary>
+    Task<GenerationResultDto> RunGenerationV3Async(GenerationInputDto input, SiteContextV3Dto site,
+        RegulationContextV3Dto regulation, DesignInputsV3Dto design, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("V3 generation is not available on this compute client.");
     Task<PlanCheckResult> ValidatePlanAsync(PlanCheckRequest request, CancellationToken cancellationToken);
     Task<PlanComparisonResultDto> CompareAlternativesAsync(Guid projectId, Guid jobId, Guid landRevisionId,
         Guid requirementsRevisionId, IReadOnlyList<GenerationCandidate> candidates, CancellationToken cancellationToken) =>

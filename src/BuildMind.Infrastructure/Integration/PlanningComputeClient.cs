@@ -18,6 +18,7 @@ internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlann
     private const string FeasibilitySchema = "captain-land-feasibility/1";
     private const string RunSchema = "captain-generation-run/1";
     private const string RunSchemaV2 = "captain-generation-run/2";
+    private const string RunSchemaV3 = "captain-generation-run/3";
     private const string PlanSchema = "captain-plan-validation/2";
 
     public async Task<LandCheckResult> ValidateLandAsync(Guid projectId, Guid landRevisionId, MetricLandDto land, CancellationToken token)
@@ -124,30 +125,7 @@ internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlann
             : new
             {
                 schemaVersion = RunSchemaV2,
-                input = new
-                {
-                    schemaVersion = input.SchemaVersion,
-                    projectId = input.ProjectId,
-                    landRevisionId = input.LandRevisionId,
-                    requirementsRevisionId = input.RequirementsRevisionId,
-                    land = input.Land,
-                    floorCount = input.RoomProgram.EffectiveFloorCount,
-                    roomProgram = new
-                    {
-                        level = 0,
-                        catalogueVersion = input.RoomProgram.CatalogueVersion,
-                        rooms = input.RoomProgram.Rooms.Select(r => new
-                        {
-                            slotId = r.SlotId,
-                            roomType = r.RoomType,
-                            dimensions = r.Dimensions,
-                            floorLevel = r.AssignedFloorLevel,
-                        }),
-                    },
-                    adjacencyPreferences = input.AdjacencyPreferences,
-                    regulatoryEvidence = input.RegulatoryEvidence,
-                    seed = input.Seed,
-                },
+                input = ExtendedInput(input),
                 syntheticReviewedSetbacks,
                 applicableConstraints,
             };
@@ -162,6 +140,75 @@ internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlann
             throw new DependencyFailureException(PythonServiceClient.DependencyName, DependencyFailureKind.MalformedResponse);
         }
     }
+
+    public async Task<GenerationResultDto> RunGenerationV3Async(GenerationInputDto input, SiteContextV3Dto site,
+        RegulationContextV3Dto regulation, DesignInputsV3Dto design, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        ArgumentNullException.ThrowIfNull(regulation);
+        ArgumentNullException.ThrowIfNull(design);
+        var payload = new
+        {
+            schemaVersion = RunSchemaV3,
+            input = ExtendedInput(input),
+            site = new
+            {
+                northBearingDeg = site.NorthBearingDeg,
+                boundaryProvenance = site.BoundaryProvenance,
+                edgeRoles = site.EdgeRoles,
+                roadCentrelines = site.RoadCentrelines,
+                exclusions = site.Exclusions.Select(e => new { kind = e.Kind, polygon = e.Polygon, provenance = e.Provenance, label = e.Label }),
+            },
+            regulation = new
+            {
+                jurisdictionId = regulation.JurisdictionId,
+                onDate = regulation.OnDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                zone = regulation.Zone,
+                buildingUse = regulation.BuildingUse,
+                buildingType = regulation.BuildingType,
+                roadClass = regulation.RoadClass,
+                rules = regulation.Rules,
+                realRuleActivationAuthorised = false, // STEP 8B / G06 hold: never true from this client
+            },
+            design = new { floorToFloorM = design.FloorToFloorM, plinthM = design.PlinthM, parapetM = design.ParapetM },
+        };
+        var raw = await python.PostJsonVerifiedAsync<object, JsonElement>("internal/v1/generation/run",
+            payload, (_, _) => true, token).ConfigureAwait(false);
+        try
+        {
+            return GenerationContractBoundary.Parse<GenerationResultDto>(raw.GetRawText());
+        }
+        catch (GenerationContractException)
+        {
+            throw new DependencyFailureException(PythonServiceClient.DependencyName, DependencyFailureKind.MalformedResponse);
+        }
+    }
+
+    private static object ExtendedInput(GenerationInputDto input) =>
+        new
+        {
+            schemaVersion = input.SchemaVersion,
+            projectId = input.ProjectId,
+            landRevisionId = input.LandRevisionId,
+            requirementsRevisionId = input.RequirementsRevisionId,
+            land = input.Land,
+            floorCount = input.RoomProgram.EffectiveFloorCount,
+            roomProgram = new
+            {
+                level = 0,
+                catalogueVersion = input.RoomProgram.CatalogueVersion,
+                rooms = input.RoomProgram.Rooms.Select(r => new
+                {
+                    slotId = r.SlotId,
+                    roomType = r.RoomType,
+                    dimensions = r.Dimensions,
+                    floorLevel = r.AssignedFloorLevel,
+                }),
+            },
+            adjacencyPreferences = input.AdjacencyPreferences,
+            regulatoryEvidence = input.RegulatoryEvidence,
+            seed = input.Seed,
+        };
 
     public async Task<PlanCheckResult> ValidatePlanAsync(PlanCheckRequest request, CancellationToken token)
     {

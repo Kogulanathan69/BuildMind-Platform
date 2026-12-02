@@ -2,7 +2,8 @@
 
 Branch: `feature/architectural-intelligence-v2` (backend, from `develop` 0cb1a84) ·
 Frontend: `feature/professional-architectural-plans-v2` (from `develop` 33a53e9).
-Status: **checkpoint**. Local commits only: nothing pushed, no PR opened, nothing merged, nothing deployed.
+Status: **checkpoint 2** — the authoritative task register is now `ARCHITECTURAL-V2-FINAL-VERIFICATION.md`
+(this file keeps the design description; its phase table reflects checkpoint 1). Local commits only: nothing pushed, no PR opened, nothing merged, nothing deployed.
 
 ## 1. What changed and why
 

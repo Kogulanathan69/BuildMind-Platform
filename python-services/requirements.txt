@@ -9,3 +9,6 @@ pypdf==7.1.1
 
 # M2 D04 CRS transformation
 pyproj==3.8.0
+# V3 drawing engine (WP07): font subsetting/embedding and complex-script shaping (Tamil, Sinhala). MIT / Apache-2.0.
+fonttools==4.69.1
+uharfbuzz==0.57.0

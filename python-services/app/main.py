@@ -195,6 +195,15 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
         except (KeyError, TypeError, ValueError):
             raise _Rejected(422, "VALIDATION_FAILED") from None
 
+    @application.post("/internal/v3/drawings/render")
+    async def drawings_render(request: Request):
+        from app.internal.drawings_v3 import DrawingsRenderRequestV3, render_drawings_request
+
+        try:
+            return await run_in_threadpool(render_drawings_request, await body(request, DrawingsRenderRequestV3))
+        except (KeyError, TypeError, ValueError):
+            raise _Rejected(422, "VALIDATION_FAILED") from None
+
     @application.post("/internal/v1/plans/validate")
     async def plan_validate(request: Request):
         return validate_plan(await body(request, PlanValidationRequest))

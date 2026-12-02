@@ -121,19 +121,45 @@ def _exterior(land) -> list[tuple[float, float]]:
     return pts[:-1] if pts and pts[0] == pts[-1] else pts
 
 
-def evaluate_envelope(land, site: SiteContextV3, regulation: RegulationContextV3, design: DesignInputsV3,
-                      floors: int | None) -> EnvelopeResult:
+def resolve_v3(land, regulation: RegulationContextV3, floors: int | None, room_types: tuple[str, ...] = ()):
+    """Authoritative rules (8B hold enforced) resolved against the confirmed project facts."""
     from shapely.geometry import Polygon
 
     ring = _exterior(land)
     usable, _refused = authoritative_rules(regulation.rules, real_rule_activation_authorised=False)
-    plot_area = Polygon(ring).area if len(ring) >= 3 else None
     ctx = ProjectContext(
         jurisdictionId=regulation.jurisdictionId, onDate=regulation.onDate, zone=regulation.zone,
         buildingUse=regulation.buildingUse, buildingType=regulation.buildingType, roadClass=regulation.roadClass,
-        floors=floors, plotAreaM2=plot_area,
+        floors=floors, plotAreaM2=Polygon(ring).area if len(ring) >= 3 else None,
     )
-    applicability = resolve_applicability(usable, ctx)
+    return resolve_applicability(usable, ctx, room_types=tuple(sorted(set(room_types))))
+
+
+def site_model(land, site: SiteContextV3):
+    """Contract V3 site block from the confirmed land and site context (None when roles do not match edges)."""
+    from shapely.geometry import Polygon
+
+    from app.geometry.contract_v3 import Pt, Site, SiteEdge
+
+    ring = _exterior(land)
+    if len(site.edgeRoles) != len(ring):
+        return None
+    return Site(
+        parcel=[Pt(x=x, y=y) for x, y in ring],
+        edges=[SiteEdge(index=i, role=role, lengthM=round(hypot(ring[(i + 1) % len(ring)][0] - ring[i][0],
+                                                                ring[(i + 1) % len(ring)][1] - ring[i][1]), 6))
+               for i, role in enumerate(site.edgeRoles)],
+        northBearingDeg=site.northBearingDeg,
+        northReference="GRID" if site.northBearingDeg is not None else None,
+        boundaryProvenance=site.boundaryProvenance,
+        landAreaM2=round(Polygon(ring).area, 6),
+    )
+
+
+def evaluate_envelope(land, site: SiteContextV3, regulation: RegulationContextV3, design: DesignInputsV3,
+                      floors: int | None, applicability=None) -> EnvelopeResult:
+    ring = _exterior(land)
+    applicability = applicability or resolve_v3(land, regulation, floors)
     return compute_envelope(EnvelopeInput(
         parcel=tuple(ring),
         edgeRoles=tuple(site.edgeRoles),
@@ -201,7 +227,8 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
         return _failure(request, "UNSUPPORTED" if code.endswith("_UNSUPPORTED") else "INFEASIBLE", code)
 
     floors = request.floorCount
-    env = evaluate_envelope(request.land, run.site, run.regulation, run.design, floors)
+    applicability = resolve_v3(request.land, run.regulation, floors, tuple(s.roomType for s in request.roomProgram.rooms))
+    env = evaluate_envelope(request.land, run.site, run.regulation, run.design, floors, applicability)
     if env.status == "INFEASIBLE":
         blocking = [c for c in env.diagnostics if c in (
             "ENVELOPE_EMPTY", "PLOT_BELOW_MINIMUM", "FLOORS_EXCEED_CAPACITY", "FOOTPRINT_EXCEEDS_CAPACITY",
@@ -245,6 +272,15 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
         if env.maxGrossFloorAreaM2 is not None and metrics.grossFloorAreaM2 - env.maxGrossFloorAreaM2 > 1e-6:
             capacity_failures.append("GFA_EXCEEDS_CAPACITY")
             continue
+        report = validate_concept(request, concept.floors, run, applicability, slots)
+        if report.overall == "FAILURES_FOUND":
+            failed = next(c for c in report.checks if c.outcome == "FAIL")
+            capacity_failures.append(f"REGULATION_CHECK_FAILED_{failed.category}")
+            continue
+        if report.counts["REVIEW_REQUIRED"]:
+            concept.warnings.append("REGULATION_CHECKS_REVIEW_REQUIRED")
+        if report.counts["INSUFFICIENT_EVIDENCE"]:
+            concept.warnings.append("REGULATION_CHECKS_INSUFFICIENT_EVIDENCE")
         if frontage is not None:
             facing = entrance_facing(concept.floors, frontage.outwardNormal, defaults.exteriorWallM)
             if facing is False:
@@ -285,6 +321,41 @@ def applied_rule_set_version(env: EnvelopeResult) -> str:
     return f"bm-rule/3.0:{prefix}:{digest}"
 
 
+def validate_concept(request, floors_doc: list[dict], run: "GenerationRunRequestV3", applicability, slots):
+    from app.geometry.contract_v3 import upgrade_v01
+    from app.regulations.v3.validation import validate_geometry
+
+    geometry = {"projectId": str(request.projectId), "planId": "00000000-0000-4000-8000-000000000000",
+                "landRevisionId": str(request.landRevisionId), "requirementsRevisionId": str(request.requirementsRevisionId),
+                "coordinateSystem": request.land.coordinateSystem.model_dump(mode="json"), "floors": floors_doc}
+    design = {k: v for k, v in run.design.model_dump().items() if v is not None}
+    doc = upgrade_v01(geometry, site=site_model(request.land, run.site), design=design)
+    parking = sum(1 for s in slots if s.roomType == "garage") or None
+    return validate_geometry(json.loads(doc.model_dump_json()), applicability, parking_spaces=parking)
+
+
+class RegulationValidationRequestV3(ContractModel):
+    """Validate an authoritative bm-geometry/3.0 document (e.g. an edited revision) against V3 rules."""
+
+    schemaVersion: Literal["captain-regulation-validate/3"]
+    geometry: dict
+    land: MetricLand
+    regulation: RegulationContextV3
+    parkingSpaces: int | None = Field(default=None, ge=0, le=100)
+
+
+def validate_regulation_request(req: RegulationValidationRequestV3) -> dict:
+    from app.geometry.contract_v3 import verify
+    from app.regulations.v3.validation import report_document, validate_geometry
+
+    if req.geometry.get("schemaVersion") != "bm-geometry/3.0" or not verify(req.geometry):
+        raise ValueError("geometry must be an intact bm-geometry/3.0 document")
+    room_types = tuple(s["type"] for f in req.geometry["floors"] for s in f["spaces"] if s["category"] == "ROOM")
+    applicability = resolve_v3(req.land, req.regulation, len(req.geometry["levels"]), room_types)
+    return report_document(validate_geometry(req.geometry, applicability, parking_spaces=req.parkingSpaces)) | {
+        "geometryIntegrityHash": req.geometry["integrityHash"]}
+
+
 # ------------------------------------------------------------------------------------------------ contract V3 route
 class GeometryUpgradeRequestV3(ContractModel):
     """Read-side upgrade of a stored 0.1-draft revision to bm-geometry/3.0 (no persistence, no migration)."""
@@ -301,24 +372,9 @@ class GeometryUpgradeRequestV3(ContractModel):
 
 
 def upgrade_geometry_request(req: GeometryUpgradeRequestV3) -> dict:
-    from shapely.geometry import Polygon
+    from app.geometry.contract_v3 import upgrade_v01
 
-    from app.geometry.contract_v3 import Pt, Site, SiteEdge, upgrade_v01
-
-    site = None
-    if req.land is not None and req.site is not None:
-        ring = _exterior(req.land)
-        if len(req.site.edgeRoles) == len(ring):
-            site = Site(
-                parcel=[Pt(x=x, y=y) for x, y in ring],
-                edges=[SiteEdge(index=i, role=role, lengthM=round(hypot(ring[(i + 1) % len(ring)][0] - ring[i][0],
-                                                                        ring[(i + 1) % len(ring)][1] - ring[i][1]), 6))
-                       for i, role in enumerate(req.site.edgeRoles)],
-                northBearingDeg=req.site.northBearingDeg,
-                northReference="GRID" if req.site.northBearingDeg is not None else None,
-                boundaryProvenance=req.site.boundaryProvenance,
-                landAreaM2=round(Polygon(ring).area, 6),
-            )
+    site = site_model(req.land, req.site) if req.land is not None and req.site is not None else None
     doc = upgrade_v01(
         req.geometry, revision=req.revision, parent_integrity_hash=req.parentIntegrityHash,
         source_geometry_hash=req.sourceGeometryHash, algorithm_version=req.algorithmVersion, site=site,

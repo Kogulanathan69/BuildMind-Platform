@@ -11,7 +11,7 @@
 ## Commits since base
 Backend: `ead5497` audit · `c05b51c` rules+resolver · `4d950ff` envelope · `2ac1888` docs · `80ce7a6` V3 generation · `1207ad8` .NET V3 client (UNVERIFIED) ·
 `031c950` contract V3 · `883d767` upgrade route · `b627f38` docs · `3dff23b` per-rule validator · `8b6e9ad` .NET rule store + V3 routing (UNVERIFIED) · `ef662d5` migration docs · `5f791a6` docs · `8c21999` secret fix · `6c7d244` site access · (docs).
-Frontend: `9f40945` plan conventions/site/schedules · `0061d77` elevation frames/datums/sections · `fd88761` DXF marks + mm dims · `9b5fbbc` site parking drawing + wrapped schedules.
+Frontend: `9f40945` plan conventions/site/schedules · `0061d77` elevation frames/datums/sections · `fd88761` DXF marks + mm dims · `9b5fbbc` site parking drawing + wrapped schedules · BL-14 fix (see `git log -1`).
 
 ## Status
 Module register: `19-module-completion-register.md`. Uncompiled C#: `21-uncompiled-dotnet-register.md`. Blockers: `18-blocker-register.md`.
@@ -26,7 +26,7 @@ python-services 1495 passed (+2 OCR root guard) · tests/v3 59 · rag 260 (uncha
    `BuildMind:V3:GenerationEngine=v3`, `BuildMind:V3:JurisdictionId=SYNTH-AUTHORITY-1`, run one generation job; rollback with `v2`.
 
 ## Next exact tasks
-0. Exact WSL commands: `17-local-integration-guide.md` (compile, disposable DB, migration generation, live synthetic V3).
+0. (Corrected 2026-12-02: design-time variable `BUILDMIND_MIGRATIONS_CONNECTION`, generate-before-apply, readiness wait, pipefail.) Exact WSL commands: `17-local-integration-guide.md` (compile, disposable DB, migration generation, live synthetic V3).
 1. M21/G14: embed a font subset in `pdf-writer.ts` (TrueType FontFile2 + widths) so "²" renders everywhere; cover/index sheet; regulation evidence summary sheet from `captain-regulation-validation/3`; revision table.
 2. M22: SVG parity (mm chains, type marks) with the PDF.
 3. .NET public endpoints: envelope evaluation, regulation validation report and V3 geometry for a candidate (customer-scoped, ownership-checked); admin endpoints for rule register/publish (8B hold enforced).

@@ -50,3 +50,10 @@ Only executed results are recorded. Environment: cloud workspace, Python 3.13.18
 | Angular `npm run verify` | **938/938**, all gates, both builds: EXIT 0 |
 | PDF sample | site plan with parking bay + path from the python planner; schedules wrap (no truncation); inspected |
 | .NET | NOT RUN (BL-01) |
+
+## 2026-12-02, continuation 4
+| Suite | Result |
+| --- | --- |
+| Angular `npm run verify` after BL-14 | 938/938, all gates: EXIT 0 |
+| Python | unchanged code since 1495 passed |
+| .NET | NOT RUN (BL-01) |

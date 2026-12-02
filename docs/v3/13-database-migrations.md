@@ -7,6 +7,8 @@ Until this step runs, `dotnet ef database update` reports pending model changes.
 
 ### Procedure (WSL, against a disposable or backed-up database: no destructive operation)
 ```bash
+set -euo pipefail
+export BUILDMIND_MIGRATIONS_CONNECTION='<disposable DB connection string>'   # design-time factory variable
 dotnet ef migrations add AddApprovedRuleVersionsV3 -p src/BuildMind.Infrastructure -s src/BuildMind.API
 # review the generated Up/Down against the expected schema below, then:
 dotnet ef migrations script <previous> AddApprovedRuleVersionsV3 -p src/BuildMind.Infrastructure -s src/BuildMind.API -o v3-rules.sql

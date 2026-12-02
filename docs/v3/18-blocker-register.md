@@ -15,4 +15,4 @@
 | BL-11 | Floor heights, slab thickness, sill/head heights are design inputs, not legal values | Design data | Drawn as labelled concept defaults until the customer/architect supplies values | Requirements V3 (M09) inputs |
 | BL-12 | No .NET store for approved `bm-rule/3.0` rules | Implementation (M24) | V3 generation is not switched on in the .NET orchestrator (it would return NEEDS_REVIEW for every project). The V2 path stays live | Rule-version tables + repository + a synthetic-fixture seeding path for local acceptance |
 | BL-13 | Fonts not embedded in PDF | Implementation (M21/G14) | Viewers substituting Helvetica may not render "²" | Embed a font subset |
-| BL-14 | Site plan: building-to-boundary offset lines may cross parking bays | Drawing polish | Minor visual overlap | Route offset annotations around site elements |
+| BL-14 | Offset lines crossing parking bays | **Resolved** (frontend, BL-14 commit): crossing offsets are omitted | — | — |

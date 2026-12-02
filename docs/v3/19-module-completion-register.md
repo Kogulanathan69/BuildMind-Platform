@@ -30,3 +30,30 @@ programme (see `20-final-verification-report.md`). Baseline capability per modul
 | M11, M19–M21, M23, M26–M28, M30–M32 | NOT_STARTED in V3 (baseline per doc 01) | — |
 | M33 Benchmark | COMPLETE-VERIFIED | `02-reference-pdf-gap-analysis.md` |
 | M34 3D freeze | ENFORCED | No 3D files modified |
+
+
+## Session 3 update (2026-12-03) — statuses use the directive vocabulary
+
+| Module / WP | Status | Evidence |
+| --- | --- | --- |
+| WP01 Advanced requirements (M09) | PARTIALLY_VERIFIED | `bm-requirements/3.0`, conflicts, engine steering, per-concept MET/PARTIAL/NOT_MET, mandatory filtering (python, tests/v3/test_architecture_v3.py); .NET service compiled + offline checks; EF store/API uncompiled; UI form (952/952) |
+| WP02 Generation strategies + diversity + quality (M10) | PARTIALLY_VERIFIED | linear, L-shaped, courtyard, U-shaped, banded; footprint-diverse selection; 10-criterion quality V3; narrow/irregular/insufficient scenarios A–E |
+| WP03 Staircases (M15) | PARTIALLY_VERIFIED | straight/U/L flights, risers, landings, openings, arrival, headroom; review-required; drawn in plans, sections, stair sections |
+| WP04 Furniture + clearance | PARTIALLY_VERIFIED | furnish_v3 + validate_furniture (8 tests incl. injected failures) |
+| WP05 Site planning/parking (M18) | PARTIALLY_VERIFIED (unchanged engine from session 2; now also in V3 requirements + drawings) | scenario A–D site plans |
+| WP06 Drawing engine (M13, M14, M16, M17) | PARTIALLY_VERIFIED | app/drawings; visual inspection of A1/A3 sheets; 16 tests |
+| WP07 A1/A3 PDF + fonts (M21) | PARTIALLY_VERIFIED | true page sizes, embedded subset fonts, Tamil/Sinhala shaping and extraction |
+| WP08 Cross-format (M22) | PARTIALLY_VERIFIED | ezdxf 0 errors on all samples; exact SVG scale; DXF walls == document outer face |
+| WP09 Editor (M19) | PARTIALLY_VERIFIED | python edit service (27 tests incl. refine); .NET service compiled + checks; UI studio editing with undo/redo (MOCK contract) |
+| WP10 AI refinement (M20) | PARTIALLY_VERIFIED | deterministic interpreter (no LLM claimed); validated proposals; confirmation by hash in .NET (checks) |
+| WP11 Artifacts (M23) | PARTIALLY_VERIFIED | .NET ArtifactJobService compiled + 9 offline checks (idempotency, retries, cancellation, limits, checksums, auth); storage/HTTP uncompiled |
+| WP12 Database (M24) | BLOCKED | entities/configurations written; migration not generated (NuGet) |
+| WP13 .NET integration (M25) | IMPLEMENTED_UNVERIFIED (Infrastructure/API) · COMPLETE for Domain+Application compile | doc 21 |
+| WP14 Regulation/RAG (M04–M06, M12) | PARTIALLY_VERIFIED (session 2 scope unchanged; RAG 260 passed this session); STEP 8B/G06 ON HOLD | — |
+| WP15 Angular | PARTIALLY_VERIFIED | studio + advanced requirements; contracts MOCK (BL-17); admin/architect V3 workflows: NOT_STARTED |
+| WP16 Security | PARTIALLY_VERIFIED | owner scoping/authorisation logic checked offline; SVG sanitiser tests; no secrets added |
+| WP17 Observability | IN_PROGRESS | job timing logs in worker; bounded attempts; no new metrics pipeline |
+| WP18 .NET full verification | BLOCKED (partial: compile of Domain+Application) | BL-01 |
+| WP19 Live journey | BLOCKED | BL-16 |
+| WP20 Tests | PARTIALLY_VERIFIED | python 1570 + OCR 11 (non-root), RAG 260, Angular 952, .NET offline 18 |
+| WP21 Scenarios A–M | PARTIALLY_VERIFIED | `samples/acceptance-scenarios.json` (K at application level only) |

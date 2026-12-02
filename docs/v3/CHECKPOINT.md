@@ -1,10 +1,34 @@
 # V3 Development Checkpoint
 
-**Updated:** 2026-12-03 (session 3, interim — see the final section when present)
+**Updated:** 2026-12-03 (session 3 — final for this session; context-limited checkpoint, scope NOT complete)
 
-## Session 3 progress (backend `feature/regulation-driven-architectural-v3`)
-| Commit | Scope |
-| --- | --- |
+## Repositories (local commits only; nothing pushed)
+| Repo | Branch | Session 3 start | Session 3 head |
+| --- | --- | --- | --- |
+| backend | `feature/regulation-driven-architectural-v3` | `281de7f` | `git log -1` (docs commit after `f881b8b`) |
+| frontend | `feature/regulation-driven-architectural-v3-ui` | `021543c` | `d788d94` |
+
+## Session 3 commits
+Backend: `7b7e903` wing strategies/requirements/stairs/quality · `4ba19c6` contract test version · `33a526b` furniture
+validation · `3f3c152` drawing engine (A1/A3 PDF fonts, DXF, SVG) · `467f09e` edit + refine · `e762280` interim checkpoint ·
+`0245734` V3 engine version + requirements check · `f881b8b` .NET V3 services/persistence/API · (en-suite count) · docs.
+Frontend: `d788d94` V3 studio + advanced requirements.
+
+## Executed this session
+python 1570 passed + 2 OCR root-guard failures (OCR 11/11 non-root) · rag 260 · Angular 952/952 + all gates ·
+.NET Domain+Application compile 0/0 · .NET offline checks 18/18 · ezdxf 0 errors on all sample DXFs.
+NOT verified: .NET Infrastructure/API/xUnit, EF migration, MySQL, Docker, live journey (NuGet 403; no DB/Docker).
+
+## Next exact tasks (resume here)
+1. WSL: doc 17 session-3 §0–§2 (offline checks, full build/test, fix compile errors in doc-21 files, generate migration).
+2. WSL: doc 17 §3–§5 live V3 journey; then flip `customer.v3.*` contracts to VERIFIED with evidence.
+3. BL-18: add the `v3` engine block to every V3 failure path. BL-19: expose generated slot ids for per-room roles/adjacency.
+4. Multi-storey L/courtyard (currently refused with STRATEGY_SINGLE_STOREY_ONLY); proportion balancing of stretched arm rooms.
+5. WP15.3/15.4 admin regulation review UI and architect review workflow on V3 revisions (NOT_STARTED in V3).
+6. WP17 metrics (correlation ids exist in the existing stack; add generation/export latency metrics).
+7. Remaining Master Directive modules per `19-module-completion-register.md`.
+
+--- | --- |
 | `7b7e903`, `4ba19c6` | WP01/02/03: requirements bm-requirements/3.0, linear/L/courtyard/U strategies, stairs, quality V3, bm-geometry/3.1 |
 | `33a526b` | WP04: furniture/fixtures + independent clearance validation |
 | `3f3c152` | WP06/07/08: server-side drawing engine (A1/A3 PDF with embedded Noto fonts, DXF, SVG), `/internal/v3/drawings/render` |

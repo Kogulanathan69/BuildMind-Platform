@@ -29,3 +29,12 @@ exact-byte hash is preserved as `provenance.sourceGeometryHash`, so existing val
 
 ## Compatibility
 Read-side upgrade only: no stored revision is rewritten. V1 legacy and V2 engine revisions both upgrade (tested).
+
+
+## bm-geometry/3.1 (session 3)
+Readers accept 3.0 and 3.1. Additions (all derived, hashed like every other field):
+`footprint` (RECTANGULAR | STEPPED | LINEAR | L_SHAPED | COURTYARD | U_SHAPED | UNKNOWN);
+`voids[]` (COURTYARD at level 0, STAIR_OPENING on the upper level; never floor area);
+`stairs[]` (type, levels, lower/upper space ids, riser count/height, going, width, flights with nosing lines and base
+height, landings with height, opening void id, arrival point, headroom with a stated slab assumption, source,
+`legalStatus = REVIEW_REQUIRED`, assumptions). Furniture uses `bm-furniture/3` on V3 documents (per-side wall faces).

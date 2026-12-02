@@ -22,3 +22,13 @@ Code (frontend): `src/app/shared/plan/drawing-conventions.ts` (pure, spec'd), `d
 Not yet closed: G8 voids, G14 embedded fonts (viewers using a
 substitute font may drop "²"; the text layer is correct), G15 A1 composite, G16 server-side package (M23), G17 location map, G18 parking/access.
 SVG export still uses the screen dimension set (metres) and has no type marks; DXF uses TEXT+LINE dimensions, not DIMENSION entities. Elevation wall faces still show box joints from the per-segment model.
+
+
+## Server-side drawing engine (session 3, `python-services/app/drawings`)
+One drawing model (`model.py`) built from bm-geometry/3.x (`views.py`), composed onto sheets (`layout.py`) and serialized
+by `svg.py`, `dxf.py` (R12, true-size mm, AIA layers) and `pdf.py` (vector, embedded Noto subsets, HarfBuzz shaping,
+ToUnicode + ActualText). A3 package: cover/index, site, one plan per level, elevations, sections + stair sections, roof,
+schedules, evidence/assumptions/review notes. A1: consolidated sheets with overflow to further A1 sheets (scales never
+reduced below 1:200 for plans/elevations/sections, 1:50 for stair sections). Title blocks carry geometry revision and
+hash and unsigned review fields; no approval is stated. Not drawn because the geometry does not know them: foundations,
+reinforcement, drainage performance, materials (stated as notes). The browser export (`shared/plan/*`) is unchanged.

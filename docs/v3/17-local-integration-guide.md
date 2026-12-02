@@ -85,3 +85,32 @@ cd ~/bm-v3/frontend && npm ci && npm run verify && npx playwright test
 
 ## 6. Clean up
 `docker rm -f bm-v3-db`
+
+
+## Session 3 additions
+
+**0. Offline evidence first (no NuGet needed)**
+```bash
+set -euo pipefail
+cd tests/BuildMind.V3.OfflineChecks && dotnet run -c Release   # expect "18 passed, 0 failed", exit 0
+```
+**1. Full build and tests** — as §1 above (`dotnet restore && dotnet build -c Debug && dotnet build -c Release && dotnet test`).
+Fix compile errors in the IMPLEMENTED_UNVERIFIED files listed in doc 21 first; do not weaken tests.
+
+**2. Migration** — doc 13, session 3 section (generate → review → apply to disposable DB → rollback check).
+
+**3. Configuration for V3 artifacts** (development only; keep secrets out of files):
+```bash
+export BuildMind__V3__GenerationEngine=v3            # rollback: v2
+export BuildMind__V3__JurisdictionId=SYNTH-AUTHORITY-1
+export BuildMind__V3__Artifacts__StorageRoot=/var/lib/buildmind/artifacts   # writable by the API user only
+pip install -r python-services/requirements.txt       # adds fonttools + uharfbuzz (drawing engine)
+```
+**4. Live journey** — register/login, project, land, north/frontage, PUT `/api/v1/v3/projects/{id}/requirements`, generate
+(V3 job reports `algorithmVersion = bm-architectural-engine/3`), GET `/api/v1/v3/projects/{p}/plans/{plan}/revisions`,
+POST `.../edits`, `.../refinements`, `.../refinements/{id}/confirm`, `.../artifact-jobs` (PDF_A3, PDF_A1, DXF, SVG),
+GET `/api/v1/v3/artifact-jobs/{job}`, download each artifact, verify `sha256sum` equals the reported checksum and the
+`X-BuildMind-Geometry-Hash` header equals the revision hash; a second user must get 404 on the same download URL.
+
+**5. Frontend** — after step 4 succeeds, change the `customer.v3.*` contracts in `customer.contracts.ts` from MOCK to
+VERIFIED with method, path and the evidence reference, then `npm run verify`.

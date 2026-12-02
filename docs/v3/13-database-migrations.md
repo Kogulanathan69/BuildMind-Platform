@@ -34,3 +34,31 @@ Runtime rollback without schema change: `BuildMind:V3:GenerationEngine=v2` (defa
 ## Still pending (M24)
 Persistence of V3 geometry documents per revision (read-side upgrade route exists), land boundary provenance and north on
 `land_revisions`, validation reports and export artifacts.
+
+
+## Session 3 additions (generate with EF tooling on WSL — never hand-written)
+
+New tables (configurations in `Persistence/Configurations/PlanV3/PlanV3Configurations.cs`, discovered by namespace):
+
+| Table | Keys / constraints | Purpose |
+| --- | --- | --- |
+| `plan_revisions_v3` | PK id; unique (plan_id, revision); unique integrity_hash; FK owner → users, project → projects (restrict) | Immutable bm-geometry/3.x revisions (GENERATED/EDITED/REFINED) |
+| `refinement_proposals_v3` | unique (owner_id, plan_id, proposal_id); row_version concurrency token | Validated refinement proposals and their decision state |
+| `artifact_jobs_v3` | unique (owner_id, idempotency_key); index (state, next_attempt_at_utc, created_at_utc); version concurrency token | Server-side drawing jobs |
+| `artifacts_v3` | FK job → artifact_jobs_v3, owner → users; index expires_at_utc | Artifact metadata (checksum, geometry hash, revision); bytes live in the blob store |
+| `requirements_revisions_v3` | unique (project_id, revision) | bm-requirements/3.0 revisions with recorded conflicts |
+
+Existing V1/V2 tables are not altered. Generate together with the session-2 rule-version tables:
+
+```bash
+set -euo pipefail
+export BUILDMIND_MIGRATIONS_CONNECTION='Server=127.0.0.1;Port=3307;Database=buildmind_v3_scratch;User=root;Password=<disposable>'
+dotnet tool restore
+dotnet ef migrations add AddV3PlanRevisionsArtifactsAndRules \
+  --project src/BuildMind.Infrastructure --startup-project src/BuildMind.API --output-dir Persistence/Migrations
+dotnet ef migrations script --idempotent --project src/BuildMind.Infrastructure --startup-project src/BuildMind.API -o /tmp/v3.sql
+dotnet ef database update --project src/BuildMind.Infrastructure --startup-project src/BuildMind.API
+dotnet ef database update <PreviousMigrationName> --project src/BuildMind.Infrastructure --startup-project src/BuildMind.API  # rollback check
+```
+Review the generated migration against the table list above before applying; apply only to the disposable database.
+Status: **BLOCKED** (BL-01) — not generated in the session environment.

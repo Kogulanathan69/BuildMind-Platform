@@ -57,3 +57,22 @@ Only executed results are recorded. Environment: cloud workspace, Python 3.13.18
 | Angular `npm run verify` after BL-14 | 938/938, all gates: EXIT 0 |
 | Python | unchanged code since 1495 passed |
 | .NET | NOT RUN (BL-01) |
+
+
+## Session 3 — results executed in this session (2026-12-03)
+
+Historical numbers above are NOT part of this run.
+
+| Suite | Command | Result |
+| --- | --- | --- |
+| python-services (root) | `pytest -q tests` | **1570 passed, 2 failed** (OCR sandbox refuses root by design) — `logs/python-services-pytest.txt` |
+| python OCR sandbox (non-root user) | `su claude -c 'pytest tests/captain/test_ocr_sandbox.py'` | **11 passed** — `logs/python-ocr-nonroot.txt` |
+| rag-service | `pytest -q tests` | **260 passed** — `logs/rag-service-pytest.txt` |
+| Angular | `npm run verify` | **952/952 tests**, typecheck, lint, format, tokens, contrast, production + mock builds — `logs/frontend-npm-verify.txt` |
+| .NET Domain + Application | offline harness `dotnet build -c Release` | **0 errors, 0 warnings** — `logs/dotnet-domain-application-compile.txt` |
+| .NET V3 application checks | `tests/BuildMind.V3.OfflineChecks` | **18 passed, 0 failed** — `logs/dotnet-v3-offline-checks.txt` |
+| .NET syntax (all changed .cs) | Roslyn parser | 16 files OK — `logs/dotnet-roslyn-syntax-check.txt` |
+| DXF independent validation | ezdxf audit of scenario DXFs | **0 errors, 0 fixes** (A, B, C, D, F) — `samples/acceptance-scenarios.json` |
+| .NET Infrastructure/API/xUnit, EF migration, MySQL, Docker, live journey | — | **BLOCKED** (NuGet 403; no DB/Docker) |
+
+Skipped / deselected: none. Blocked: as listed. No result here is combined with historical numbers.

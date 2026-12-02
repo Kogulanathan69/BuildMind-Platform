@@ -374,6 +374,7 @@ public sealed partial class GenerationService
     private readonly IGenerationJobQueue? queue;
     private readonly IApplicableRegulatoryConstraintResolver? constraintResolver;
     private readonly IV3GenerationContextProvider? v3Context;
+    private readonly BuildMind.Application.Features.V3.IV3GenerationResultSink? v3Sink;
 
     public GenerationService(
         PlanningAccess access, ILandRevisionStore lands, IRequirementRevisionRepository requirements,
@@ -388,9 +389,11 @@ public sealed partial class GenerationService
         IGenerationPolicyProvider policies, IRegulatoryEvidenceProvider evidence, IGenerationJobStore jobs,
         IPlanningComputeClient compute, TimeProvider time, IGenerationJobQueue? queue,
         IApplicableRegulatoryConstraintResolver? constraintResolver = null,
-        IV3GenerationContextProvider? v3Context = null)
+        IV3GenerationContextProvider? v3Context = null,
+        BuildMind.Application.Features.V3.IV3GenerationResultSink? v3Sink = null)
     {
         this.v3Context = v3Context;
+        this.v3Sink = v3Sink;
         this.access = access;
         this.lands = lands;
         this.requirements = requirements;
@@ -629,13 +632,15 @@ public sealed partial class GenerationService
         ApplicableRegulatoryConstraintsDto? applicableConstraints, CancellationToken token)
     {
         GenerationResultDto result;
+        var usedV3 = false;
         try
         {
             // V3 routing: only when the provider supplies a context (BuildMind:V3:GenerationEngine = v3). Rollback = v2.
             var v3 = v3Context is null ? null : await v3Context.GetAsync(input, token).ConfigureAwait(false);
+            usedV3 = v3 is not null;
             result = v3 is null
                 ? await compute.RunGenerationAsync(input, syntheticReviewedSetbacks, applicableConstraints, token).ConfigureAwait(false)
-                : await compute.RunGenerationV3Async(input, v3.Site, v3.Regulation, v3.Design, token).ConfigureAwait(false);
+                : await compute.RunGenerationV3Async(input, v3.Site, v3.Regulation, v3.Design, v3.Requirements, token).ConfigureAwait(false);
             if (result.ProjectId != running.ProjectId || result.LandRevisionId != running.LandRevisionId
                 || result.RequirementsRevisionId != running.RequirementsRevisionId || result.Seed != running.Seed
                 || result.Alternatives.Any(a => a.Geometry.ProjectId != running.ProjectId
@@ -699,6 +704,9 @@ public sealed partial class GenerationService
             return new(PlanningStatus.NotFound); // authorization or applicable inputs changed; no candidates published
         }
 
+        if (usedV3 && success && v3Sink is not null)
+            await v3Sink.StoreAsync(running.RequestedBy, running.ProjectId, running.Id,
+                candidates.Select(c => c.Geometry.PlanId).ToList(), token).ConfigureAwait(false);
         var view = new GenerationJobView(completed, candidates);
         return success
             ? PlanningResult<GenerationJobView>.Ok(view)

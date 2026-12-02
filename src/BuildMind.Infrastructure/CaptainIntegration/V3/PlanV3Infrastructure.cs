@@ -1,0 +1,405 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using BuildMind.Application.Abstractions.Errors;
+using BuildMind.Application.Features.V3;
+using BuildMind.Infrastructure.Integration;
+using BuildMind.Infrastructure.Persistence;
+using BuildMind.Infrastructure.Persistence.Records;
+using BuildMind.Infrastructure.Persistence.Records.PlanV3;
+using Microsoft.EntityFrameworkCore;
+
+namespace BuildMind.Infrastructure.CaptainIntegration.V3;
+
+// WP11-WP13 infrastructure for the V3 application services (BuildMind.Application.Features.V3).
+// STATUS: IMPLEMENTED_UNVERIFIED — not compiled in the session environment (NuGet blocked); see
+// docs/v3/21-uncompiled-dotnet-register.md. The application logic it serves is compiled and exercised by
+// tests/BuildMind.V3.OfflineChecks.
+
+internal sealed class EfV3PlanRevisionStore(BuildMindDbContext db) : IV3PlanRevisionStore
+{
+    public async Task<V3PlanRevision?> GetLatestAsync(Guid ownerId, Guid projectId, Guid planId, CancellationToken ct) =>
+        Map(await db.Set<PlanRevisionV3Record>().AsNoTracking()
+            .Where(r => r.OwnerId == ownerId && r.ProjectId == projectId && r.PlanId == planId)
+            .OrderByDescending(r => r.Revision).FirstOrDefaultAsync(ct).ConfigureAwait(false));
+
+    public async Task<V3PlanRevision?> GetAsync(Guid ownerId, Guid projectId, Guid planId, int revision, CancellationToken ct) =>
+        Map(await db.Set<PlanRevisionV3Record>().AsNoTracking()
+            .FirstOrDefaultAsync(r => r.OwnerId == ownerId && r.ProjectId == projectId && r.PlanId == planId && r.Revision == revision, ct)
+            .ConfigureAwait(false));
+
+    public async Task<IReadOnlyList<V3PlanRevision>> ListAsync(Guid ownerId, Guid projectId, Guid planId, CancellationToken ct) =>
+        (await db.Set<PlanRevisionV3Record>().AsNoTracking()
+            .Where(r => r.OwnerId == ownerId && r.ProjectId == projectId && r.PlanId == planId)
+            .OrderBy(r => r.Revision).ToListAsync(ct).ConfigureAwait(false)).Select(r => Map(r)!).ToList();
+
+    public async Task<bool> TryAppendAsync(V3PlanRevision next, int expectedRevision, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var latest = await db.Set<PlanRevisionV3Record>().Where(r => r.PlanId == next.PlanId)
+            .MaxAsync(r => (int?)r.Revision, ct).ConfigureAwait(false) ?? 0;
+        if (latest != expectedRevision || next.Revision != expectedRevision + 1)
+            return false;
+        db.Add(new PlanRevisionV3Record
+        {
+            Id = next.Id, OwnerId = next.OwnerId, ProjectId = next.ProjectId, PlanId = next.PlanId, Revision = next.Revision,
+            IntegrityHash = next.IntegrityHash, ParentIntegrityHash = next.ParentIntegrityHash, GeometryJson = next.GeometryJson,
+            Source = next.Source, ChangeSummary = next.ChangeSummary, CreatedAtUtc = next.CreatedAtUtc,
+        });
+        try
+        {
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            // unique (plan_id, revision): another writer won the race; nothing of ours is committed
+            db.ChangeTracker.Clear();
+            return false;
+        }
+    }
+
+    private static V3PlanRevision? Map(PlanRevisionV3Record? r) => r is null ? null :
+        new V3PlanRevision(r.Id, r.OwnerId, r.ProjectId, r.PlanId, r.Revision, r.IntegrityHash, r.ParentIntegrityHash, r.GeometryJson,
+            r.Source, r.ChangeSummary, r.CreatedAtUtc);
+}
+
+internal sealed class EfRefinementProposalStore(BuildMindDbContext db) : IV3RefinementProposalStore
+{
+    public async Task AddAsync(IReadOnlyList<V3RefinementProposal> proposals, CancellationToken ct)
+    {
+        foreach (var p in proposals)
+        {
+            var exists = await db.Set<RefinementProposalV3Record>()
+                .AnyAsync(r => r.OwnerId == p.OwnerId && r.PlanId == p.PlanId && r.ProposalId == p.ProposalId, ct).ConfigureAwait(false);
+            if (exists)
+                continue; // proposal ids are content hashes: the same proposal is stored once
+            db.Add(new RefinementProposalV3Record
+            {
+                Id = Guid.NewGuid(), ProposalId = p.ProposalId, OwnerId = p.OwnerId, ProjectId = p.ProjectId, PlanId = p.PlanId,
+                BaseRevision = p.BaseRevision, BaseIntegrityHash = p.BaseIntegrityHash, Kind = p.Kind, Title = p.Title,
+                RequestText = p.RequestText, Interpreter = p.Interpreter, OperationsJson = p.OperationsJson,
+                ResultIntegrityHash = p.ResultIntegrityHash, RequirementsPatchJson = p.RequirementsPatchJson, State = p.State,
+                CreatedAtUtc = p.CreatedAtUtc, RowVersion = 1,
+            });
+        }
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<V3RefinementProposal?> GetAsync(Guid ownerId, Guid projectId, Guid planId, string proposalId, CancellationToken ct)
+    {
+        var r = await db.Set<RefinementProposalV3Record>().AsNoTracking()
+            .FirstOrDefaultAsync(x => x.OwnerId == ownerId && x.ProjectId == projectId && x.PlanId == planId && x.ProposalId == proposalId, ct)
+            .ConfigureAwait(false);
+        return r is null ? null : new V3RefinementProposal(r.ProposalId, r.OwnerId, r.ProjectId, r.PlanId, r.BaseRevision,
+            r.BaseIntegrityHash, r.Kind, r.Title, r.RequestText, r.Interpreter, r.OperationsJson, r.ResultIntegrityHash,
+            r.RequirementsPatchJson, r.State, r.CreatedAtUtc);
+    }
+
+    public async Task<bool> TrySetStateAsync(V3RefinementProposal proposal, string fromState, string toState, CancellationToken ct)
+    {
+        var rows = await db.Set<RefinementProposalV3Record>()
+            .Where(x => x.OwnerId == proposal.OwnerId && x.PlanId == proposal.PlanId && x.ProposalId == proposal.ProposalId && x.State == fromState)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.State, toState).SetProperty(x => x.RowVersion, x => x.RowVersion + 1), ct)
+            .ConfigureAwait(false);
+        return rows == 1;
+    }
+}
+
+internal sealed class EfArtifactJobStore(BuildMindDbContext db) : IArtifactJobStore
+{
+    public async Task<ArtifactJob?> FindByIdempotencyKeyAsync(Guid ownerId, string key, CancellationToken ct) =>
+        Map(await db.Set<ArtifactJobV3Record>().AsNoTracking().FirstOrDefaultAsync(r => r.OwnerId == ownerId && r.IdempotencyKey == key, ct)
+            .ConfigureAwait(false));
+
+    public async Task<ArtifactJob?> GetAsync(Guid ownerId, Guid jobId, CancellationToken ct) =>
+        Map(await db.Set<ArtifactJobV3Record>().AsNoTracking().FirstOrDefaultAsync(r => r.OwnerId == ownerId && r.Id == jobId, ct)
+            .ConfigureAwait(false));
+
+    public async Task<bool> TryAddAsync(ArtifactJob job, CancellationToken ct)
+    {
+        db.Add(ToRecord(job));
+        try
+        {
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear();
+            return false; // unique (owner, idempotency_key)
+        }
+    }
+
+    public async Task<ArtifactJob?> ClaimNextAsync(DateTime nowUtc, CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var candidate = await db.Set<ArtifactJobV3Record>().AsNoTracking()
+                .Where(r => r.State == ArtifactJobStates.Queued || (r.State == ArtifactJobStates.RetryWait && r.NextAttemptAtUtc <= nowUtc))
+                .OrderBy(r => r.CreatedAtUtc).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+            if (candidate is null)
+                return null;
+            var claimed = await db.Set<ArtifactJobV3Record>()
+                .Where(r => r.Id == candidate.Id && r.Version == candidate.Version)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.State, ArtifactJobStates.Running)
+                    .SetProperty(r => r.Attempts, r => r.Attempts + 1)
+                    .SetProperty(r => r.Version, r => r.Version + 1), ct).ConfigureAwait(false);
+            if (claimed == 1)
+                return Map(await db.Set<ArtifactJobV3Record>().AsNoTracking().FirstAsync(r => r.Id == candidate.Id, ct).ConfigureAwait(false));
+        }
+        return null;
+    }
+
+    public async Task<bool> TryUpdateAsync(ArtifactJob u, long expectedVersion, CancellationToken ct) =>
+        await db.Set<ArtifactJobV3Record>().Where(r => r.Id == u.Id && r.Version == expectedVersion)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.State, u.State).SetProperty(r => r.Attempts, u.Attempts)
+                .SetProperty(r => r.CancelRequested, u.CancelRequested).SetProperty(r => r.ArtifactsDone, u.ArtifactsDone)
+                .SetProperty(r => r.FailureCode, u.FailureCode).SetProperty(r => r.NextAttemptAtUtc, u.NextAttemptAtUtc)
+                .SetProperty(r => r.CompletedAtUtc, u.CompletedAtUtc).SetProperty(r => r.Version, u.Version), ct)
+            .ConfigureAwait(false) == 1;
+
+    private static ArtifactJobV3Record ToRecord(ArtifactJob j) => new()
+    {
+        Id = j.Id, OwnerId = j.OwnerId, ProjectId = j.ProjectId, PlanId = j.PlanId, Revision = j.Revision, GeometryHash = j.GeometryHash,
+        KindsCsv = string.Join(',', j.Kinds), IdempotencyKey = j.IdempotencyKey, State = j.State, Attempts = j.Attempts,
+        CancelRequested = j.CancelRequested, ArtifactsDone = j.ArtifactsDone, FailureCode = j.FailureCode, CreatedAtUtc = j.CreatedAtUtc,
+        NextAttemptAtUtc = j.NextAttemptAtUtc, CompletedAtUtc = j.CompletedAtUtc, Version = j.Version,
+    };
+
+    private static ArtifactJob? Map(ArtifactJobV3Record? r) => r is null ? null :
+        new ArtifactJob(r.Id, r.OwnerId, r.ProjectId, r.PlanId, r.Revision, r.GeometryHash, r.KindsCsv.Split(','), r.IdempotencyKey,
+            r.State, r.Attempts, r.CancelRequested, r.ArtifactsDone, r.FailureCode, r.CreatedAtUtc, r.NextAttemptAtUtc, r.CompletedAtUtc, r.Version);
+}
+
+internal sealed class EfArtifactRecordStore(BuildMindDbContext db) : IArtifactRecordStore
+{
+    public async Task AddAsync(ArtifactRecord a, CancellationToken ct)
+    {
+        db.Add(new ArtifactV3Record
+        {
+            Id = a.Id, OwnerId = a.OwnerId, ProjectId = a.ProjectId, PlanId = a.PlanId, Revision = a.Revision, GeometryHash = a.GeometryHash,
+            JobId = a.JobId, Kind = a.Kind, FileName = a.FileName, MediaType = a.MediaType, SizeBytes = a.SizeBytes, Sha256 = a.Sha256,
+            DrawingsVersion = a.DrawingsVersion, CreatedAtUtc = a.CreatedAtUtc, ExpiresAtUtc = a.ExpiresAtUtc,
+        });
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<ArtifactRecord?> GetOwnedAsync(Guid ownerId, Guid artifactId, CancellationToken ct) =>
+        Map(await db.Set<ArtifactV3Record>().AsNoTracking().FirstOrDefaultAsync(r => r.OwnerId == ownerId && r.Id == artifactId, ct)
+            .ConfigureAwait(false));
+
+    public async Task<IReadOnlyList<ArtifactRecord>> ListForJobAsync(Guid ownerId, Guid jobId, CancellationToken ct) =>
+        (await db.Set<ArtifactV3Record>().AsNoTracking().Where(r => r.OwnerId == ownerId && r.JobId == jobId).OrderBy(r => r.Kind)
+            .ToListAsync(ct).ConfigureAwait(false)).Select(r => Map(r)!).ToList();
+
+    public async Task<long> TotalBytesAsync(Guid ownerId, CancellationToken ct) =>
+        await db.Set<ArtifactV3Record>().Where(r => r.OwnerId == ownerId).SumAsync(r => (long?)r.SizeBytes, ct).ConfigureAwait(false) ?? 0;
+
+    public async Task<IReadOnlyList<ArtifactRecord>> ListExpiredAsync(DateTime nowUtc, int max, CancellationToken ct) =>
+        (await db.Set<ArtifactV3Record>().AsNoTracking().Where(r => r.ExpiresAtUtc <= nowUtc).OrderBy(r => r.ExpiresAtUtc).Take(max)
+            .ToListAsync(ct).ConfigureAwait(false)).Select(r => Map(r)!).ToList();
+
+    public async Task RemoveAsync(Guid artifactId, CancellationToken ct) =>
+        await db.Set<ArtifactV3Record>().Where(r => r.Id == artifactId).ExecuteDeleteAsync(ct).ConfigureAwait(false);
+
+    private static ArtifactRecord? Map(ArtifactV3Record? r) => r is null ? null :
+        new ArtifactRecord(r.Id, r.OwnerId, r.ProjectId, r.PlanId, r.Revision, r.GeometryHash, r.JobId, r.Kind, r.FileName, r.MediaType,
+            r.SizeBytes, r.Sha256, r.DrawingsVersion, r.CreatedAtUtc, r.ExpiresAtUtc);
+}
+
+internal sealed class EfRequirementsV3Store(BuildMindDbContext db) : IRequirementsV3Store
+{
+    public async Task<RequirementsV3Revision?> GetLatestAsync(Guid ownerId, Guid projectId, CancellationToken ct) =>
+        Map(await db.Set<RequirementsRevisionV3Record>().AsNoTracking().Where(r => r.OwnerId == ownerId && r.ProjectId == projectId)
+            .OrderByDescending(r => r.Revision).FirstOrDefaultAsync(ct).ConfigureAwait(false));
+
+    public async Task<IReadOnlyList<RequirementsV3Revision>> ListAsync(Guid ownerId, Guid projectId, CancellationToken ct) =>
+        (await db.Set<RequirementsRevisionV3Record>().AsNoTracking().Where(r => r.OwnerId == ownerId && r.ProjectId == projectId)
+            .OrderBy(r => r.Revision).ToListAsync(ct).ConfigureAwait(false)).Select(r => Map(r)!).ToList();
+
+    public async Task<bool> TryAppendAsync(RequirementsV3Revision next, int expectedRevision, CancellationToken ct)
+    {
+        db.Add(new RequirementsRevisionV3Record
+        {
+            Id = next.Id, OwnerId = next.OwnerId, ProjectId = next.ProjectId, Revision = next.Revision, PayloadJson = next.PayloadJson,
+            PayloadSha256 = next.PayloadSha256, Valid = next.Valid, ConflictsJson = next.ConflictsJson, CreatedAtUtc = next.CreatedAtUtc,
+        });
+        try
+        {
+            var latest = await db.Set<RequirementsRevisionV3Record>().Where(r => r.ProjectId == next.ProjectId)
+                .MaxAsync(r => (int?)r.Revision, ct).ConfigureAwait(false) ?? 0;
+            if (latest != expectedRevision)
+            {
+                db.ChangeTracker.Clear();
+                return false;
+            }
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear();
+            return false; // unique (project, revision)
+        }
+    }
+
+    private static RequirementsV3Revision? Map(RequirementsRevisionV3Record? r) => r is null ? null :
+        new RequirementsV3Revision(r.Id, r.OwnerId, r.ProjectId, r.Revision, r.PayloadJson, r.PayloadSha256, r.Valid, r.ConflictsJson, r.CreatedAtUtc);
+}
+
+internal sealed class EfV3ProjectOwnership(BuildMindDbContext db) : IV3ProjectOwnership
+{
+    public Task<bool> OwnsAsync(Guid ownerId, Guid projectId, CancellationToken ct) =>
+        db.Set<ProjectRecord>().AnyAsync(p => p.Id == projectId && p.OwnerId == ownerId, ct);
+}
+
+/// <summary>Artifact bytes on the local filesystem under a configured root. The file name is the artifact GUID only;
+/// no user-supplied text reaches a path and paths are never returned to callers.</summary>
+internal sealed class FileSystemArtifactBlobStore(string root) : IArtifactBlobStore
+{
+    private string PathOf(Guid id) => System.IO.Path.Combine(root, id.ToString("N")[..2], id.ToString("N") + ".bin");
+
+    public async Task PutAsync(Guid artifactId, byte[] content, CancellationToken ct)
+    {
+        var path = PathOf(artifactId);
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+        var tmp = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        await File.WriteAllBytesAsync(tmp, content, ct).ConfigureAwait(false);
+        File.Move(tmp, path, overwrite: false);
+    }
+
+    public async Task<byte[]?> GetAsync(Guid artifactId, CancellationToken ct)
+    {
+        var path = PathOf(artifactId);
+        return File.Exists(path) ? await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false) : null;
+    }
+
+    public Task DeleteAsync(Guid artifactId, CancellationToken ct)
+    {
+        var path = PathOf(artifactId);
+        if (File.Exists(path))
+            File.Delete(path);
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>Python V3 routes (edit, refine, render, requirements check) over the authenticated internal client.</summary>
+internal sealed class V3ComputeClient(PythonServiceClient python) : IV3ComputePort
+{
+    public async Task<V3EditComputeResult> EditAsync(string geometryJson, string baseIntegrityHash, IReadOnlyList<JsonElement> operations,
+        JsonElement? requirements, IReadOnlyDictionary<string, string>? slotOfSpace, CancellationToken ct)
+    {
+        var raw = await Post("internal/v3/plans/edit", new
+        {
+            schemaVersion = "captain-plan-edit/3", geometry = JsonDocument.Parse(geometryJson).RootElement, baseIntegrityHash,
+            operations, requirements, slotOfSpace = slotOfSpace ?? new Dictionary<string, string>(),
+        }, ct).ConfigureAwait(false);
+        try
+        {
+            var accepted = raw.GetProperty("status").GetString() == "ACCEPTED";
+            return new V3EditComputeResult(raw.GetProperty("status").GetString()!, Findings(raw, "rejections"), Findings(raw, "warnings"),
+                raw.GetProperty("changes").EnumerateArray().Select(c => c.GetString() ?? "").ToList(),
+                accepted ? raw.GetProperty("geometry").GetRawText() : null,
+                accepted ? raw.GetProperty("integrityHash").GetString() : null,
+                accepted ? raw.GetProperty("geometry").GetProperty("parentIntegrityHash").GetString() : null,
+                accepted ? raw.GetProperty("revision").GetInt32() : null,
+                raw.TryGetProperty("diff", out var d) ? d.Clone() : null);
+        }
+        catch (Exception e) when (e is KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            throw new V3DependencyException("MALFORMED_RESPONSE");
+        }
+    }
+
+    public Task<JsonElement> RefineAsync(string geometryJson, string baseIntegrityHash, string request, JsonElement? requirements,
+        IReadOnlyDictionary<string, string>? slotOfSpace, CancellationToken ct) =>
+        Post("internal/v3/plans/refine", new
+        {
+            schemaVersion = "captain-plan-refine/3", geometry = JsonDocument.Parse(geometryJson).RootElement, baseIntegrityHash, request,
+            requirements, slotOfSpace = slotOfSpace ?? new Dictionary<string, string>(),
+        }, ct);
+
+    public async Task<RenderResult> RenderAsync(string geometryJson, string projectName, DateOnly drawingDate, IReadOnlyList<string> kinds,
+        JsonElement? evidence, CancellationToken ct)
+    {
+        var files = new List<RenderedArtifact>();
+        string? version = null, hash = null;
+        var revision = 0;
+        foreach (var kind in kinds) // one kind per request keeps each response well under the 4 MiB response limit
+        {
+            var raw = await Post("internal/v3/drawings/render", new
+            {
+                schemaVersion = "captain-drawings-render/3", geometry = JsonDocument.Parse(geometryJson).RootElement, projectName,
+                drawingDate = drawingDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), kinds = new[] { kind },
+                evidence,
+            }, ct).ConfigureAwait(false);
+            version = raw.GetProperty("drawingsVersion").GetString();
+            hash = raw.GetProperty("geometryHash").GetString();
+            revision = raw.GetProperty("revision").GetInt32();
+            foreach (var a in raw.GetProperty("artifacts").EnumerateArray())
+            {
+                files.Add(new RenderedArtifact(a.GetProperty("kind").GetString()!, a.GetProperty("fileName").GetString()!,
+                    a.GetProperty("mediaType").GetString()!, a.GetProperty("sizeBytes").GetInt64(), a.GetProperty("sha256").GetString()!,
+                    Convert.FromBase64String(a.GetProperty("contentBase64").GetString()!)));
+            }
+        }
+        return new RenderResult(version ?? "unknown", hash ?? "", revision, files);
+    }
+
+    public Task<JsonElement> CheckRequirementsAsync(JsonElement requirements, JsonElement rooms, int floorCount, CancellationToken ct) =>
+        Post("internal/v3/requirements/check", new { schemaVersion = "captain-requirements-check/3", requirements, rooms, floorCount }, ct);
+
+    private async Task<JsonElement> Post(string path, object body, CancellationToken ct)
+    {
+        try
+        {
+            var raw = await python.PostJsonVerifiedAsync<object, JsonElement>(path, body, (_, _) => true, ct).ConfigureAwait(false);
+            return raw.Clone();
+        }
+        catch (DependencyFailureException failure)
+        {
+            throw new V3DependencyException("DEPENDENCY_" + failure.Kind.ToString().ToUpperInvariant());
+        }
+    }
+
+    private static IReadOnlyList<V3Finding> Findings(JsonElement raw, string name) =>
+        raw.GetProperty(name).EnumerateArray().Select(f => new V3Finding(f.GetProperty("code").GetString()!,
+            f.TryGetProperty("detail", out var d) ? d.GetString() : null,
+            f.TryGetProperty("ref", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null)).ToList();
+}
+
+/// <summary>Holds the <c>v3</c> block of the most recent V3 generation run in this DI scope (job execution scope).</summary>
+internal sealed class V3RunCapture
+{
+    public JsonElement? LastV3Block { get; set; }
+}
+
+/// <summary>Seeds revision 1 of each accepted V3 plan from the geometry the V3 engine produced in the same run.</summary>
+internal sealed class V3GenerationResultSink(V3RunCapture capture, IV3PlanRevisionStore revisions, TimeProvider time) : IV3GenerationResultSink
+{
+    public async Task StoreAsync(Guid ownerId, Guid projectId, Guid jobId, IReadOnlyList<Guid> planIds, CancellationToken ct)
+    {
+        if (capture.LastV3Block is not { } block || !block.TryGetProperty("alternatives", out var alts))
+            return;
+        foreach (var alt in alts.EnumerateArray())
+        {
+            var planId = Guid.Parse(alt.GetProperty("planId").GetString()!);
+            if (!planIds.Contains(planId))
+                continue;
+            var geometry = alt.GetProperty("geometryV3");
+            var hash = geometry.GetProperty("integrityHash").GetString()!;
+            if (await revisions.GetLatestAsync(ownerId, projectId, planId, ct).ConfigureAwait(false) is not null)
+                continue;
+            await revisions.TryAppendAsync(new V3PlanRevision(Guid.NewGuid(), ownerId, projectId, planId, 1, hash, null, geometry.GetRawText(),
+                "GENERATED", $"Generated by V3 job {jobId} ({alt.GetProperty("strategy").GetString()})", time.GetUtcNow().UtcDateTime), 0, ct)
+                .ConfigureAwait(false);
+        }
+    }
+}
+
+internal static class V3Hashing
+{
+    public static string Sha256Hex(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+}

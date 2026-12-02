@@ -225,6 +225,13 @@ public interface IPlanningComputeClient
     Task<GenerationResultDto> RunGenerationV3Async(GenerationInputDto input, SiteContextV3Dto site,
         RegulationContextV3Dto regulation, DesignInputsV3Dto design, CancellationToken cancellationToken) =>
         throw new NotSupportedException("V3 generation is not available on this compute client.");
+    /// <summary>V3 generation with the stored advanced requirements (<c>bm-requirements/3.0</c>, WP01).</summary>
+    Task<GenerationResultDto> RunGenerationV3Async(GenerationInputDto input, SiteContextV3Dto site,
+        RegulationContextV3Dto regulation, DesignInputsV3Dto design, System.Text.Json.JsonElement? requirements,
+        CancellationToken cancellationToken) =>
+        requirements is null
+            ? RunGenerationV3Async(input, site, regulation, design, cancellationToken)
+            : throw new NotSupportedException("V3 generation with requirements is not available on this compute client.");
     Task<PlanCheckResult> ValidatePlanAsync(PlanCheckRequest request, CancellationToken cancellationToken);
     Task<PlanComparisonResultDto> CompareAlternativesAsync(Guid projectId, Guid jobId, Guid landRevisionId,
         Guid requirementsRevisionId, IReadOnlyList<GenerationCandidate> candidates, CancellationToken cancellationToken) =>

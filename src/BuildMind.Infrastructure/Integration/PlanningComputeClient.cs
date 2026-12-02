@@ -12,7 +12,8 @@ namespace BuildMind.Infrastructure.Integration;
 /// Generation responses are accepted only after the existing strict M6 contract boundary parses them
 /// (<see cref="GenerationContractBoundary"/>), which is the live C#↔Python contract-parity check.
 /// </summary>
-internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlanningComputeClient
+internal sealed class PlanningComputeClient(PythonServiceClient python, CaptainIntegration.V3.V3RunCapture? v3Capture = null)
+    : IPlanningComputeClient
 {
     private const string LandSchema = "captain-land-validation/1";
     private const string FeasibilitySchema = "captain-land-feasibility/1";
@@ -141,8 +142,12 @@ internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlann
         }
     }
 
+    public Task<GenerationResultDto> RunGenerationV3Async(GenerationInputDto input, SiteContextV3Dto site,
+        RegulationContextV3Dto regulation, DesignInputsV3Dto design, CancellationToken token) =>
+        RunGenerationV3Async(input, site, regulation, design, null, token);
+
     public async Task<GenerationResultDto> RunGenerationV3Async(GenerationInputDto input, SiteContextV3Dto site,
-        RegulationContextV3Dto regulation, DesignInputsV3Dto design, CancellationToken token)
+        RegulationContextV3Dto regulation, DesignInputsV3Dto design, JsonElement? requirements, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(site);
         ArgumentNullException.ThrowIfNull(regulation);
@@ -171,9 +176,12 @@ internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlann
                 realRuleActivationAuthorised = false, // STEP 8B / G06 hold: never true from this client
             },
             design = new { floorToFloorM = design.FloorToFloorM, plinthM = design.PlinthM, parapetM = design.ParapetM },
+            requirements, // bm-requirements/3.0 or null (WP01)
         };
         var raw = await python.PostJsonVerifiedAsync<object, JsonElement>("internal/v1/generation/run",
             payload, (_, _) => true, token).ConfigureAwait(false);
+        if (v3Capture is not null)
+            v3Capture.LastV3Block = raw.TryGetProperty("v3", out var v3Block) ? v3Block.Clone() : null;
         try
         {
             return GenerationContractBoundary.Parse<GenerationResultDto>(raw.GetRawText());

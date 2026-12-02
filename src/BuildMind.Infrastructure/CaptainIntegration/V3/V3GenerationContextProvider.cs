@@ -70,6 +70,11 @@ public sealed class V3GenerationContextProvider : IV3GenerationContextProvider
         var regulation = new RegulationContextV3Dto(
             _options.JurisdictionId, DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime), null, "RESIDENTIAL", null, null,
             await _rules.PublishedPayloadsAsync(token).ConfigureAwait(false));
-        return new V3GenerationContext(site, regulation, new DesignInputsV3Dto(null, null, null));
+        // WP01: the latest stored bm-requirements/3.0 revision of the project steers V3 generation (none = programme only).
+        var requirements = await _context.Set<BuildMind.Infrastructure.Persistence.Records.PlanV3.RequirementsRevisionV3Record>()
+            .AsNoTracking().Where(r => r.ProjectId == input.ProjectId).OrderByDescending(r => r.Revision)
+            .Select(r => r.PayloadJson).FirstOrDefaultAsync(token).ConfigureAwait(false);
+        JsonElement? requirementsPayload = requirements is null ? null : JsonDocument.Parse(requirements).RootElement.Clone();
+        return new V3GenerationContext(site, regulation, new DesignInputsV3Dto(null, null, null), requirementsPayload);
     }
 }

@@ -1,0 +1,371 @@
+using System.Text;
+using System.Text.Json;
+using BuildMind.Application.Features.V3;
+
+var checks = new List<(string Name, Func<Task> Run)>();
+var failures = 0;
+var owner = Guid.NewGuid();
+var other = Guid.NewGuid();
+var project = Guid.NewGuid();
+var plan = Guid.NewGuid();
+
+JsonElement J(string json) => JsonDocument.Parse(json).RootElement.Clone();
+IReadOnlyList<JsonElement> Ops(params string[] ops) => ops.Select(J).ToList();
+const string H1 = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+const string H2 = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
+
+(V3PlanEditingService Svc, Revisions Rev, FakeCompute Py, Proposals Prop) Editing()
+{
+    var rev = new Revisions();
+    rev.Items.Add(new V3PlanRevision(Guid.NewGuid(), owner, project, plan, 1, H1, null, "{\"g\":1}", "GENERATED", null, DateTime.UtcNow));
+    var py = new FakeCompute();
+    var prop = new Proposals();
+    return (new V3PlanEditingService(rev, py, prop, TimeProvider.System), rev, py, prop);
+}
+
+checks.Add(("accepted edit appends revision 2 with parent hash", async () =>
+{
+    var (svc, rev, py, _) = Editing();
+    py.Edit = (_, b) => new V3EditComputeResult("ACCEPTED", [], [], ["Moved wall"], "{\"g\":2}", H2, b, 2, null);
+    var r = await svc.EditAsync(owner, project, plan, 1, Ops("{\"op\":\"MOVE_WALL\"}"), null, null, default);
+    Assert(r.Status == V3Status.Ok && r.Value!.Status == "ACCEPTED");
+    Assert(rev.Items.Count == 2 && rev.Items[1].Revision == 2 && rev.Items[1].ParentIntegrityHash == H1);
+}));
+checks.Add(("rejected edit writes nothing", async () =>
+{
+    var (svc, rev, py, _) = Editing();
+    py.Edit = (_, _) => new V3EditComputeResult("REJECTED", [new("CORRIDOR_TOO_NARROW", null, null)], [], [], null, null, null, null, null);
+    var r = await svc.EditAsync(owner, project, plan, 1, Ops("{\"op\":\"MOVE_WALL\"}"), null, null, default);
+    Assert(r.Value!.Status == "REJECTED" && rev.Items.Count == 1);
+}));
+checks.Add(("stale expected revision is a conflict and the service is not called", async () =>
+{
+    var (svc, rev, py, _) = Editing();
+    var r = await svc.EditAsync(owner, project, plan, 0, Ops("{\"op\":\"MOVE_WALL\"}"), null, null, default);
+    Assert(r.Status == V3Status.Conflict && r.Code == "STALE_REVISION" && py.Calls == 0 && rev.Items.Count == 1);
+}));
+checks.Add(("another writer between read and write is a conflict", async () =>
+{
+    var (svc, rev, py, _) = Editing();
+    py.Edit = (_, b) =>
+    {
+        rev.Items.Add(rev.Items[0] with { Id = Guid.NewGuid(), Revision = 2, IntegrityHash = H2 });
+        return new V3EditComputeResult("ACCEPTED", [], [], [], "{}", "sha256:" + new string('3', 64), b, 2, null);
+    };
+    var r = await svc.EditAsync(owner, project, plan, 1, Ops("{\"op\":\"MOVE_WALL\"}"), null, null, default);
+    Assert(r.Status == V3Status.Conflict && rev.Items.Count == 2);
+}));
+checks.Add(("not-owned plan is NotFound", async () =>
+{
+    var (svc, _, py, _) = Editing();
+    var r = await svc.EditAsync(other, project, plan, 1, Ops("{\"op\":\"MOVE_WALL\"}"), null, null, default);
+    Assert(r.Status == V3Status.NotFound && py.Calls == 0);
+}));
+checks.Add(("unsupported or excessive operations are invalid", async () =>
+{
+    var (svc, _, py, _) = Editing();
+    Assert((await svc.EditAsync(owner, project, plan, 1, Ops("{\"op\":\"DROP_TABLE\"}"), null, null, default)).Code == "OPERATION_UNSUPPORTED");
+    var many = Enumerable.Repeat("{\"op\":\"MOVE_WALL\"}", 21).ToArray();
+    Assert((await svc.EditAsync(owner, project, plan, 1, Ops(many), null, null, default)).Code == "OPERATIONS_COUNT_INVALID");
+    Assert(py.Calls == 0);
+}));
+checks.Add(("unavailable service is reported, never faked", async () =>
+{
+    var (svc, rev, py, _) = Editing();
+    py.Edit = (_, _) => throw new V3DependencyException("DEPENDENCY_UNAVAILABLE");
+    var r = await svc.EditAsync(owner, project, plan, 1, Ops("{\"op\":\"MOVE_WALL\"}"), null, null, default);
+    Assert(r.Status == V3Status.Unavailable && rev.Items.Count == 1);
+}));
+checks.Add(("inconsistent service result (wrong parent) is not persisted", async () =>
+{
+    var (svc, rev, py, _) = Editing();
+    py.Edit = (_, _) => new V3EditComputeResult("ACCEPTED", [], [], [], "{}", H2, "sha256:" + new string('9', 64), 2, null);
+    var r = await svc.EditAsync(owner, project, plan, 1, Ops("{\"op\":\"MOVE_WALL\"}"), null, null, default);
+    Assert(r.Code == "EDIT_RESULT_INCONSISTENT" && rev.Items.Count == 1);
+}));
+checks.Add(("refinement stores proposals; confirmation persists only the previewed hash", async () =>
+{
+    var (svc, rev, py, prop) = Editing();
+    py.Refine = J("{\"status\":\"PROPOSED\",\"interpreter\":\"bm-refine-rules/1\",\"languageModelUsed\":false,\"proposals\":[" +
+                  "{\"proposalId\":\"p1\",\"kind\":\"GEOMETRY_EDIT\",\"title\":\"Enlarge kitchen\",\"operations\":[{\"op\":\"RESIZE_ROOM\"}],\"resultIntegrityHash\":\"" + H2 + "\"}," +
+                  "{\"proposalId\":\"p2\",\"kind\":\"REQUIREMENTS_CHANGE\",\"title\":\"Add office\",\"requirementsPatch\":{\"addRoom\":{}}}]}");
+    var r = await svc.RefineAsync(owner, project, plan, 1, "make the kitchen larger", null, null, default);
+    Assert(r.Status == V3Status.Ok && !r.Value!.LanguageModelUsed && prop.Items.Count == 2);
+    py.Edit = (_, b) => new V3EditComputeResult("ACCEPTED", [], [], [], "{}", "sha256:" + new string('4', 64), b, 2, null);
+    var bad = await svc.ConfirmAsync(owner, project, plan, "p1", default);
+    Assert(bad.Code == "PROPOSAL_RESULT_CHANGED" && rev.Items.Count == 1);
+    py.Edit = (_, b) => new V3EditComputeResult("ACCEPTED", [], [], [], "{}", H2, b, 2, null);
+    var ok = await svc.ConfirmAsync(owner, project, plan, "p1", default);
+    Assert(ok.Status == V3Status.Ok && rev.Items.Count == 2 && rev.Items[1].Source == "REFINED");
+    Assert((await svc.ConfirmAsync(owner, project, plan, "p1", default)).Code == "PROPOSAL_ALREADY_DECIDED");
+    var regen = await svc.ConfirmAsync(owner, project, plan, "p2", default);
+    Assert(regen.Code == "PROPOSAL_REQUIRES_REGENERATION" && rev.Items.Count == 2);
+    Assert((await svc.ConfirmAsync(other, project, plan, "p2", default)).Status == V3Status.NotFound);
+}));
+
+(ArtifactJobService Svc, Jobs Jobs, Records Recs, Blobs Blobs, FakeCompute Py, Revisions Rev) Artifacts(ArtifactOptions? o = null)
+{
+    var (_, rev, py, _) = Editing();
+    var jobs = new Jobs();
+    var recs = new Records();
+    var blobs = new Blobs();
+    return (new ArtifactJobService(rev, jobs, recs, blobs, py, o ?? new ArtifactOptions { RetryDelaySeconds = 0 }, TimeProvider.System),
+        jobs, recs, blobs, py, rev);
+}
+
+RenderResult Rendered(string hash, int revision, bool corrupt = false)
+{
+    var bytes = Encoding.UTF8.GetBytes("%PDF-1.7 test");
+    var sha = ArtifactJobService.Sha256Hex(bytes);
+    return new RenderResult("bm-drawings/3", hash, revision,
+        [new RenderedArtifact("PDF_A1", "../../etc/plan-A1.pdf", "application/pdf", bytes.Length, corrupt ? new string('0', 64) : sha, bytes)]);
+}
+
+checks.Add(("artifact job: idempotent create, render, checksum, authorised download", async () =>
+{
+    var (svc, jobs, recs, _, py, _) = Artifacts();
+    var a = await svc.CreateAsync(owner, project, plan, 1, ["PDF_A1"], "key-000001", default);
+    var b = await svc.CreateAsync(owner, project, plan, 1, ["PDF_A1"], "key-000001", default);
+    Assert(a.Status == V3Status.Ok && b.Value!.Id == a.Value!.Id && jobs.Items.Count == 1);
+    Assert((await svc.CreateAsync(owner, project, plan, 1, ["DXF"], "key-000001", default)).Code == "IDEMPOTENCY_KEY_REUSED");
+    py.Render = () => Rendered(H1, 1);
+    Assert(await svc.ProcessNextAsync("Test", default));
+    var job = jobs.Items.Single();
+    Assert(job.State == ArtifactJobStates.Succeeded && recs.Items.Count == 1);
+    var rec = recs.Items[0];
+    Assert(rec.FileName == "plan-A1.pdf" && rec.GeometryHash == H1 && rec.Revision == 1);
+    Assert((await svc.DownloadAsync(owner, rec.Id, default)).Status == V3Status.Ok);
+    Assert((await svc.DownloadAsync(other, rec.Id, default)).Status == V3Status.NotFound);
+}));
+checks.Add(("artifact job: checksum mismatch fails and stores nothing", async () =>
+{
+    var (svc, jobs, recs, blobs, py, _) = Artifacts();
+    await svc.CreateAsync(owner, project, plan, 1, ["PDF_A1"], "key-000002", default);
+    py.Render = () => Rendered(H1, 1, corrupt: true);
+    await svc.ProcessNextAsync("Test", default);
+    Assert(jobs.Items[0].State == ArtifactJobStates.Failed && jobs.Items[0].FailureCode == "ARTIFACT_CHECKSUM_MISMATCH" && recs.Items.Count == 0 && blobs.Items.Count == 0);
+}));
+checks.Add(("artifact job: geometry hash mismatch fails", async () =>
+{
+    var (svc, jobs, _, _, py, _) = Artifacts();
+    await svc.CreateAsync(owner, project, plan, 1, ["PDF_A1"], "key-000003", default);
+    py.Render = () => Rendered(H2, 1);
+    await svc.ProcessNextAsync("Test", default);
+    Assert(jobs.Items[0].FailureCode == "GEOMETRY_HASH_MISMATCH");
+}));
+checks.Add(("artifact job: bounded retries then failure", async () =>
+{
+    var (svc, jobs, _, _, py, _) = Artifacts(new ArtifactOptions { MaxAttempts = 2, RetryDelaySeconds = 0 });
+    await svc.CreateAsync(owner, project, plan, 1, ["PDF_A1"], "key-000004", default);
+    py.Render = () => throw new V3DependencyException("DEPENDENCY_UNAVAILABLE");
+    await svc.ProcessNextAsync("Test", default);
+    Assert(jobs.Items[0].State == ArtifactJobStates.RetryWait && jobs.Items[0].Attempts == 1);
+    await svc.ProcessNextAsync("Test", default);
+    Assert(jobs.Items[0].State == ArtifactJobStates.Failed && jobs.Items[0].Attempts == 2);
+    Assert(!await svc.ProcessNextAsync("Test", default));
+}));
+checks.Add(("artifact job: cancellation before and during rendering", async () =>
+{
+    var (svc, jobs, recs, _, py, _) = Artifacts();
+    var j = (await svc.CreateAsync(owner, project, plan, 1, ["PDF_A1"], "key-000005", default)).Value!;
+    Assert((await svc.CancelAsync(other, j.Id, default)).Status == V3Status.NotFound);
+    Assert((await svc.CancelAsync(owner, j.Id, default)).Value!.State == ArtifactJobStates.Cancelled);
+    Assert(!await svc.ProcessNextAsync("Test", default));
+    var k = (await svc.CreateAsync(owner, project, plan, 1, ["PDF_A1"], "key-000006", default)).Value!;
+    py.Render = () =>
+    {
+        var running = jobs.Items.Single(x => x.Id == k.Id);
+        jobs.Items[jobs.Items.IndexOf(running)] = running with { CancelRequested = true, Version = running.Version + 1 };
+        return Rendered(H1, 1);
+    };
+    await svc.ProcessNextAsync("Test", default);
+    Assert(jobs.Items.Single(x => x.Id == k.Id).State == ArtifactJobStates.Cancelled && recs.Items.Count == 0);
+}));
+checks.Add(("artifact job: storage limit and invalid input", async () =>
+{
+    var (svc, _, recs, _, _, _) = Artifacts(new ArtifactOptions { MaxBytesPerOwner = 10 });
+    recs.Items.Add(new ArtifactRecord(Guid.NewGuid(), owner, project, plan, 1, H1, Guid.NewGuid(), "DXF", "a.dxf", "application/dxf", 10,
+        new string('a', 64), "bm-drawings/3", DateTime.UtcNow, DateTime.UtcNow.AddDays(1)));
+    Assert((await svc.CreateAsync(owner, project, plan, 1, ["DXF"], "key-000007", default)).Code == "STORAGE_LIMIT_REACHED");
+    Assert((await svc.CreateAsync(owner, project, plan, 1, ["EXE"], "key-000008", default)).Code == "ARTIFACT_KINDS_INVALID");
+    Assert((await svc.CreateAsync(owner, project, plan, 1, ["DXF"], "bad key!", default)).Code == "IDEMPOTENCY_KEY_INVALID");
+    Assert((await svc.CreateAsync(owner, project, plan, 9, ["DXF"], "key-000009", default)).Status != V3Status.Ok);
+}));
+checks.Add(("artifact download detects tampered storage; retention purges", async () =>
+{
+    var (svc, _, recs, blobs, py, _) = Artifacts(new ArtifactOptions { RetryDelaySeconds = 0, RetentionDays = 0 });
+    await svc.CreateAsync(owner, project, plan, 1, ["PDF_A1"], "key-000010", default);
+    py.Render = () => Rendered(H1, 1);
+    await svc.ProcessNextAsync("Test", default);
+    var rec = recs.Items[0];
+    Assert((await svc.DownloadAsync(owner, rec.Id, default)).Status == V3Status.NotFound); // expired immediately
+    Assert(await svc.PurgeExpiredAsync(default) == 1 && recs.Items.Count == 0 && blobs.Items.Count == 0);
+}));
+checks.Add(("artifact download refuses bytes altered in storage", async () =>
+{
+    var (svc, _, recs, blobs, py, _) = Artifacts();
+    await svc.CreateAsync(owner, project, plan, 1, ["PDF_A1"], "key-000011", default);
+    py.Render = () => Rendered(H1, 1);
+    await svc.ProcessNextAsync("Test", default);
+    var rec = recs.Items[0];
+    var stored = blobs.Items[rec.Id];
+    stored[0] ^= 0xFF;
+    var r = await svc.DownloadAsync(owner, rec.Id, default);
+    Assert(r.Status == V3Status.Unavailable && r.Code == "ARTIFACT_INTEGRITY_FAILED");
+}));
+checks.Add(("requirements revisions: ownership, schema, conflicts recorded, concurrency", async () =>
+{
+    var store = new ReqStore();
+    var py = new FakeCompute { Check = J("{\"valid\":false,\"conflicts\":[{\"code\":\"ADJACENCY_CONTRADICTION\"}]}") };
+    var svc = new RequirementsV3Service(store, new Owns(owner, project), py, TimeProvider.System);
+    var req = J("{\"schemaVersion\":\"bm-requirements/3.0\",\"storeys\":1}");
+    var rooms = J("[]");
+    Assert((await svc.SaveAsync(other, project, 0, req, rooms, 1, default)).Status == V3Status.NotFound);
+    Assert((await svc.SaveAsync(owner, project, 0, J("{\"schemaVersion\":\"x\"}"), rooms, 1, default)).Code == "REQUIREMENTS_SCHEMA_INVALID");
+    var r1 = await svc.SaveAsync(owner, project, 0, req, rooms, 1, default);
+    Assert(r1.Status == V3Status.Ok && !r1.Value!.Valid && r1.Value.ConflictsJson.Contains("ADJACENCY_CONTRADICTION"));
+    Assert((await svc.SaveAsync(owner, project, 0, req, rooms, 1, default)).Code == "STALE_REVISION");
+    Assert((await svc.SaveAsync(owner, project, 1, req, rooms, 1, default)).Value!.Revision == 2);
+}));
+
+foreach (var (name, run) in checks)
+{
+    try
+    {
+        await run();
+        Console.WriteLine($"PASS  {name}");
+    }
+    catch (Exception e)
+    {
+        failures++;
+        Console.WriteLine($"FAIL  {name}: {e.Message}");
+    }
+}
+Console.WriteLine($"{checks.Count - failures} passed, {failures} failed");
+return failures == 0 ? 0 : 1;
+
+static void Assert(bool condition, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(condition))] string? text = null)
+{
+    if (!condition) throw new InvalidOperationException("assertion failed: " + text);
+}
+
+sealed class Revisions : IV3PlanRevisionStore
+{
+    public List<V3PlanRevision> Items { get; } = [];
+    public Task<V3PlanRevision?> GetLatestAsync(Guid o, Guid p, Guid pl, CancellationToken c) =>
+        Task.FromResult(Items.Where(r => r.OwnerId == o && r.ProjectId == p && r.PlanId == pl).MaxBy(r => r.Revision));
+    public Task<V3PlanRevision?> GetAsync(Guid o, Guid p, Guid pl, int rev, CancellationToken c) =>
+        Task.FromResult(Items.FirstOrDefault(r => r.OwnerId == o && r.ProjectId == p && r.PlanId == pl && r.Revision == rev));
+    public Task<IReadOnlyList<V3PlanRevision>> ListAsync(Guid o, Guid p, Guid pl, CancellationToken c) =>
+        Task.FromResult<IReadOnlyList<V3PlanRevision>>(Items.Where(r => r.OwnerId == o).ToList());
+    public Task<bool> TryAppendAsync(V3PlanRevision next, int expected, CancellationToken c)
+    {
+        var latest = Items.Where(r => r.PlanId == next.PlanId).Max(r => (int?)r.Revision) ?? 0;
+        if (latest != expected) return Task.FromResult(false);
+        Items.Add(next);
+        return Task.FromResult(true);
+    }
+}
+
+sealed class FakeCompute : IV3ComputePort
+{
+    public int Calls;
+    public Func<string, string, V3EditComputeResult>? Edit;
+    public JsonElement Refine;
+    public Func<RenderResult>? Render;
+    public JsonElement Check;
+    public Task<V3EditComputeResult> EditAsync(string g, string h, IReadOnlyList<JsonElement> ops, JsonElement? r, IReadOnlyDictionary<string, string>? s, CancellationToken c)
+    { Calls++; return Task.FromResult(Edit!(g, h)); }
+    public Task<JsonElement> RefineAsync(string g, string h, string t, JsonElement? r, IReadOnlyDictionary<string, string>? s, CancellationToken c)
+    { Calls++; return Task.FromResult(Refine); }
+    public Task<RenderResult> RenderAsync(string g, string n, DateOnly d, IReadOnlyList<string> k, JsonElement? e, CancellationToken c)
+    { Calls++; return Task.FromResult(Render!()); }
+    public Task<JsonElement> CheckRequirementsAsync(JsonElement r, JsonElement rooms, int f, CancellationToken c)
+    { Calls++; return Task.FromResult(Check); }
+}
+
+sealed class Proposals : IV3RefinementProposalStore
+{
+    public List<V3RefinementProposal> Items { get; } = [];
+    public Task AddAsync(IReadOnlyList<V3RefinementProposal> p, CancellationToken c) { Items.AddRange(p); return Task.CompletedTask; }
+    public Task<V3RefinementProposal?> GetAsync(Guid o, Guid p, Guid pl, string id, CancellationToken c) =>
+        Task.FromResult(Items.FirstOrDefault(x => x.OwnerId == o && x.ProjectId == p && x.PlanId == pl && x.ProposalId == id));
+    public Task<bool> TrySetStateAsync(V3RefinementProposal p, string from, string to, CancellationToken c)
+    {
+        var i = Items.FindIndex(x => x.ProposalId == p.ProposalId && x.OwnerId == p.OwnerId);
+        if (i < 0 || Items[i].State != from) return Task.FromResult(false);
+        Items[i] = Items[i] with { State = to };
+        return Task.FromResult(true);
+    }
+}
+
+sealed class Jobs : IArtifactJobStore
+{
+    public List<ArtifactJob> Items { get; } = [];
+    public Task<ArtifactJob?> FindByIdempotencyKeyAsync(Guid o, string k, CancellationToken c) =>
+        Task.FromResult(Items.FirstOrDefault(j => j.OwnerId == o && j.IdempotencyKey == k));
+    public Task<ArtifactJob?> GetAsync(Guid o, Guid id, CancellationToken c) => Task.FromResult(Items.FirstOrDefault(j => j.OwnerId == o && j.Id == id));
+    public Task<bool> TryAddAsync(ArtifactJob j, CancellationToken c)
+    {
+        if (Items.Any(x => x.OwnerId == j.OwnerId && x.IdempotencyKey == j.IdempotencyKey)) return Task.FromResult(false);
+        Items.Add(j);
+        return Task.FromResult(true);
+    }
+    public Task<ArtifactJob?> ClaimNextAsync(DateTime now, CancellationToken c)
+    {
+        var j = Items.Where(x => x.State == ArtifactJobStates.Queued || x.State == ArtifactJobStates.RetryWait && x.NextAttemptAtUtc <= now)
+            .OrderBy(x => x.CreatedAtUtc).FirstOrDefault();
+        if (j is null) return Task.FromResult<ArtifactJob?>(null);
+        var running = j with { State = ArtifactJobStates.Running, Attempts = j.Attempts + 1, Version = j.Version + 1 };
+        Items[Items.IndexOf(j)] = running;
+        return Task.FromResult<ArtifactJob?>(running);
+    }
+    public Task<bool> TryUpdateAsync(ArtifactJob u, long expected, CancellationToken c)
+    {
+        var i = Items.FindIndex(x => x.Id == u.Id);
+        if (i < 0 || Items[i].Version != expected) return Task.FromResult(false);
+        Items[i] = u;
+        return Task.FromResult(true);
+    }
+}
+
+sealed class Records : IArtifactRecordStore
+{
+    public List<ArtifactRecord> Items { get; } = [];
+    public Task AddAsync(ArtifactRecord r, CancellationToken c) { Items.Add(r); return Task.CompletedTask; }
+    public Task<ArtifactRecord?> GetOwnedAsync(Guid o, Guid id, CancellationToken c) => Task.FromResult(Items.FirstOrDefault(r => r.OwnerId == o && r.Id == id));
+    public Task<IReadOnlyList<ArtifactRecord>> ListForJobAsync(Guid o, Guid j, CancellationToken c) =>
+        Task.FromResult<IReadOnlyList<ArtifactRecord>>(Items.Where(r => r.OwnerId == o && r.JobId == j).ToList());
+    public Task<long> TotalBytesAsync(Guid o, CancellationToken c) => Task.FromResult(Items.Where(r => r.OwnerId == o).Sum(r => r.SizeBytes));
+    public Task<IReadOnlyList<ArtifactRecord>> ListExpiredAsync(DateTime now, int max, CancellationToken c) =>
+        Task.FromResult<IReadOnlyList<ArtifactRecord>>(Items.Where(r => r.ExpiresAtUtc <= now).Take(max).ToList());
+    public Task RemoveAsync(Guid id, CancellationToken c) { Items.RemoveAll(r => r.Id == id); return Task.CompletedTask; }
+}
+
+sealed class Blobs : IArtifactBlobStore
+{
+    public Dictionary<Guid, byte[]> Items { get; } = [];
+    public Task PutAsync(Guid id, byte[] b, CancellationToken c) { Items[id] = b; return Task.CompletedTask; }
+    public Task<byte[]?> GetAsync(Guid id, CancellationToken c) => Task.FromResult(Items.TryGetValue(id, out var b) ? b : null);
+    public Task DeleteAsync(Guid id, CancellationToken c) { Items.Remove(id); return Task.CompletedTask; }
+}
+
+sealed class ReqStore : IRequirementsV3Store
+{
+    public List<RequirementsV3Revision> Items { get; } = [];
+    public Task<RequirementsV3Revision?> GetLatestAsync(Guid o, Guid p, CancellationToken c) =>
+        Task.FromResult(Items.Where(r => r.OwnerId == o && r.ProjectId == p).MaxBy(r => r.Revision));
+    public Task<IReadOnlyList<RequirementsV3Revision>> ListAsync(Guid o, Guid p, CancellationToken c) => Task.FromResult<IReadOnlyList<RequirementsV3Revision>>(Items);
+    public Task<bool> TryAppendAsync(RequirementsV3Revision n, int expected, CancellationToken c)
+    {
+        var latest = Items.Where(r => r.ProjectId == n.ProjectId).Max(r => (int?)r.Revision) ?? 0;
+        if (latest != expected) return Task.FromResult(false);
+        Items.Add(n);
+        return Task.FromResult(true);
+    }
+}
+
+sealed class Owns(Guid owner, Guid project) : IV3ProjectOwnership
+{
+    public Task<bool> OwnsAsync(Guid o, Guid p, CancellationToken c) => Task.FromResult(o == owner && p == project);
+}

@@ -83,6 +83,9 @@ public static class CaptainLocalIntegration
         services.AddScoped<GenerationService>();
         services.AddScoped<PlanSaveService>();
         services.AddHostedService<GenerationJobHostedService>();
+        // V3 plans, edits, refinement and server-side artifacts (WP09-WP13); STATUS: IMPLEMENTED_UNVERIFIED.
+        services.AddSingleton<IApiEndpointModule, BuildMind.API.Endpoints.V3.PlanV3EndpointModule>();
+        services.AddHostedService<ArtifactJobHostedService>();
         // Evidence modes: none / synthetic-fixture (policy) / rag-constraints (existing M7 contract, fail closed).
         services.AddSingleton<PolicyRegulatoryEvidenceProvider>();
         services.AddScoped<IRegulatoryEvidenceProvider, RagRegulatoryEvidenceProvider>();

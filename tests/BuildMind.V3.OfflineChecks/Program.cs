@@ -280,6 +280,35 @@ checks.Add(("AI: provider failure, out-of-bounds and invalid proposals fall back
     Assert(p1.Items.Count == 0 && p2.Items.Count == 0 && py2.Calls == 1); // only the fallback interpreter ran; no edit call
 }));
 
+checks.Add(("architect review: consent, exact package binding, role-limited entries, no approval state", async () =>
+{
+    var (art, jobs, recs, blobs, py, rev) = Artifacts();
+    var architect = Guid.NewGuid();
+    var store = new Reviews();
+    var svc = new V3ArchitectReviewService(store, rev, jobs, recs, blobs, new Architects(architect), TimeProvider.System);
+    var job = (await art.CreateAsync(owner, project, plan, 1, ["PDF_A1"], "key-review-1", default)).Value!;
+    Assert((await svc.SubmitAsync(owner, project, plan, 1, job.Id, architect, true, "p1", null, default)).Code == "PACKAGE_NOT_FOR_THIS_REVISION");
+    py.Render = () => Rendered(H1, 1);
+    await art.ProcessNextAsync("Test", default);
+    Assert((await svc.SubmitAsync(owner, project, plan, 1, job.Id, architect, false, "p1", null, default)).Status == V3Status.Invalid);
+    Assert((await svc.SubmitAsync(owner, project, plan, 1, job.Id, other, true, "p1", null, default)).Code == "ARCHITECT_NOT_AVAILABLE");
+    var r = (await svc.SubmitAsync(owner, project, plan, 1, job.Id, architect, true, "p1", "Please check the kitchen", default)).Value!;
+    Assert(r.IntegrityHash == H1 && r.State == ReviewStates.Submitted);
+    Assert((await svc.GetAsync(other, r.Id, default)).Status == V3Status.NotFound);
+    Assert((await svc.AddEntryAsync(owner, r.Id, "COMMENT", "x", default)).Code == "ENTRY_NOT_ALLOWED");
+    Assert((await svc.AddEntryAsync(architect, r.Id, "REQUESTED_CHANGE", "Widen the corridor", default)).Value!.State == ReviewStates.InReview);
+    Assert((await svc.AddEntryAsync(owner, r.Id, "RESPONSE", "Will do", default)).Status == V3Status.Ok);
+    var file = recs.Items.Single(x => x.JobId == job.Id);
+    Assert((await svc.DownloadAsArchitectAsync(architect, r.Id, file.Id, default)).Status == V3Status.Ok);
+    Assert((await svc.DownloadAsArchitectAsync(other, r.Id, file.Id, default)).Status == V3Status.NotFound);
+    Assert((await svc.CloseAsync(architect, r.Id, "APPROVED", default)).Code == "OUTCOME_NOT_ALLOWED");
+    Assert((await svc.CloseAsync(owner, r.Id, ReviewStates.NoFurtherComments, default)).Status == V3Status.NotFound);
+    Assert((await svc.CloseAsync(architect, r.Id, ReviewStates.ChangesRequested, default)).Value!.State == ReviewStates.ChangesRequested);
+    Assert((await svc.AddEntryAsync(architect, r.Id, "COMMENT", "late", default)).Code == "REVIEW_CLOSED");
+    rev.Items.Add(rev.Items[0] with { Id = Guid.NewGuid(), Revision = 2, IntegrityHash = H2 });
+    Assert((await svc.GetAsync(owner, r.Id, default)).Value!.Superseded);
+}));
+
 foreach (var (name, run) in checks)
 {
     try
@@ -429,4 +458,27 @@ sealed class FakeAi(V3AiProviderResult? result) : IV3AiProposalProvider
     public bool IsConfigured => true;
     public Task<V3AiProviderResult> ProposeAsync(V3AiPlanSummary plan, string instruction, CancellationToken c) =>
         result is null ? throw new HttpRequestException("down") : Task.FromResult(result);
+}
+
+sealed class Reviews : IV3ArchitectReviewStore
+{
+    public List<V3ArchitectReview> Items { get; } = [];
+    public Task<bool> TryAddAsync(V3ArchitectReview r, CancellationToken c) { Items.Add(r); return Task.FromResult(true); }
+    public Task<V3ArchitectReview?> GetAsync(Guid id, CancellationToken c) => Task.FromResult(Items.FirstOrDefault(r => r.Id == id));
+    public Task<IReadOnlyList<V3ArchitectReview>> ListForArchitectAsync(Guid a, CancellationToken c) =>
+        Task.FromResult<IReadOnlyList<V3ArchitectReview>>(Items.Where(r => r.ArchitectId == a).ToList());
+    public Task<IReadOnlyList<V3ArchitectReview>> ListForOwnerAsync(Guid o, Guid p, CancellationToken c) =>
+        Task.FromResult<IReadOnlyList<V3ArchitectReview>>(Items.Where(r => r.OwnerId == o && r.ProjectId == p).ToList());
+    public Task<bool> TryUpdateAsync(V3ArchitectReview u, long expected, CancellationToken c)
+    {
+        var i = Items.FindIndex(r => r.Id == u.Id);
+        if (i < 0 || Items[i].Version != expected) return Task.FromResult(false);
+        Items[i] = u;
+        return Task.FromResult(true);
+    }
+}
+
+sealed class Architects(Guid architect) : IV3ArchitectDirectory
+{
+    public Task<bool> IsActiveArchitectAsync(Guid id, CancellationToken c) => Task.FromResult(id == architect);
 }

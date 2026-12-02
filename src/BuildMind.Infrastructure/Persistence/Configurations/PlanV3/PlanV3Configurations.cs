@@ -151,3 +151,34 @@ internal sealed class RequirementsRevisionV3RecordConfiguration : IEntityTypeCon
             .HasConstraintName("fk_requirements_revisions_v3_projects_project_id");
     }
 }
+
+internal sealed class ArchitectReviewV3RecordConfiguration : IEntityTypeConfiguration<ArchitectReviewV3Record>
+{
+    public void Configure(EntityTypeBuilder<ArchitectReviewV3Record> b)
+    {
+        b.ToTable("architect_reviews_v3");
+        b.HasKey(r => r.Id).HasName("pk_architect_reviews_v3");
+        b.Property(r => r.Id).HasColumnName("id").ValueGeneratedNever();
+        b.Property(r => r.OwnerId).HasColumnName("owner_id").IsRequired();
+        b.Property(r => r.ArchitectId).HasColumnName("architect_id").IsRequired();
+        b.Property(r => r.ProjectId).HasColumnName("project_id").IsRequired();
+        b.Property(r => r.PlanId).HasColumnName("plan_id").IsRequired();
+        b.Property(r => r.Revision).HasColumnName("revision").IsRequired();
+        b.Property(r => r.IntegrityHash).HasColumnName("integrity_hash").HasMaxLength(71).IsRequired();
+        b.Property(r => r.ArtifactJobId).HasColumnName("artifact_job_id").IsRequired();
+        b.Property(r => r.State).HasColumnName("state").HasMaxLength(24).IsRequired();
+        b.Property(r => r.PolicyVersion).HasColumnName("policy_version").HasMaxLength(128).IsRequired();
+        b.Property(r => r.EntriesJson).HasColumnName("entries_json").HasColumnType("json").IsRequired();
+        b.Property(r => r.CreatedAtUtc).HasColumnName("created_at_utc").IsRequired();
+        b.Property(r => r.UpdatedAtUtc).HasColumnName("updated_at_utc").IsRequired();
+        b.Property(r => r.Version).HasColumnName("version").IsConcurrencyToken().IsRequired();
+        b.HasIndex(r => new { r.ArchitectId, r.UpdatedAtUtc }).HasDatabaseName("ix_architect_reviews_v3_architect");
+        b.HasIndex(r => new { r.OwnerId, r.ProjectId }).HasDatabaseName("ix_architect_reviews_v3_owner_project");
+        b.HasOne<ArtifactJobV3Record>().WithMany().HasForeignKey(r => r.ArtifactJobId).OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("fk_architect_reviews_v3_artifact_jobs_v3_job_id");
+        b.HasOne<UserRecord>().WithMany().HasForeignKey(r => r.OwnerId).OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("fk_architect_reviews_v3_users_owner_id");
+        b.HasOne<UserRecord>().WithMany().HasForeignKey(r => r.ArchitectId).OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("fk_architect_reviews_v3_users_architect_id");
+    }
+}

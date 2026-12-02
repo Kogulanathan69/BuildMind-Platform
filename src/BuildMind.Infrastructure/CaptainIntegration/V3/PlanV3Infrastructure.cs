@@ -403,3 +403,55 @@ internal static class V3Hashing
 {
     public static string Sha256Hex(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 }
+
+internal sealed class EfArchitectReviewStore(BuildMindDbContext db) : IV3ArchitectReviewStore
+{
+    public async Task<bool> TryAddAsync(V3ArchitectReview r, CancellationToken ct)
+    {
+        db.Add(new ArchitectReviewV3Record
+        {
+            Id = r.Id, OwnerId = r.OwnerId, ArchitectId = r.ArchitectId, ProjectId = r.ProjectId, PlanId = r.PlanId, Revision = r.Revision,
+            IntegrityHash = r.IntegrityHash, ArtifactJobId = r.ArtifactJobId, State = r.State, PolicyVersion = r.PolicyVersion,
+            EntriesJson = JsonSerializer.Serialize(r.Entries), CreatedAtUtc = r.CreatedAtUtc, UpdatedAtUtc = r.UpdatedAtUtc, Version = r.Version,
+        });
+        try
+        {
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear();
+            return false;
+        }
+    }
+
+    public async Task<V3ArchitectReview?> GetAsync(Guid id, CancellationToken ct) =>
+        Map(await db.Set<ArchitectReviewV3Record>().AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, ct).ConfigureAwait(false));
+
+    public async Task<IReadOnlyList<V3ArchitectReview>> ListForArchitectAsync(Guid architectId, CancellationToken ct) =>
+        (await db.Set<ArchitectReviewV3Record>().AsNoTracking().Where(r => r.ArchitectId == architectId)
+            .OrderByDescending(r => r.UpdatedAtUtc).Take(200).ToListAsync(ct).ConfigureAwait(false)).Select(r => Map(r)!).ToList();
+
+    public async Task<IReadOnlyList<V3ArchitectReview>> ListForOwnerAsync(Guid ownerId, Guid projectId, CancellationToken ct) =>
+        (await db.Set<ArchitectReviewV3Record>().AsNoTracking().Where(r => r.OwnerId == ownerId && r.ProjectId == projectId)
+            .OrderByDescending(r => r.UpdatedAtUtc).Take(200).ToListAsync(ct).ConfigureAwait(false)).Select(r => Map(r)!).ToList();
+
+    public async Task<bool> TryUpdateAsync(V3ArchitectReview u, long expectedVersion, CancellationToken ct)
+    {
+        var entries = JsonSerializer.Serialize(u.Entries);
+        return await db.Set<ArchitectReviewV3Record>().Where(r => r.Id == u.Id && r.Version == expectedVersion)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.State, u.State).SetProperty(r => r.EntriesJson, entries)
+                .SetProperty(r => r.UpdatedAtUtc, u.UpdatedAtUtc).SetProperty(r => r.Version, u.Version), ct).ConfigureAwait(false) == 1;
+    }
+
+    private static V3ArchitectReview? Map(ArchitectReviewV3Record? r) => r is null ? null :
+        new V3ArchitectReview(r.Id, r.OwnerId, r.ArchitectId, r.ProjectId, r.PlanId, r.Revision, r.IntegrityHash, r.ArtifactJobId, r.State,
+            r.PolicyVersion, JsonSerializer.Deserialize<List<V3ReviewEntry>>(r.EntriesJson) ?? [], r.CreatedAtUtc, r.UpdatedAtUtc, r.Version);
+}
+
+internal sealed class PrincipalArchitectDirectory(BuildMind.Application.Features.Administration.IPrincipalDirectory principals) : IV3ArchitectDirectory
+{
+    public async Task<bool> IsActiveArchitectAsync(Guid userId, CancellationToken ct) =>
+        (await principals.GetAsync(userId, ct).ConfigureAwait(false))?.IsArchitect == true;
+}

@@ -89,3 +89,22 @@ internal sealed class RequirementsRevisionV3Record
     public required string ConflictsJson { get; init; }
     public DateTime CreatedAtUtc { get; init; }
 }
+
+/// <summary>V3 architect review of one exact plan revision (no approval state; see V3ArchitectReviewService).</summary>
+internal sealed class ArchitectReviewV3Record
+{
+    public Guid Id { get; init; }
+    public Guid OwnerId { get; init; }
+    public Guid ArchitectId { get; init; }
+    public Guid ProjectId { get; init; }
+    public Guid PlanId { get; init; }
+    public int Revision { get; init; }
+    public string IntegrityHash { get; init; } = string.Empty;
+    public Guid ArtifactJobId { get; init; }
+    public string State { get; set; } = string.Empty;
+    public string PolicyVersion { get; init; } = string.Empty;
+    public string EntriesJson { get; set; } = "[]";
+    public DateTime CreatedAtUtc { get; init; }
+    public DateTime UpdatedAtUtc { get; set; }
+    public long Version { get; set; }
+}

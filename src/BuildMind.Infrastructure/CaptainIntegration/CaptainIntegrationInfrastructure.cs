@@ -181,6 +181,15 @@ public static class CaptainIntegrationInfrastructure
             p.GetRequiredService<BuildMind.Application.Features.V3.IV3RefinementProposalStore>(),
             p.GetRequiredService<BuildMind.Application.Features.V3.V3PlanEditingService>(), p.GetService<TimeProvider>() ?? TimeProvider.System,
             p.GetService<BuildMind.Application.Features.V3.IV3AiProposalProvider>()));
+        services.TryAddScoped<BuildMind.Application.Features.V3.IV3ArchitectReviewStore, V3.EfArchitectReviewStore>();
+        services.TryAddScoped<BuildMind.Application.Features.V3.IV3ArchitectDirectory, V3.PrincipalArchitectDirectory>();
+        services.TryAddScoped(p => new BuildMind.Application.Features.V3.V3ArchitectReviewService(
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3ArchitectReviewStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3PlanRevisionStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IArtifactJobStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IArtifactRecordStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IArtifactBlobStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3ArchitectDirectory>(), p.GetService<TimeProvider>() ?? TimeProvider.System));
         services.TryAddScoped(p => new BuildMind.Application.Features.V3.RequirementsV3Service(
             p.GetRequiredService<BuildMind.Application.Features.V3.IRequirementsV3Store>(),
             p.GetRequiredService<BuildMind.Application.Features.V3.IV3ProjectOwnership>(),

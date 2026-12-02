@@ -31,6 +31,95 @@ public sealed class PlanV3EndpointModule : IApiEndpointModule
 
         apiV1.MapPut("/v3/projects/{projectId:guid}/requirements", SaveRequirements).WithTags("V3 requirements").RequireAuthorization();
         apiV1.MapGet("/v3/projects/{projectId:guid}/requirements", ListRequirements).WithTags("V3 requirements").RequireAuthorization();
+
+        // Architect review of an exact revision (no approval state exists; see V3ArchitectReviewService).
+        plans.MapPost("/reviews", SubmitReview);
+        apiV1.MapGet("/v3/projects/{projectId:guid}/reviews", ListOwnerReviews).WithTags("V3 architect review").RequireAuthorization();
+        var reviews = apiV1.MapGroup("/v3/reviews").WithTags("V3 architect review").RequireAuthorization();
+        reviews.MapGet("/assigned", ListAssignedReviews);
+        reviews.MapGet("/{reviewId:guid}", GetReview);
+        reviews.MapPost("/{reviewId:guid}/entries", AddReviewEntry);
+        reviews.MapPost("/{reviewId:guid}/close", CloseReview);
+        reviews.MapPost("/{reviewId:guid}/withdraw", WithdrawReview);
+        reviews.MapGet("/{reviewId:guid}/artifacts/{artifactId:guid}/download", DownloadReviewArtifact);
+    }
+
+    public sealed record ReviewBody(int Revision, Guid ArtifactJobId, Guid ArchitectId, bool ExplicitConsent, string PolicyVersion, string? Note);
+    public sealed record ReviewEntryBody(string Kind, string Text);
+    public sealed record ReviewCloseBody(string Outcome);
+
+    private const string ReviewDisclaimer =
+        "Architect review comments only. Not a professional approval, certification or authority permit.";
+
+    private static object ReviewShape(V3ArchitectReview r) => new
+    {
+        r.Id, r.ProjectId, r.PlanId, r.Revision, r.IntegrityHash, r.ArtifactJobId, r.ArchitectId, r.State, r.PolicyVersion, r.Entries,
+        r.CreatedAtUtc, r.UpdatedAtUtc, r.Version, disclaimer = ReviewDisclaimer,
+    };
+
+    private static async Task<IResult> SubmitReview(Guid projectId, Guid planId, [FromBody] ReviewBody body, [FromServices] ICurrentUser user,
+        [FromServices] V3ArchitectReviewService service, CancellationToken ct)
+    {
+        if (User(user) is not Guid id) return Results.Unauthorized();
+        return Map(await service.SubmitAsync(id, projectId, planId, body.Revision, body.ArtifactJobId, body.ArchitectId, body.ExplicitConsent,
+            body.PolicyVersion, body.Note, ct), ReviewShape);
+    }
+
+    private static async Task<IResult> ListOwnerReviews(Guid projectId, [FromServices] ICurrentUser user, [FromServices] IV3ArchitectReviewStore store,
+        CancellationToken ct)
+    {
+        if (User(user) is not Guid id) return Results.Unauthorized();
+        return Results.Ok((await store.ListForOwnerAsync(id, projectId, ct)).Select(ReviewShape));
+    }
+
+    private static async Task<IResult> ListAssignedReviews([FromServices] ICurrentUser user, [FromServices] IV3ArchitectReviewStore store,
+        [FromServices] IV3ArchitectDirectory architects, CancellationToken ct)
+    {
+        if (User(user) is not Guid id) return Results.Unauthorized();
+        if (!await architects.IsActiveArchitectAsync(id, ct)) return Results.Forbid();
+        return Results.Ok((await store.ListForArchitectAsync(id, ct)).Where(r => r.State != ReviewStates.Withdrawn).Select(ReviewShape));
+    }
+
+    private static async Task<IResult> GetReview(Guid reviewId, [FromServices] ICurrentUser user, [FromServices] V3ArchitectReviewService service,
+        CancellationToken ct)
+    {
+        if (User(user) is not Guid id) return Results.Unauthorized();
+        return Map(await service.GetAsync(id, reviewId, ct), v => new { review = ReviewShape(v.Review), v.Superseded, v.LatestRevision });
+    }
+
+    private static async Task<IResult> AddReviewEntry(Guid reviewId, [FromBody] ReviewEntryBody body, [FromServices] ICurrentUser user,
+        [FromServices] V3ArchitectReviewService service, CancellationToken ct)
+    {
+        if (User(user) is not Guid id) return Results.Unauthorized();
+        return Map(await service.AddEntryAsync(id, reviewId, body.Kind, body.Text, ct), ReviewShape);
+    }
+
+    private static async Task<IResult> CloseReview(Guid reviewId, [FromBody] ReviewCloseBody body, [FromServices] ICurrentUser user,
+        [FromServices] V3ArchitectReviewService service, CancellationToken ct)
+    {
+        if (User(user) is not Guid id) return Results.Unauthorized();
+        return Map(await service.CloseAsync(id, reviewId, body.Outcome, ct), ReviewShape);
+    }
+
+    private static async Task<IResult> WithdrawReview(Guid reviewId, [FromServices] ICurrentUser user, [FromServices] V3ArchitectReviewService service,
+        CancellationToken ct)
+    {
+        if (User(user) is not Guid id) return Results.Unauthorized();
+        return Map(await service.WithdrawAsync(id, reviewId, ct), ReviewShape);
+    }
+
+    private static async Task<IResult> DownloadReviewArtifact(Guid reviewId, Guid artifactId, HttpContext context, [FromServices] ICurrentUser user,
+        [FromServices] V3ArchitectReviewService service, CancellationToken ct)
+    {
+        if (User(user) is not Guid id) return Results.Unauthorized();
+        var outcome = await service.DownloadAsArchitectAsync(id, reviewId, artifactId, ct);
+        if (outcome.Status != V3Status.Ok)
+            return Map(outcome);
+        var file = outcome.Value!;
+        context.Response.Headers["Cache-Control"] = "private, no-store";
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        context.Response.Headers["X-BuildMind-Geometry-Hash"] = file.Record.GeometryHash;
+        return Results.File(file.Content, file.Record.MediaType, file.Record.FileName);
     }
 
     public sealed record EditBody(int ExpectedRevision, IReadOnlyList<JsonElement> Operations, JsonElement? Requirements,

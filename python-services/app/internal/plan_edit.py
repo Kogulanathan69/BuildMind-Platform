@@ -9,7 +9,19 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
+from app.architecture.normalize import has_shared_walls, normalize_geometry
 from app.plan_editor.operations.engine import EditOperationError, apply_command
+
+_NORMALIZE_MESSAGES = {
+    "ROOMS_OVERLAP": "The edited rooms would overlap.",
+    "OPENING_NO_LONGER_FITS_WALL": "A door or window would no longer fit on its wall.",
+    "OPENING_WALL_MISSING": "A door or window lost its wall.",
+    "NORMALIZE_NON_RECTANGULAR_ROOM": "Only rectangular rooms can be edited in an architectural plan.",
+    "CIRCULATION_ROOM_UNREACHABLE": "A room could no longer be reached through doors.",
+    "BATHROOM_PASS_THROUGH": "A room could only be reached through a bathroom.",
+    "CORRIDOR_TOO_NARROW": "The hallway would become too narrow.",
+    "NO_ENTRANCE": "The plan would have no entrance.",
+}
 from app.plan_editor.schemas.commands import PlanEditCommand
 from app.plan_editor.schemas.geometry import DRAFT_SCHEMA_VERSION, PlanGeometry
 from app.plan_editor.schemas.results import EditDiagnostic, EditResult
@@ -40,6 +52,19 @@ def preview(request: EditPreviewRequest) -> dict:
             diagnostics=[EditDiagnostic(code=error.code, message=str(error), severity="error", entityId=error.entity_id)],
         )
         return json.loads(result.model_dump_json())
+    # Architectural plans (shared canonical walls): rebuild walls, re-attach openings and re-check access.
+    source = request.sourceGeometry.model_dump(mode="json")
+    if any(has_shared_walls(f) for f in source["floors"]):
+        normalized, problems = normalize_geometry(candidate.model_dump(mode="json"), {str(command.floorId)})
+        if problems:
+            result = EditResult(
+                schemaVersion=DRAFT_SCHEMA_VERSION, commandId=command.commandId, baseRevisionId=request.baseRevisionId,
+                status="rejected",
+                diagnostics=[EditDiagnostic(code=code, message=_NORMALIZE_MESSAGES.get(code, "The edited plan is not valid."),
+                                            severity="error") for code in problems],
+            )
+            return json.loads(result.model_dump_json())
+        candidate = PlanGeometry.model_validate(normalized)
     result = EditResult(
         schemaVersion=DRAFT_SCHEMA_VERSION, commandId=command.commandId, baseRevisionId=request.baseRevisionId,
         status="accepted", candidateGeometry=candidate, changedEntityIds=changed,

@@ -465,3 +465,44 @@ def test_a_narrow_hallway_is_rejected():
             if p["x"] == xs[-1]:
                 p["x"] = xs[0] + 0.8
     assert "CORRIDOR_TOO_NARROW" in circulation_problems({"floors": narrow})[0]
+
+
+# ------------------------------------------------------------------ editor normalisation
+def _edit(geometry, room_id, payload, command="moveRoom"):
+    from app.internal.plan_edit import EditPreviewRequest, preview
+    return preview(EditPreviewRequest.model_validate({
+        "schemaVersion": "captain-plan-edit-preview/1", "baseRevisionId": str(UUID(int=0xBA5E)),
+        "sourceGeometry": geometry,
+        "command": {"commandId": str(UUID(int=0xC0DE)), "commandType": command,
+                    "floorId": geometry["floors"][0]["id"], "targetId": room_id, "payload": payload}}))
+
+
+def _service_geometry():
+    from types import SimpleNamespace
+    from uuid import uuid5
+    ids = lambda s: (lambda *p: str(uuid5(UUID(int=7), "|".join(map(str, (s, *p))))))
+    concept = generate_concepts(slots=SCENARIO_A, buildable=BUILDABLE_20x30, id_factory=ids).concepts[0]
+    return {"schemaVersion": "0.1-draft", "projectId": str(UUID(int=1)), "planId": str(UUID(int=2)),
+            "landRevisionId": str(UUID(int=3)), "requirementsRevisionId": str(UUID(int=4)),
+            "coordinateSystem": FRAME, "floors": concept.floors}
+
+
+def test_accepted_edit_is_renormalised_with_canonical_walls_and_valid_access():
+    from app.architecture.normalize import has_shared_walls
+    geometry = _service_geometry()
+    bedroom = next(r for r in geometry["floors"][0]["rooms"] if r["type"] == "bedroom")
+    result = _edit(geometry, bedroom["id"], {"scaleX": 1.0, "scaleY": 1.0, "neighborPolicy": "adjustAdjacent"}, "resizeRoom")
+    assert result["status"] == "accepted", result["diagnostics"]
+    floor = result["candidateGeometry"]["floors"][0]
+    keys = [tuple(sorted(((w["start"]["x"], w["start"]["y"]), (w["end"]["x"], w["end"]["y"])))) for w in floor["walls"]]
+    assert len(keys) == len(set(keys)) and has_shared_walls(floor)
+    from app.architecture.assessment import circulation_problems
+    assert circulation_problems(result["candidateGeometry"])[0] == []
+    assert len(floor["openings"]) == len(geometry["floors"][0]["openings"])
+
+
+def test_edit_that_breaks_circulation_or_overlaps_is_rejected():
+    geometry = _service_geometry()
+    hallway = next(r for r in geometry["floors"][0]["rooms"] if r["type"] == "hallway")
+    result = _edit(geometry, hallway["id"], {"deltaX": 0, "deltaY": 3.0, "neighborPolicy": "adjustAdjacent"})
+    assert result["status"] == "rejected"

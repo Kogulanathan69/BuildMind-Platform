@@ -252,12 +252,17 @@ def test_edit_preview_moves_a_room_and_reports_changed_entities():
     refused = post(client(), "/internal/v1/plans/edit-preview",
                    _edit_body(geometry, "moveRoom", room["id"], {"deltaX": 0.3, "deltaY": 0})).json()
     assert refused["status"] == "rejected" and refused["diagnostics"][0]["code"] == "UNSUPPORTED_TOPOLOGY"
+    # Moving into the hallway would leave it narrower than 0.9 m clear: refused after re-normalisation.
+    narrowing = post(client(), "/internal/v1/plans/edit-preview",
+                     _edit_body(geometry, "moveRoom", room["id"],
+                                {"deltaX": 0.5, "deltaY": 0, "neighborPolicy": "adjustAdjacent"})).json()
+    assert narrowing["status"] == "rejected" and narrowing["diagnostics"][0]["code"] == "CORRIDOR_TOO_NARROW"
     result = post(client(), "/internal/v1/plans/edit-preview",
                   _edit_body(geometry, "moveRoom", room["id"],
-                             {"deltaX": 0.5, "deltaY": 0, "neighborPolicy": "adjustAdjacent"})).json()
+                             {"deltaX": -0.5, "deltaY": 0, "neighborPolicy": "adjustAdjacent"})).json()
     assert result["status"] == "accepted" and result["validation"] is None
     moved = next(r for r in result["candidateGeometry"]["floors"][0]["rooms"] if r["id"] == room["id"])
-    assert min(p["x"] for p in moved["polygon"]) == pytest.approx(min(p["x"] for p in room["polygon"]) + 0.5)
+    assert min(p["x"] for p in moved["polygon"]) == pytest.approx(min(p["x"] for p in room["polygon"]) - 0.5)
     assert room["id"] in result["changedEntityIds"]
 
 

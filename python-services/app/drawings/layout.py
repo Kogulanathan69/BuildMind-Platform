@@ -146,17 +146,30 @@ def schedules(doc: dict) -> list[View]:
 
 
 def evidence_view(evidence: dict | None, width_mm: float) -> View:
+    """Per-rule validation evidence (captain-regulation-validation/3) for the exact geometry revision drawn."""
     if not evidence or not evidence.get("checks"):
         return notes_view("evidence", "Regulation evidence summary",
                           ["No per-rule regulation validation report was supplied with this drawing package. "
                            "Regulatory compliance is NOT established."], width_mm)
+
+    def num(v):
+        return "—" if v is None else f"{v:g}"
+
     rows = []
     for c in evidence["checks"]:
-        rule = c.get("rule") or {}
-        rows.append([c.get("category", ""), c.get("outcome", ""), f"{rule.get('ruleId', '—')} v{rule.get('version', '—')}",
-                     "SYNTHETIC" if rule.get("synthetic") else ("reviewed" if rule else "—"),
-                     (c.get("message") or "")[:70]])
-    return table_view("evidence", "Regulation evidence summary (per rule)", ["Category", "Outcome", "Rule", "Evidence", "Note"], rows)
+        rule = f"{c.get('ruleId') or '—'}" + (f" v{c['ruleVersion']}" if c.get("ruleVersion") else "")
+        source = f"{c.get('sourceDocument') or '—'}" + (f" p.{c['sourcePage']}" if c.get("sourcePage") else "")
+        limit = f"{c.get('operator') or ''} {num(c.get('limit'))} {c.get('unit') or ''}".strip()
+        rows.append([c.get("category", ""), c.get("scope", ""), c.get("outcome", ""), num(c.get("measured")), limit, rule,
+                     "SYNTHETIC" if c.get("synthetic") else ("reviewed" if c.get("ruleId") else "—"), source,
+                     (c.get("note") or c.get("basis") or "")[:60]])
+    counts = evidence.get("counts", {})
+    title = (f"Regulation evidence (per rule) — overall {evidence.get('overall', '?')} · "
+             + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()) if v))
+    if evidence.get("syntheticEvidence"):
+        title += " · SYNTHETIC TEST RULES, NOT REGULATIONS"
+    return table_view("evidence", title, ["Category", "Scope", "Outcome", "Measured", "Limit", "Rule", "Evidence", "Source", "Basis"],
+                      rows, size=1.9)
 
 
 def assumptions_lines(doc: dict) -> list[str]:
@@ -260,8 +273,26 @@ def _place(sheet: Sheet, view: View, x: float, y_top: float):
         _scale_bar(sheet, x + text_width(label, 3.0) + 14, ty - 0.6, view.scale)
 
 
+def _fits(rects, x, y, w, h, area_w, area_h) -> bool:
+    if x + w > area_w + 1e-6 or y + h > area_h + 1e-6:
+        return False
+    return all(x + w + GAP <= rx or rx + rw + GAP <= x or y + h + GAP <= ry or ry + rh + GAP <= y for rx, ry, rw, rh in rects)
+
+
+def _spot(rects, w, h, area_w, area_h):
+    """Top-most, then left-most free position (y measured down from the top of the drawing area)."""
+    xs = {0.0} | {rx + rw + GAP for rx, _, rw, _ in rects}
+    ys = {0.0} | {ry + rh + GAP for _, ry, _, rh in rects}
+    for y in sorted(ys):
+        for x in sorted(xs):
+            if _fits(rects, x, y, w, h, area_w, area_h):
+                return x, y
+    return None
+
+
 def pack(views: list[View], size: str, number_prefix: str, title: str, project: Project) -> list[Sheet]:
-    """Shelf-pack views onto as many sheets of `size` as needed; rows keep true scale, spacing is distributed."""
+    """Pack views onto as few sheets of `size` as possible. Every view keeps its true scale; only its position is
+    chosen (top-most, left-most free rectangle), so smaller views and schedules fill the space beside larger ones."""
     W, H = SHEETS[size]
     bind, m = MARGIN[size]
     area_w = W - m - TITLE_W[size] - bind - 2 * 6
@@ -270,42 +301,21 @@ def pack(views: list[View], size: str, number_prefix: str, title: str, project: 
     sheets: list[Sheet] = []
     while pending:
         sheet = Sheet(f"{number_prefix}{len(sheets) + 1:02d}", title, size, W, H)
-        rows: list[list[View]] = []
-        row: list[View] = []
-        used_h = 0.0
-        row_w = 0.0
-        row_h = 0.0
+        rects: list[tuple[float, float, float, float]] = []
         rest = []
         for v in pending:
             w, h = _size_mm(v)
             if w > area_w or h > area_h:
                 raise ValueError(f"view {v.key} cannot fit an {size} sheet at 1:{v.scale}")
-            if row and row_w + GAP + w > area_w:
-                rows.append(row)
-                used_h += row_h + GAP
-                row, row_w, row_h = [], 0.0, 0.0
-            if used_h + max(row_h, h) > area_h:
+            spot = _spot(rects, w, h, area_w, area_h)
+            if spot is None:
                 rest.append(v)
                 continue
-            row.append(v)
-            row_w += (GAP if len(row) > 1 else 0) + w
-            row_h = max(row_h, h)
-        if row:
-            rows.append(row)
-        if not rows:
+            rects.append((spot[0], spot[1], w, h))
+            _place(sheet, v, bind + 6 + spot[0], H - m - 6 - spot[1])
+        if not rects:
             raise ValueError("no view fits the sheet")
-        y_top = H - m - 6
-        for r in rows:
-            sizes = [_size_mm(v) for v in r]
-            spare = area_w - sum(w for w, _ in sizes)
-            gap = spare / (len(r) + 1)
-            x = bind + 6 + gap
-            for v, (w, h) in zip(r, sizes):
-                _place(sheet, v, x, y_top)
-                x += w + gap
-            y_top -= max(h for _, h in sizes) + GAP
-        scales = sorted({v.scale for r in rows for v in r if not v.paper})
-        sheet.scales = " · ".join(f"1:{s}" for s in scales) or "NTS"
+        sheet.scales = " · ".join(f"1:{s}" for s in sorted({pv.view.scale for pv in sheet.views if not pv.view.paper})) or "NTS"
         sheets.append(sheet)
         pending = rest
     return sheets
@@ -355,7 +365,9 @@ def compose(doc: dict, project: Project, evidence: dict | None = None) -> dict[s
             cover[0].number = "A-000"
             sheets = cover + sheets
         else:
-            sheets = pack(drawings + tables + notes, "A1", "A1-", "Consolidated architectural drawings", project)
+            big_first = sorted(drawings, key=lambda v: -(_size_mm(v)[0] * _size_mm(v)[1]))
+            fillers = sorted(tables + notes, key=lambda v: -(_size_mm(v)[0] * _size_mm(v)[1]))
+            sheets = pack(big_first + fillers, "A1", "A1-", "Consolidated architectural drawings", project)
             for i, sh in enumerate(sheets):
                 sh.number = f"A1-{i + 1:02d}"
                 if len(sheets) > 1:

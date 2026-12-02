@@ -163,7 +163,16 @@ def dim_chain(view: View, labels: Labels, points: list[float], side: str, face: 
 
     side: S/N dimension x positions below/above (face = y of the face); W/E dimension y positions (face = x).
     """
-    pts = sorted({round(p, 4) for p in points})
+    raw = sorted({round(p, 4) for p in points})
+    merge = 0.12 if tier == 0 else 0.24  # wall-thickness slivers are merged into the neighbouring dimension
+    pts: list[float] = []
+    for p in raw:
+        if pts and p - pts[-1] < merge and p != raw[-1]:
+            continue
+        if pts and p - pts[-1] < merge:
+            pts[-1] = p
+            continue
+        pts.append(p)
     if len(pts) < 2:
         return
     m = view.mm
@@ -702,6 +711,10 @@ def elevation_views(doc: dict, scale: int) -> list[View]:
             weight = 0.5 if i == 0 else 0.35
             for ring in _rings(visible[d].buffer(0)):
                 view.add(Poly(ring, "A-ELEV-OTLN" if i == 0 else "A-ELEV", fill="white", weight=weight))
+            if i > 0:  # recessed planes: light shading shows the depth step of the actual footprint
+                for a, b in _hatch(visible[d].buffer(0), 0.45, 60):
+                    view.add(Line(a, b, "A-ELEV-FIN", weight=0.05))
+        _articulation(view, faces, visible, levels, tops, parapet)
         # openings at their true positions, clipped to what is visible
         for d, poly, lvl, w in faces:
             f = next(f for f in doc["floors"] if f["level"] == lvl)
@@ -726,6 +739,37 @@ def elevation_views(doc: dict, scale: int) -> list[View]:
         _vdim(view, u1 + 6 * view.mm, 0.0, top_z, "A-ANNO-DIMS")
         out.append(view)
     return out
+
+
+def _clip_h(view: View, geom, z: float, layer: str, weight: float) -> None:
+    from shapely.geometry import LineString
+
+    if geom.is_empty:
+        return
+    x0, _, x1, _ = geom.bounds
+    seg = LineString([(x0 - 1, z), (x1 + 1, z)]).intersection(geom)
+    for part in getattr(seg, "geoms", [seg]):
+        if part.geom_type == "LineString" and part.length > 1e-3:
+            view.add(Line(part.coords[0], part.coords[-1], layer, weight=weight))
+
+
+def _articulation(view: View, faces, visible, levels, tops, parapet) -> None:
+    """Lines that come from the geometry: plinth at ground FFL, slab bands at upper FFLs, parapet coping."""
+    from shapely.ops import unary_union
+
+    allvis = unary_union([v.buffer(0) for v in visible.values()])
+    ground = min(levels, key=lambda l: l["level"])
+    _clip_h(view, allvis, ground["finishedFloorLevelM"], "A-ELEV", 0.25)  # plinth line
+    for l in levels:
+        if l["level"] > 0:
+            _clip_h(view, allvis, l["finishedFloorLevelM"], "A-ELEV-FIN", 0.18)
+            _clip_h(view, allvis, l["finishedFloorLevelM"] - SLAB_M, "A-ELEV-FIN", 0.13)
+    for d, poly, lvl, _w in faces:
+        top = poly.bounds[3]
+        if abs(top - tops[lvl][1]) > 1e-6:  # this face carries a parapet above its roof slab
+            vis = visible[d].intersection(poly)
+            _clip_h(view, vis, top - 0.075, "A-ELEV-FIN", 0.18)  # coping
+            _clip_h(view, vis, tops[lvl][1], "A-ELEV-FIN", 0.13)  # roof slab level behind the parapet
 
 
 def _front_direction(doc) -> str | None:
@@ -976,6 +1020,10 @@ def roof_view(doc: dict, scale: int) -> View:
             if b[1] < a[1]:
                 _arrow(view, a, b, "A-ROOF")
                 labels.place([(c.x + 1.2, (a[1] + b[1]) / 2)], [("FALL (ASSUMED)", False)], sizes=(SMALL,))
+            corners = sorted(set(inner.exterior.coords) if inner.geom_type == "Polygon" else [], key=lambda q: (q[1], q[0]))[:2]
+            for q in corners:
+                view.add(Circle((q[0] + 0.25, q[1] + 0.25), 1.4, "A-ROOF"))
+                labels.place([(q[0] + 0.25, q[1] + 0.25 + 3.5 * view.mm)], [("RWO (assumed position)", False)], sizes=(SMALL * 0.9,))
         covered = face if covered is None else covered.union(face)
     for v in doc.get("voids", []):
         if v["kind"] == "COURTYARD":

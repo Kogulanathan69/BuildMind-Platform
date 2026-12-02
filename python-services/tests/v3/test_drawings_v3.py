@@ -248,3 +248,45 @@ def test_render_route_is_authenticated_and_returns_checksummed_artifacts(docs):
     tampered = json.loads(json.dumps(body))
     tampered["geometry"]["revision"] = 99
     assert client.post("/internal/v3/drawings/render", json=tampered, headers={AUTH_HEADER: TOKEN}).status_code == 422
+
+
+def test_a1_packs_the_courtyard_package_onto_one_sheet_without_rescaling(docs):
+    if docs["court"] is None:
+        pytest.skip("no courtyard alternative")
+    sheets = L.compose(docs["court"], L.Project("x", "x", "d", 1, docs["court"]["integrityHash"], docs["court"]["planId"], True))["A1"]
+    assert len(sheets) == 1
+    keys = {pv.view.key for pv in sheets[0].views}
+    assert {"site", "plan-0", "roof", "sched-room", "evidence", "review"} <= keys
+    assert all(pv.view.scale in (100, 200) for pv in sheets[0].views if pv.view.kind in ("PLAN", "ELEVATION", "SECTION"))
+
+
+def test_render_computes_per_rule_evidence_for_the_exact_revision(docs):
+    import base64
+    import json
+
+    from pypdf import PdfReader
+
+    from app.internal.drawings_v3 import DrawingsRenderRequestV3, render_drawings_request
+    from tests.v3.fixtures import full_synthetic_set
+    from tests.v3.test_generation_v3 import payload
+
+    p = payload()
+    regulation = {"land": p["input"]["land"], "regulation": p["regulation"] | {"rules": [json.loads(r.model_dump_json()) for r in full_synthetic_set()]}}
+    out = render_drawings_request(DrawingsRenderRequestV3.model_validate_json(json.dumps({
+        "schemaVersion": "captain-drawings-render/3", "geometry": docs["L"], "projectName": "Synthetic", "drawingDate": "2026-12-03",
+        "kinds": ["PDF_A1"], "regulation": regulation})))
+    assert out["evidenceOverall"] in ("PASSED", "REVIEW_REQUIRED", "FAILURES_FOUND", "INSUFFICIENT_EVIDENCE")
+    text = "\n".join(pg.extract_text() for pg in PdfReader(io.BytesIO(base64.b64decode(out["artifacts"][0]["contentBase64"]))).pages)
+    assert "Regulation evidence (per rule)" in text and "SYN-SETBACK_FRONT" in text and "SYNTHETIC" in text
+
+
+def test_elevation_articulation_lines_come_from_the_levels(docs):
+    from app.drawings.model import Line
+    from app.drawings.views import SLAB_M, elevation_views
+
+    doc = docs["two"]
+    upper = next(l for l in doc["levels"] if l["level"] == 1)["finishedFloorLevelM"]
+    ground = next(l for l in doc["levels"] if l["level"] == 0)["finishedFloorLevelM"]
+    for view in elevation_views(doc, 100):
+        zs = {round(it.a[1], 4) for it in view.items if isinstance(it, Line) and it.a[1] == it.b[1] and it.layer.startswith("A-ELEV")}
+        assert round(ground, 4) in zs and round(upper, 4) in zs and round(upper - SLAB_M, 4) in zs

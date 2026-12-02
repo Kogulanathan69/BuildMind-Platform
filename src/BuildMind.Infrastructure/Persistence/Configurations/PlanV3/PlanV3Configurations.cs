@@ -26,6 +26,7 @@ internal sealed class PlanRevisionV3RecordConfiguration : IEntityTypeConfigurati
         b.Property(r => r.Source).HasColumnName("source").HasMaxLength(16).IsRequired();
         b.Property(r => r.ChangeSummary).HasColumnName("change_summary").HasMaxLength(500);
         b.Property(r => r.CreatedAtUtc).HasColumnName("created_at_utc").IsRequired();
+        b.Property(r => r.RegulationContextJson).HasColumnName("regulation_context_json").HasColumnType("json");
         b.HasIndex(r => new { r.PlanId, r.Revision }).IsUnique().HasDatabaseName("ux_plan_revisions_v3_plan_revision");
         b.HasIndex(r => r.IntegrityHash).IsUnique().HasDatabaseName("ux_plan_revisions_v3_integrity_hash");
         b.HasIndex(r => new { r.OwnerId, r.ProjectId }).HasDatabaseName("ix_plan_revisions_v3_owner_project");

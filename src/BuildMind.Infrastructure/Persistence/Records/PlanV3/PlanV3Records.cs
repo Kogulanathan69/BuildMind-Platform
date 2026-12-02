@@ -14,6 +14,7 @@ internal sealed class PlanRevisionV3Record
     public required string Source { get; init; }
     public string? ChangeSummary { get; init; }
     public DateTime CreatedAtUtc { get; init; }
+    public string? RegulationContextJson { get; init; }
 }
 
 internal sealed class RefinementProposalV3Record

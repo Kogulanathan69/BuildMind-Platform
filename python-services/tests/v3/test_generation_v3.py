@@ -223,3 +223,18 @@ def test_v3_routes_require_auth_and_return_evidence():
     assert all(e["sourceDocument"] == "SYNTHETIC-FIXTURE" for e in applied if e["ruleId"])
     env_body["regulation"]["realRuleActivationAuthorised"] = True
     assert _post(c, "/internal/v3/envelope/evaluate", env_body).status_code == 422
+
+
+def test_each_alternative_carries_per_rule_evidence_identical_to_the_validate_route():
+    from app.internal.generation_v3 import RegulationValidationRequestV3, validate_regulation_request
+
+    p = payload()
+    result = run_generation_v3(GenerationRunRequestV3.model_validate_json(json.dumps(p)))
+    assert result["v3"]["alternatives"]
+    for alt in result["v3"]["alternatives"]:
+        ev = alt["regulationValidation"]
+        assert ev["geometryIntegrityHash"] == alt["geometryV3"]["integrityHash"]
+        again = validate_regulation_request(RegulationValidationRequestV3.model_validate_json(json.dumps({
+            "schemaVersion": "captain-regulation-validate/3", "geometry": alt["geometryV3"],
+            "land": p["input"]["land"], "regulation": p["regulation"]})))
+        assert again == ev

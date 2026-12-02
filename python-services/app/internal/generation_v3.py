@@ -369,6 +369,7 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
         from app.architecture.site_layout import validate_site_access
 
         extras["siteAccessValidation"] = validate_site_access(geometry_v3)
+        extras["regulationValidation"] = _regulation_evidence(request.land, run.regulation, geometry_v3, run.design.parkingSpaces)
         extras["quality"] = _furniture_adjusted(extras["quality"], extras["furnitureValidation"])
         alternatives.append({"alternativeId": alt["alternativeId"], "planId": alt["geometry"]["planId"],
                              "strategy": concept.strategy, "footprint": concept.footprint,
@@ -561,16 +562,22 @@ class RegulationValidationRequestV3(ContractModel):
     parkingSpaces: int | None = Field(default=None, ge=0, le=100)
 
 
+def _regulation_evidence(land, regulation, geometry: dict, parking_spaces) -> dict:
+    """Per-rule evidence for one generated alternative, bound to its integrity hash (same path as the validate route)."""
+    from app.regulations.v3.validation import report_document, validate_geometry
+
+    room_types = tuple(s["type"] for f in geometry["floors"] for s in f["spaces"] if s["category"] == "ROOM")
+    applicability = resolve_v3(land, regulation, len(geometry["levels"]), room_types)
+    return report_document(validate_geometry(geometry, applicability, parking_spaces=parking_spaces)) | {
+        "geometryIntegrityHash": geometry["integrityHash"]}
+
+
 def validate_regulation_request(req: RegulationValidationRequestV3) -> dict:
     from app.geometry.contract_v3 import verify
-    from app.regulations.v3.validation import report_document, validate_geometry
 
     if req.geometry.get("schemaVersion") not in ("bm-geometry/3.0", "bm-geometry/3.1") or not verify(req.geometry):
         raise ValueError("geometry must be an intact bm-geometry/3.x document")
-    room_types = tuple(s["type"] for f in req.geometry["floors"] for s in f["spaces"] if s["category"] == "ROOM")
-    applicability = resolve_v3(req.land, req.regulation, len(req.geometry["levels"]), room_types)
-    return report_document(validate_geometry(req.geometry, applicability, parking_spaces=req.parkingSpaces)) | {
-        "geometryIntegrityHash": req.geometry["integrityHash"]}
+    return _regulation_evidence(req.land, req.regulation, req.geometry, req.parkingSpaces)
 
 
 # ------------------------------------------------------------------------------------------------ contract V3 route

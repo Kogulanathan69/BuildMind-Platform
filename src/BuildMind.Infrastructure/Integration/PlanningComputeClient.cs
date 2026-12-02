@@ -142,6 +142,8 @@ internal sealed class PlanningComputeClient(PythonServiceClient python, CaptainI
         }
     }
 
+    private static readonly JsonSerializerOptions RegulationContextJson = new(JsonSerializerDefaults.Web); // as InternalServiceClient sends
+
     public Task<GenerationResultDto> RunGenerationV3Async(GenerationInputDto input, SiteContextV3Dto site,
         RegulationContextV3Dto regulation, DesignInputsV3Dto design, CancellationToken token) =>
         RunGenerationV3Async(input, site, regulation, design, null, token);
@@ -181,7 +183,17 @@ internal sealed class PlanningComputeClient(PythonServiceClient python, CaptainI
         var raw = await python.PostJsonVerifiedAsync<object, JsonElement>("internal/v1/generation/run",
             payload, (_, _) => true, token).ConfigureAwait(false);
         if (v3Capture is not null)
+        {
             v3Capture.LastV3Block = raw.TryGetProperty("v3", out var v3Block) ? v3Block.Clone() : null;
+            // The exact land + regulation context of this run (serialised as sent), kept for per-revision evidence.
+            var sent = JsonSerializer.SerializeToElement(payload, RegulationContextJson);
+            int? parking = requirements is { ValueKind: JsonValueKind.Object } rq && rq.TryGetProperty("parkingSpaces", out var ps)
+                && ps.ValueKind == JsonValueKind.Number ? ps.GetInt32() : null;
+            v3Capture.LastRegulationContextJson = JsonSerializer.Serialize(new
+            {
+                land = sent.GetProperty("input").GetProperty("land"), regulation = sent.GetProperty("regulation"), parkingSpaces = parking,
+            }, RegulationContextJson);
+        }
         try
         {
             return GenerationContractBoundary.Parse<GenerationResultDto>(raw.GetRawText());

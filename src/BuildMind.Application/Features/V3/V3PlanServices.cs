@@ -25,6 +25,29 @@ public sealed class V3PlanEditingService(
         "MOVE_FURNITURE", "ROTATE_FURNITURE", "SET_STAIR_TYPE",
     };
 
+    /// <summary>Per-rule regulation evidence for one owned revision, recomputed and bound to its integrity hash.</summary>
+    public async Task<V3Outcome<JsonElement>> EvidenceAsync(Guid ownerId, Guid projectId, Guid planId, int revision, CancellationToken cancellationToken)
+    {
+        var rev = await revisions.GetAsync(ownerId, projectId, planId, revision, cancellationToken).ConfigureAwait(false);
+        if (rev is null)
+            return V3Outcome<JsonElement>.Fail(V3Status.NotFound, "REVISION_NOT_FOUND");
+        if (rev.RegulationContextJson is null)
+            return V3Outcome<JsonElement>.Fail(V3Status.Conflict, "REGULATION_CONTEXT_NOT_CAPTURED");
+        JsonElement report;
+        try
+        {
+            report = await compute.ValidateRegulationAsync(rev.GeometryJson, JsonDocument.Parse(rev.RegulationContextJson).RootElement.Clone(),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (V3DependencyException failure)
+        {
+            return V3Outcome<JsonElement>.Fail(V3Status.Unavailable, failure.Code);
+        }
+        if (!report.TryGetProperty("geometryIntegrityHash", out var h) || h.GetString() != rev.IntegrityHash)
+            return V3Outcome<JsonElement>.Fail(V3Status.Unavailable, "EVIDENCE_NOT_FOR_THIS_REVISION");
+        return V3Outcome<JsonElement>.Ok(report);
+    }
+
     public async Task<V3Outcome<V3PlanEditResult>> EditAsync(Guid ownerId, Guid projectId, Guid planId, int expectedRevision,
         IReadOnlyList<JsonElement> operations, JsonElement? requirements, IReadOnlyDictionary<string, string>? slotOfSpace,
         CancellationToken cancellationToken, string source = "EDITED")
@@ -56,7 +79,7 @@ public sealed class V3PlanEditingService(
             return V3Outcome<V3PlanEditResult>.Fail(V3Status.Unavailable, "EDIT_RESULT_INCONSISTENT");
         var next = new V3PlanRevision(Guid.NewGuid(), ownerId, projectId, planId, current.Revision + 1, result.IntegrityHash,
             current.IntegrityHash, result.GeometryJson, source, string.Join("; ", result.Changes).Truncate(500),
-            time.GetUtcNow().UtcDateTime);
+            time.GetUtcNow().UtcDateTime) { RegulationContextJson = current.RegulationContextJson };
         if (!await revisions.TryAppendAsync(next, current.Revision, cancellationToken).ConfigureAwait(false))
             return V3Outcome<V3PlanEditResult>.Fail(V3Status.Conflict, "STALE_REVISION", "Another change was saved first.");
         return V3Outcome<V3PlanEditResult>.Ok(new V3PlanEditResult("ACCEPTED", next, [], result.Warnings, result.Changes, result.Diff));
@@ -150,7 +173,7 @@ public sealed class V3PlanEditingService(
             return V3Outcome<V3PlanEditResult>.Fail(V3Status.Conflict, "PROPOSAL_ALREADY_DECIDED");
         var next = new V3PlanRevision(Guid.NewGuid(), ownerId, projectId, planId, current.Revision + 1, check.IntegrityHash!,
             current.IntegrityHash, check.GeometryJson!, "REFINED", $"{proposal.Title} (proposal {proposal.ProposalId})".Truncate(500),
-            time.GetUtcNow().UtcDateTime);
+            time.GetUtcNow().UtcDateTime) { RegulationContextJson = current.RegulationContextJson };
         if (!await revisions.TryAppendAsync(next, current.Revision, cancellationToken).ConfigureAwait(false))
             return V3Outcome<V3PlanEditResult>.Fail(V3Status.Conflict, "STALE_REVISION");
         return V3Outcome<V3PlanEditResult>.Ok(new V3PlanEditResult("ACCEPTED", next, [], check.Warnings, check.Changes, check.Diff));
@@ -241,8 +264,10 @@ public sealed class ArtifactJobService(
         RenderResult rendered;
         try
         {
+            // Per-rule evidence is recomputed by the renderer for this exact revision from the stored regulation context.
+            JsonElement? regulation = revision.RegulationContextJson is { } rc ? JsonDocument.Parse(rc).RootElement.Clone() : null;
             rendered = await compute.RenderAsync(revision.GeometryJson, projectNameFallback, DateOnly.FromDateTime(now), job.Kinds, null,
-                cancellationToken).ConfigureAwait(false);
+                regulation, cancellationToken).ConfigureAwait(false);
         }
         catch (V3DependencyException failure)
         {

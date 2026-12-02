@@ -18,6 +18,7 @@ public sealed class PlanV3EndpointModule : IApiEndpointModule
         var plans = apiV1.MapGroup("/v3/projects/{projectId:guid}/plans/{planId:guid}").WithTags("V3 plans").RequireAuthorization();
         plans.MapGet("/revisions", ListRevisions);
         plans.MapGet("/revisions/{revision:int}", GetRevision);
+        plans.MapGet("/revisions/{revision:int}/evidence", RevisionEvidence);
         plans.MapPost("/edits", Edit);
         plans.MapPost("/refinements", Refine);
         plans.MapPost("/refinements/{proposalId}/confirm", Confirm);
@@ -165,6 +166,13 @@ public sealed class PlanV3EndpointModule : IApiEndpointModule
         if (User(user) is not Guid id) return Results.Unauthorized();
         var r = await store.GetAsync(id, projectId, planId, revision, ct);
         return r is null ? Results.NotFound() : Results.Ok(RevisionView(r));
+    }
+
+    private static async Task<IResult> RevisionEvidence(Guid projectId, Guid planId, int revision, [FromServices] ICurrentUser user,
+        [FromServices] V3PlanEditingService service, CancellationToken ct)
+    {
+        if (User(user) is not Guid id) return Results.Unauthorized();
+        return Map(await service.EvidenceAsync(id, projectId, planId, revision, ct), r => r);
     }
 
     private static async Task<IResult> Edit(Guid projectId, Guid planId, [FromBody] EditBody body, [FromServices] ICurrentUser user,

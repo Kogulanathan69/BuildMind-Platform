@@ -28,7 +28,10 @@ public interface IV3ComputePort
         IReadOnlyDictionary<string, string>? slotOfSpace, CancellationToken cancellationToken);
 
     Task<RenderResult> RenderAsync(string geometryJson, string projectName, DateOnly drawingDate, IReadOnlyList<string> kinds,
-        JsonElement? evidence, CancellationToken cancellationToken);
+        JsonElement? evidence, JsonElement? regulationContext, CancellationToken cancellationToken);
+
+    /// <summary>captain-regulation-validation/3 per-rule report for one exact geometry revision.</summary>
+    Task<JsonElement> ValidateRegulationAsync(string geometryJson, JsonElement regulationContext, CancellationToken cancellationToken);
 
     Task<JsonElement> CheckRequirementsAsync(JsonElement requirements, JsonElement rooms, int floorCount,
         CancellationToken cancellationToken);

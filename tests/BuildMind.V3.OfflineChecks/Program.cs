@@ -309,6 +309,28 @@ checks.Add(("architect review: consent, exact package binding, role-limited entr
     Assert((await svc.GetAsync(owner, r.Id, default)).Value!.Superseded);
 }));
 
+checks.Add(("regulation context travels with revisions and reaches the renderer for per-revision evidence", async () =>
+{
+    var (art, jobs, recs, blobs, py, rev) = Artifacts();
+    const string ctx = "{\"land\":{},\"regulation\":{\"jurisdictionId\":\"SYN\"},\"parkingSpaces\":null}";
+    rev.Items[0] = rev.Items[0] with { RegulationContextJson = ctx };
+    var job = (await art.CreateAsync(owner, project, plan, 1, ["PDF_A1"], "key-ctx-1", default)).Value!;
+    py.Render = () => Rendered(H1, 1);
+    await art.ProcessNextAsync("Test", default);
+    Assert(py.LastRegulation?.GetProperty("regulation").GetProperty("jurisdictionId").GetString() == "SYN");
+    py.Edit = (_, b) => new V3EditComputeResult("ACCEPTED", [], [], ["moved"], "{\"g\":2}", H2, b, 2, null);
+    var edits = new V3PlanEditingService(rev, py, new Proposals(), TimeProvider.System);
+    var e = await edits.EditAsync(owner, project, plan, 1, [JsonDocument.Parse("{\"op\":\"RENAME_ROOM\"}").RootElement], null, null, default);
+    Assert(e.Status == V3Status.Ok && e.Value!.Revision!.RegulationContextJson == ctx, e.Code ?? "edit");
+    py.Validate = () => JsonDocument.Parse($"{{\"overall\":\"PASS\",\"geometryIntegrityHash\":\"{H2}\"}}").RootElement;
+    Assert((await edits.EvidenceAsync(owner, project, plan, 2, default)).Status == V3Status.Ok);
+    Assert((await edits.EvidenceAsync(other, project, plan, 2, default)).Status == V3Status.NotFound);
+    py.Validate = () => JsonDocument.Parse($"{{\"overall\":\"PASS\",\"geometryIntegrityHash\":\"{H1}\"}}").RootElement;
+    Assert((await edits.EvidenceAsync(owner, project, plan, 2, default)).Code == "EVIDENCE_NOT_FOR_THIS_REVISION");
+    rev.Items[0] = rev.Items[0] with { RegulationContextJson = null };
+    Assert((await edits.EvidenceAsync(owner, project, plan, 1, default)).Code == "REGULATION_CONTEXT_NOT_CAPTURED");
+}));
+
 foreach (var (name, run) in checks)
 {
     try
@@ -360,8 +382,11 @@ sealed class FakeCompute : IV3ComputePort
     { Calls++; OnEdit?.Invoke(ops); return Task.FromResult(Edit!(g, h)); }
     public Task<JsonElement> RefineAsync(string g, string h, string t, JsonElement? r, IReadOnlyDictionary<string, string>? s, CancellationToken c)
     { Calls++; return Task.FromResult(Refine); }
-    public Task<RenderResult> RenderAsync(string g, string n, DateOnly d, IReadOnlyList<string> k, JsonElement? e, CancellationToken c)
-    { Calls++; return Task.FromResult(Render!()); }
+    public JsonElement? LastRegulation;
+    public Func<JsonElement>? Validate;
+    public Task<JsonElement> ValidateRegulationAsync(string g, JsonElement r, CancellationToken c) { Calls++; return Task.FromResult(Validate!()); }
+    public Task<RenderResult> RenderAsync(string g, string n, DateOnly d, IReadOnlyList<string> k, JsonElement? e, JsonElement? r, CancellationToken c)
+    { Calls++; LastRegulation = r; return Task.FromResult(Render!()); }
     public Task<JsonElement> CheckRequirementsAsync(JsonElement r, JsonElement rooms, int f, CancellationToken c)
     { Calls++; return Task.FromResult(Check); }
 }

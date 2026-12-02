@@ -31,7 +31,14 @@ public sealed record V3PlanRevision(
     string GeometryJson,
     string Source, // GENERATED | EDITED | REFINED
     string? ChangeSummary,
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc)
+{
+    /// <summary>
+    /// The land + V3 regulation context the plan was generated against ({land, regulation, parkingSpaces}); carried to
+    /// every later revision so per-rule evidence is recomputed for each exact revision. Null when not captured.
+    /// </summary>
+    public string? RegulationContextJson { get; init; }
+}
 
 public sealed record V3PlanEditResult(
     string Status, // ACCEPTED | REJECTED

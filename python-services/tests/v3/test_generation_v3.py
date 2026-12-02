@@ -37,8 +37,9 @@ def payload(parcel=PARCEL, roles=("FRONT", "SIDE", "REAR", "SIDE"), rules=None, 
                      "boundary": {"exterior": [{"x": x, "y": y} for x, y in ring], "holes": []}},
             "floorCount": floors,
             "roomProgram": {"level": 0, "catalogueVersion": "synthetic-fixture-v1", "rooms": [
-                {"slotId": str(UUID(int=0x300 + i)), "roomType": t, "dimensions": {"minWidthM": w, "minDepthM": d}}
-                for i, (t, w, d) in enumerate(programme)]},
+                {"slotId": str(UUID(int=0x300 + i)), "roomType": p[0], "dimensions": {"minWidthM": p[1], "minDepthM": p[2]},
+                 "floorLevel": p[3] if len(p) > 3 else 0}
+                for i, p in enumerate(programme)]},
             "adjacencyPreferences": [],
             "regulatoryEvidence": {"status": "MISSING", "ruleSetVersion": None, "constraints": [],
                                    "gaps": [{"code": "V3_RULES_SUPPLIED_SEPARATELY"}]},

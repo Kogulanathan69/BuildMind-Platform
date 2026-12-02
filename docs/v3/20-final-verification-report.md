@@ -25,9 +25,19 @@ Only executed results are recorded. Environment: cloud workspace, Python 3.13.18
 | Suite | Result |
 | --- | --- |
 | python-services `pytest -q` (root) | **1482 passed**, 2 failed (OCR root guard; 11/11 pass non-root earlier). Delta vs B2: +23 tests |
-| `pytest tests/v3` | 53 passed |
+| `pytest tests/v3` | 52 passed (corrected: an earlier draft of this table said 53) |
 | Angular `npm run verify` | typecheck, lint, format, tokens, contrast, **936/936 tests (89 files)**, build, build:mock: EXIT 0 |
 | DXF (V3 sample) via `ezdxf.recover.readfile` | 0 errors, 0 fixes, `$INSUNITS`=6; POLYLINE 103, LINE 138, ARC 12, CIRCLE 5, TEXT 29 |
 | SVG (V3 sample) via `xml.etree` | parses, 159 elements |
 | PDF (V3 sample) `pdfinfo`/`pdftotext` | 8 A3 pages; "m²", marks, mm dims present in the text layer; visual inspection done (site, plan, elevations, sections, schedules) |
 | .NET (`1207ad8` C# + test) | NOT RUN (BL-01): run `dotnet test tests/BuildMind.Application.UnitTests --filter SiteContextV3MapperTests` on WSL |
+
+## 2026-12-02, continuation (backend ef662d5+, frontend fd88761)
+| Suite | Result |
+| --- | --- |
+| python-services `pytest -q` (root) | **1489 passed**, 2 failed (OCR root guard, by design) |
+| `pytest tests/v3` | 59 passed |
+| Angular `npm run verify` | **938/938 tests (89 files)**, typecheck, lint, format, tokens, contrast, build, build:mock: EXIT 0 |
+| DXF V3 sample (ezdxf) | 0 errors, 0 fixes, `$INSUNITS`=6; marks D1–D5, W1–W4 on A-ANNO-IDEN; all dimension texts integer mm |
+| PDF V3 sample | 8 A3 sheets; elevations and sections at exact 1:100; visual inspection of site, plan, elevations, sections, schedules |
+| .NET (`1207ad8`, `8b6e9ad`) | NOT RUN (BL-01); see doc 21 |

@@ -1,35 +1,33 @@
 # V3 Development Checkpoint
 
-**Updated:** 2026-12-02 · **Phase:** B (land/regulation foundation) mostly done · C1 contract done · D1 drawings done
+**Updated:** 2026-12-02 (continuation 2)
 
-## Repositories (local commits only, nothing pushed, remotes removed)
-| Repo | Branch | Base | Head at this checkpoint |
+## Repositories (local commits only; nothing pushed; remotes removed)
+| Repo | Branch | Base | Head |
 | --- | --- | --- | --- |
-| backend | `feature/regulation-driven-architectural-v3` | `a192409` | see `git log -1` (docs commit after `883d767`) |
-| frontend | `feature/regulation-driven-architectural-v3-ui` | `4b29f0c` | `9f40945` |
+| backend | `feature/regulation-driven-architectural-v3` | `a192409` | `git log -1` (docs commit after `ef662d5`) |
+| frontend | `feature/regulation-driven-architectural-v3-ui` | `4b29f0c` | `fd88761` |
 
 ## Commits since base
-Backend: `ead5497` Phase A docs · `c05b51c` rule model + resolver · `4d950ff` envelope V3 · `2ac1888` docs · `80ce7a6` V3 generation path ·
-`1207ad8` .NET V3 contract/mapper/client (UNVERIFIED) · `031c950` geometry contract V3 · `883d767` upgrade route · (docs).
-Frontend: `9f40945` professional drawing conventions.
+Backend: `ead5497` audit · `c05b51c` rules+resolver · `4d950ff` envelope · `2ac1888` docs · `80ce7a6` V3 generation · `1207ad8` .NET V3 client (UNVERIFIED) ·
+`031c950` contract V3 · `883d767` upgrade route · `b627f38` docs · `3dff23b` per-rule validator · `8b6e9ad` .NET rule store + V3 routing (UNVERIFIED) · `ef662d5` migration docs · (docs).
+Frontend: `9f40945` plan conventions/site/schedules · `0061d77` elevation frames/datums/sections · `fd88761` DXF marks + mm dims.
 
-## Module status
-See `19-module-completion-register.md`. Complete-for-scope: M00, M33. Partially verified: M01, M04, M05, M07, M08, M10, M13, M14, M16, M17.
-Implemented-unverified: M25 (.NET V3 client). Not started in V3: M02, M03, M06, M09, M11, M12 (in progress), M18–M24, M26–M32.
+## Status
+Module register: `19-module-completion-register.md`. Uncompiled C#: `21-uncompiled-dotnet-register.md`. Blockers: `18-blocker-register.md`.
 
-## Tests executed (latest)
-python-services 1482 passed + 2 OCR root guard · tests/v3 53 · rag 260 (unchanged code) · Angular verify 936/936 + all gates · DXF ezdxf 0 errors.
-.NET not runnable (BL-01).
+## Tests (latest executed)
+python-services 1489 passed (+2 OCR root guard) · tests/v3 59 · rag 260 (unchanged) · Angular verify 938/938 + all gates · DXF ezdxf 0 errors. .NET: not runnable.
 
-## Required local verification (WSL)
-`dotnet build BuildMind.sln && dotnet test BuildMind.sln` (re-establish .NET baseline and compile `1207ad8`), then
-`dotnet test tests/BuildMind.Application.UnitTests --filter SiteContextV3MapperTests`.
+## Required on WSL before integration gates
+1. `dotnet build` + `dotnet test` (baseline + `1207ad8` + `8b6e9ad`).
+2. Generate the EF migration per `13-database-migrations.md`; add registry entries; `dotnet ef database update` on a backed-up DB.
+3. Register + publish the synthetic fixture rules (`python-services/tests/v3/fixtures.py` values, `synthetic: true`), set
+   `BuildMind:V3:GenerationEngine=v3`, `BuildMind:V3:JurisdictionId=SYNTH-AUTHORITY-1`, run one generation job; rollback with `v2`.
 
-## Next exact tasks (dependency order)
-1. M12: deterministic per-rule plan validator (`app/regulations/v3/validation.py`) with outcomes PASS/FAIL/REVIEW_REQUIRED/INSUFFICIENT_EVIDENCE/NOT_APPLICABLE,
-   measured value + limit + rule provenance (coverage, FAR, height, floors, room area/width, stair width, parking), wired into the V3 generation response diagnostics.
-2. M24 + BL-12: .NET rule-version store (entity, configuration, migration, repository) + synthetic fixture seeding for local acceptance; then switch orchestration to V3 behind config.
-3. M16 remainder: level datum symbols (mm), opening frames in elevations, slab bands/ground hatch in sections.
-4. M21: embed font subset (G14), cover/index sheet, regulation evidence summary sheet, revision table.
-5. M22: type marks and mm dimensions in DXF/SVG; re-validate with ezdxf.
-6. M09 requirements V3 and pre-generation conflict detection; M23 server-side export storage.
+## Next exact tasks
+1. M21/G14: embed a font subset in `pdf-writer.ts` (TrueType FontFile2 + widths) so "²" renders everywhere; cover/index sheet; regulation evidence summary sheet from `captain-regulation-validation/3`; revision table.
+2. M22: SVG parity (mm chains, type marks) with the PDF.
+3. .NET public endpoints: envelope evaluation, regulation validation report and V3 geometry for a candidate (customer-scoped, ownership-checked); admin endpoints for rule register/publish (8B hold enforced).
+4. Angular: regulation evidence panel (per-rule checks) and envelope on the site step; V3 geometry zod mirror.
+5. M09 requirements V3 + conflict detection; M18 parking/driveway; M23 server-side artifact storage; M29 permanent internal-secret fix.

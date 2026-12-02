@@ -15,14 +15,16 @@ programme (see `20-final-verification-report.md`). Baseline capability per modul
 | M07 Envelope | PARTIALLY_VERIFIED | Engine (`4d950ff`) **integrated into V3 generation** and exposed at `/internal/v3/envelope/evaluate` (`80ce7a6`). Pending: .NET orchestration switch (needs M24 rule store) |
 | M08 Geometry contract V3 | PARTIALLY_VERIFIED | `bm-geometry/3.0` + upgrade route (`031c950`, `883d767`), 6 tests. Pending: .NET canonical-hash parity, persistence, Angular zod mirror |
 | M10 Generation | PARTIALLY_VERIFIED | V3 path: envelope-bounded, road-facing, capacity-checked, honest diagnostics (`80ce7a6`, 17 tests). Pending: courtyard/L strategies, parking, requirements V3 |
-| M12 Regulation validation | IN_PROGRESS | Invented height default removed; five-outcome per-rule validator pending |
+| M12 Regulation validation | PARTIALLY_VERIFIED | Per-rule validator, 5 outcomes, provenance, wired into V3 generation + `/internal/v3/regulations/validate` (`3dff23b`, 7 tests). Pending: .NET exposure to customers, edited-revision re-validation in the editor flow |
 | M13 Site plan | PARTIALLY_VERIFIED | `9f40945` (frontend) |
 | M14 Floor plans | PARTIALLY_VERIFIED | `9f40945` |
 | M15 Multi-storey | PARTIAL (baseline) | stair UP/DN added; voids pending |
-| M16 Elevations/sections | PARTIALLY_VERIFIED | section cut clear of walls (`9f40945`); datums/opening frames pending |
+| M16 Elevations/sections | PARTIALLY_VERIFIED | frames, datums, mm chains, centred 1:100 (`0061d77`); pitched roofs/voids pending |
 | M17 Schedules | PARTIALLY_VERIFIED | grouped type schedules + coverage/FAR calc (`9f40945`) |
-| M22 DXF/SVG | baseline verified (ezdxf 0 errors on V3 sample) | marks/mm dims in DXF pending |
-| M25 API | IMPLEMENTED_UNVERIFIED (.NET) | `RunGenerationV3Async`, V3 DTOs (`1207ad8`) |
+| M22 DXF/SVG | PARTIALLY_VERIFIED | DXF marks + mm chains (`fd88761`, ezdxf 0 errors); SVG parity pending |
+| M25 API | IMPLEMENTED_UNVERIFIED (.NET) | `RunGenerationV3Async`, V3 DTOs (`1207ad8`); V2/V3 routing in `GenerationService` behind `BuildMind:V3:GenerationEngine` (`8b6e9ad`) |
+| M24 Database | IMPLEMENTED_UNVERIFIED | rule versions + publication audit entities/configuration/store (`8b6e9ad`); **migration must be generated on WSL** (doc 13) |
+| M04/M05 .NET | IMPLEMENTED_UNVERIFIED | approved-rule store with 8B hold; V3 context provider from persisted frame + reviewed edge roles (`8b6e9ad`) |
 | M11, M18–M21, M23, M24, M26–M32 | NOT_STARTED (V3 scope) | baseline capability per doc 01 |
 | M33 Benchmark | COMPLETE-VERIFIED | `02-reference-pdf-gap-analysis.md` |
 | M34 3D freeze | ENFORCED | No 3D files modified |

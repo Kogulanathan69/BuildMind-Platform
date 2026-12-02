@@ -9,7 +9,7 @@ migrations are unchanged, so only the `python-services` image needs rebuilding.
 | BuildMind-Platform | `feature/architectural-intelligence-v2` | `0cb1a84` | see `git log -1` in the bundle (listed in the delivery report) |
 | BuildMind-Platform-Frontend | `feature/professional-architectural-plans-v2` | `33a53e9` | see the delivery report |
 
-Dependencies added: **none** at runtime (backend uses the pinned `shapely` already in `requirements.txt`;
+Dependencies added: frontend `three@0.181.0` (MIT, lazy-loaded 3D viewer) and `@types/three@0.181.0` (dev); backend **none** (backend uses the pinned `shapely` already in `requirements.txt`;
 frontend PDF/DXF/SVG writers are dependency-free). Environment variables: none required.
 Optional rollback switch: `BM_GENERATION_ENGINE=legacy` on the python-services container.
 

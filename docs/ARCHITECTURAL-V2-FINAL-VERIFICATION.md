@@ -11,7 +11,7 @@ BE = `python-services/app/architecture/*`, FE = `src/app/shared/plan/*`, `src/ap
 | --- | --- |
 | `python -m pytest -q` (python-services) | 1428 passed, 2 failed (`test_ocr_sandbox` ×2: container runs as root, OCR refuses root by design) |
 | `python -m pytest -q tests/architecture` | 30 passed |
-| `npm run verify` (frontend) | typecheck, lint, format, tokens, contrast 56/56, **883/883** unit tests (81 files), prod + mock builds |
+| `npm run verify` (frontend) | typecheck, lint, format, tokens, contrast 56/56, **890/890** unit tests, prod + mock builds |
 | `npx playwright test e2e/accessibility.spec.ts` (mock build, 4 viewports) | 141 passed, 3 skipped (checkpoint run; skips are tests gated on live-backend env vars) |
 | `ezdxf.recover.readfile(two-storey.dxf)` | 0 errors, 0 fixes; LINE 138, POLYLINE 103, TEXT 29, ARC 12, CIRCLE 5; `$INSUNITS`=6 (m) |
 | `pdftotext` on generated sheets | m², ×, titles, schedules extracted correctly |
@@ -81,8 +81,11 @@ BE = `python-services/app/architecture/*`, FE = `src/app/shared/plan/*`, `src/ap
 | H14–H15 | PDF safety / server download | PARTIAL | Built from the authorised plan revision; server limits unchanged | Not persisted server-side |
 | I01 | SVG export | IMPLEMENTED AND VERIFIED | `floorSvg` test (DOMParser) | — |
 | I02 | DXF export | IMPLEMENTED AND VERIFIED | `plansDxf` tests + ezdxf audit | R12 POLYLINE, TEXT (no DIMENSION entities) |
-| I03–I09 | Elevations, sections, roof, terraces, 3D | NOT IMPLEMENTED | — | Time |
-| I10 | Cross-output consistency | PARTIAL | 2D/PDF/SVG/DXF share one model | No 3D/elevations |
+| I03–I04 | Front/rear/left/right elevations | IMPLEMENTED AND VERIFIED | FE `building-model.ts`, `building-drawings.ts`, `building-model.spec.ts`; PDF sheet A2 | Heights are declared concept defaults (plinth 0.45, floor-to-floor 3.0, parapet 0.9) |
+| I05 | Sections A-A / B-B | IMPLEMENTED AND VERIFIED | same; PDF sheet A3 | No structural layers |
+| I06–I07 | Roof plan / lower roof-terrace | IMPLEMENTED AND VERIFIED | `roofPlan`, PDF sheet A4 | Flat roof concept only; no pitched roofs |
+| I08–I09 | 3D model + viewer | IMPLEMENTED AND VERIFIED (mock app, Chrome/SwiftShader) | `building-3d.ts`, Three.js 0.181.0 lazy chunk; orbit, zoom, reset, floor visibility | Not live; scope change vs CLAUDE.md '2D MVP' invariant — flagged for Team Captain |
+| I10 | Cross-output consistency | IMPLEMENTED AND VERIFIED | 2D, PDF, SVG, DXF, elevations, sections, roof and 3D all derive from the same floors (`buildingBoxes`) | — |
 | J | Regulation/RAG boundaries | IMPLEMENTED AND VERIFIED | No rules invented; NOT ESTABLISHED shown | 8B/G06, Google Maps on hold |
 | K01–K05 | Auth, ownership, revisions, writes, idempotency | IMPLEMENTED BUT UNVERIFIED | No auth/persistence code changed | — |
 | K06–K09 | Jobs, DB, Docker, readiness | BLOCKED | Commands in LOCAL-INTEGRATION | — |

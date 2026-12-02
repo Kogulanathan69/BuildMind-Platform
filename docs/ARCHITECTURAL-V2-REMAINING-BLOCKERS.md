@@ -10,7 +10,7 @@
 | Target area / per-slot adjacency / additional spaces (B02–B05) | Needs `.NET PlanningServices.BuildRoomProgram/BuildAdjacency` and the requirements contract | Engine supports sizing ranges; .NET still sends min dims, first-room-of-type adjacency, and skips unknown additional spaces | C# change + tests on WSL |
 | Persisted PDF report (H via .NET) | .NET `PreliminaryPdfRenderer` unchanged | Drawing sheets are generated in the browser from the authorised plan revision and downloaded; the existing evidence report flow is unchanged | Port `drawing-export.ts` layout into the .NET renderer or call it server-side |
 | Road edge / north / parking (E01–E04) | No reliable road-edge or orientation input in the generation contract | Site plan states that road edge and north are not established | Pass confirmed `land_edge_roles` into generation |
-| Elevations, sections, roof, 3D (I03–I09) | Time | Not implemented | See demo guide "next slices" |
+| 3D scope | Product decision | CLAUDE.md says '2D MVP only; no cost/3D'; 3D was added on the 2026-12-02 directive | Team Captain confirms the scope change |
 | Regulatory compliance, STEP 8B / G06, RAG corpus | Approval + professional review | Compliance shown as NOT ESTABLISHED everywhere | Team Captain authorization, reviewed UDA/council rules |
 | Professional architect / engineer approval | Professional | All outputs say "Preliminary concept — not for construction" | Qualified review |
 | Google Maps | On hold | Mapbox unchanged | — |

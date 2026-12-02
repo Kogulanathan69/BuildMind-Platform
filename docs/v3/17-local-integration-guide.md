@@ -11,31 +11,55 @@ git clone /path/BuildMind-V3-frontend.bundle -b feature/regulation-driven-archit
 
 ## 1. Compile and test .NET (Gate A for C#)
 ```bash
+set -euo pipefail
 cd ~/bm-v3/backend
+dotnet tool restore                                   # dotnet-ef 10.0.12 from dotnet-tools.json
 dotnet restore BuildMind.sln
-dotnet build BuildMind.sln -c Debug 2>&1 | tee build-debug.log
+dotnet build BuildMind.sln -c Debug   2>&1 | tee build-debug.log
 dotnet build BuildMind.sln -c Release 2>&1 | tee build-release.log
-dotnet test BuildMind.sln --logger "trx;LogFileName=v3.trx" 2>&1 | tee test.log
-dotnet test tests/BuildMind.Application.UnitTests --filter SiteContextV3MapperTests
-dotnet test tests/BuildMind.Infrastructure.Tests --filter ApprovedRuleVersionStoreTests
+dotnet test tests/BuildMind.Application.UnitTests   --filter SiteContextV3MapperTests
+dotnet test tests/BuildMind.Infrastructure.Tests    --filter ApprovedRuleVersionStoreTests
+# Full suite after step 2 (migration registry tests expect the new migration to exist):
 ```
-Expected until step 2: migration-registry tests may report the model change; that is the pending migration, not a regression.
+`set -o pipefail` makes a failing `dotnet build` fail the `| tee` pipeline.
 
-## 2. Disposable MySQL 8.4 and migration generation
+## 2. Disposable MySQL 8.4, migration generation, apply, rollback check
+Never point these commands at the existing V2 database.
 ```bash
+set -euo pipefail
+cd ~/bm-v3/backend
 docker run -d --name bm-v3-db -e MYSQL_ROOT_PASSWORD=disposable-root -e MYSQL_DATABASE=buildmind_v3 \
-  -e MYSQL_USER=bm -e MYSQL_PASSWORD=disposable-bm -p 33079:3306 mysql:8.4
-export ConnectionStrings__BuildMind="Server=127.0.0.1;Port=33079;Database=buildmind_v3;User=bm;Password=disposable-bm;SslMode=Required"
-dotnet tool restore
-dotnet ef database update -p src/BuildMind.Infrastructure -s src/BuildMind.API            # existing 26 migrations
+  -e MYSQL_USER=bm -e MYSQL_PASSWORD=disposable-bm -p 127.0.0.1:33079:3306 mysql:8.4
+# wait for readiness (fails after ~120 s)
+for i in $(seq 1 60); do
+  docker exec bm-v3-db mysqladmin ping -h 127.0.0.1 -ubm -pdisposable-bm --silent && break
+  [ "$i" = 60 ] && { echo "MySQL not ready" >&2; exit 1; }; sleep 2
+done
+# design-time EF factory reads this variable (BuildMindDesignTimeDbContextFactory.ConnectionVariable)
+export BUILDMIND_MIGRATIONS_CONNECTION="Server=127.0.0.1;Port=33079;Database=buildmind_v3;User ID=bm;Password=disposable-bm"
+# Generate FIRST: EF refuses `database update` while the model has pending changes.
 dotnet ef migrations add AddApprovedRuleVersionsV3 -p src/BuildMind.Infrastructure -s src/BuildMind.API
-# review Up/Down against docs/v3/13-database-migrations.md (two additive tables only), add the two registry entries, then:
+git diff --stat -- src/BuildMind.Infrastructure/Persistence/Migrations
+# Review: only two CreateTable calls (regulation_rule_versions, regulation_rule_publication_events) and their indexes/FKs
+# (doc 13). Add the two registry entries (doc 13). Then apply all migrations to the empty disposable DB:
 dotnet ef database update -p src/BuildMind.Infrastructure -s src/BuildMind.API
 dotnet ef database update AddDurableJobsMustChangePasswordAndEntitlements -p src/BuildMind.Infrastructure -s src/BuildMind.API  # rollback check
 dotnet ef database update -p src/BuildMind.Infrastructure -s src/BuildMind.API
-git add src/BuildMind.Infrastructure/Persistence/Migrations tests && git commit -m "feat(db): approved rule versions v3 migration"
+dotnet test BuildMind.sln --logger "trx;LogFileName=v3.trx" 2>&1 | tee test.log
+git add src/BuildMind.Infrastructure/Persistence/Migrations tests
+git commit -m "feat(db): approved rule versions v3 migration"
 ```
-(Use the project's real configuration key for the connection string if it differs; see `docs/captain-development/DATABASE-SETUP.md`.)
+If `DatabaseOptions.ValidateConnectionString` rejects the string (for example it requires TLS settings for non-loopback hosts),
+follow its message. The host is loopback here.
+
+### Running the API against the disposable DB
+```bash
+export Database__Enabled=true
+export ConnectionStrings__BuildMind="$BUILDMIND_MIGRATIONS_CONNECTION"
+export BuildMind__V3__GenerationEngine=v3 BuildMind__V3__JurisdictionId=SYNTH-AUTHORITY-1
+dotnet run --project src/BuildMind.API
+```
+Rollback to V2: `export BuildMind__V3__GenerationEngine=v2` and restart.
 
 ## 3. Python secret (permanent fix) and services
 ```bash
@@ -45,8 +69,7 @@ cd python-services && python -m pytest -q && cd ../rag-service && python -m pyte
 ```
 
 ## 4. Live synthetic V3 generation (labelled synthetic evidence only)
-1. Start the API with `BuildMind__V3__GenerationEngine=v3` and `BuildMind__V3__JurisdictionId=SYNTH-AUTHORITY-1`
-   (`RealRuleActivationAuthorised` stays false).
+1. Start the API as in step 2 "Running the API" (`RealRuleActivationAuthorised` stays false).
 2. Register the synthetic rules from `python-services/tests/v3/fixtures.py` (`synthetic: true`, document `SYNTHETIC-FIXTURE`)
    through `ApprovedRuleVersionStore.RegisterAsync` and publish them with `SetPublicationAsync` (admin endpoint pending; use a
    one-off integration test or the debugger).

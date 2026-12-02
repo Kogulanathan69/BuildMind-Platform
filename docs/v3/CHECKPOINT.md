@@ -1,5 +1,24 @@
 # V3 Development Checkpoint
 
+**Updated:** 2026-12-03 (session 3, interim — see the final section when present)
+
+## Session 3 progress (backend `feature/regulation-driven-architectural-v3`)
+| Commit | Scope |
+| --- | --- |
+| `7b7e903`, `4ba19c6` | WP01/02/03: requirements bm-requirements/3.0, linear/L/courtyard/U strategies, stairs, quality V3, bm-geometry/3.1 |
+| `33a526b` | WP04: furniture/fixtures + independent clearance validation |
+| `3f3c152` | WP06/07/08: server-side drawing engine (A1/A3 PDF with embedded Noto fonts, DXF, SVG), `/internal/v3/drawings/render` |
+| `467f09e` | WP09/10: `/internal/v3/plans/edit`, `/internal/v3/plans/refine` |
+
+Tests (executed this session): python-services 1567 passed, 2 failed (OCR sandbox root guard, run as root).
+.NET: SDK 10.0.115 present; NuGet blocked (403). Domain + Application compile offline via an out-of-tree harness
+(FrameworkReference Microsoft.AspNetCore.App): 0 errors, 0 warnings. Infrastructure/API/tests: BLOCKED (NuGet).
+
+Next: .NET artifact storage + V3 endpoints (edit/refine/drawings), Angular integration, docs, delivery package.
+
+---
+
+
 **Updated:** 2026-12-02 (continuation 2)
 
 ## Repositories (local commits only; nothing pushed; remotes removed)

@@ -30,8 +30,10 @@ def check_land_program_applicability(
     if constraints.maxFloors is not None and floor_count > constraints.maxFloors:
         blocking.append("FLOOR_COUNT_EXCEEDED")
 
-    if constraints.maxBuildingHeightM is not None:
-        storey_h = constraints.assumedFloorHeightM or 3.0
+    # Height is compared only with a supplied floor height: no default storey height is ever assumed
+    # (V3 directive: no invented legal values). Without it, resolve_constraint_gaps reports review.
+    if constraints.maxBuildingHeightM is not None and constraints.assumedFloorHeightM is not None:
+        storey_h = constraints.assumedFloorHeightM
         if floor_count * storey_h - constraints.maxBuildingHeightM > AREA_TOLERANCE_M2:
             blocking.append("BUILDING_HEIGHT_EXCEEDED")
 

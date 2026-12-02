@@ -7,13 +7,19 @@ namespace BuildMind.API.Composition;
 /// drawing service and stores verified files; purges expired artifacts. Errors are logged with the job's correlation id
 /// only (no payloads, paths or secrets). STATUS: IMPLEMENTED_UNVERIFIED (not compiled in the session environment).
 /// </summary>
-public sealed class ArtifactJobHostedService(IServiceScopeFactory scopes, ILogger<ArtifactJobHostedService> logger) : BackgroundService
+public sealed class ArtifactJobHostedService(IServiceScopeFactory scopes, IConfiguration configuration, ILogger<ArtifactJobHostedService> logger)
+    : BackgroundService
 {
     private static readonly TimeSpan Idle = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan PurgeEvery = TimeSpan.FromHours(1);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (string.IsNullOrWhiteSpace(configuration[ArtifactOptions.Section + ":StorageRoot"]))
+        {
+            logger.LogWarning("Server-side artifacts are disabled: {Key} is not configured", ArtifactOptions.Section + ":StorageRoot");
+            return; // jobs stay QUEUED and are reported as such; nothing is faked
+        }
         var lastPurge = DateTime.MinValue;
         while (!stoppingToken.IsCancellationRequested)
         {

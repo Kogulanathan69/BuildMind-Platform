@@ -86,6 +86,12 @@ public static class CaptainLocalIntegration
         // V3 plans, edits, refinement and server-side artifacts (WP09-WP13); STATUS: IMPLEMENTED_UNVERIFIED.
         services.AddSingleton<IApiEndpointModule, BuildMind.API.Endpoints.V3.PlanV3EndpointModule>();
         services.AddHostedService<ArtifactJobHostedService>();
+        // V3 AI refinement: the existing authorized OpenAI-compatible client and keys; inactive unless
+        // CaptainIntegration:AiEdit:BaseUrl is configured (the rule interpreter is then the labelled fallback).
+        services.AddScoped<BuildMind.Application.Features.V3.IV3AiProposalProvider>(provider =>
+            new BuildMind.Infrastructure.CaptainIntegration.V3.OpenAiCompatibleV3ProposalProvider(
+                provider.GetRequiredService<IHttpClientFactory>().CreateClient(OpenAiCompatibleEditProposalPort.ClientName),
+                provider.GetRequiredService<IConfiguration>()));
         // Evidence modes: none / synthetic-fixture (policy) / rag-constraints (existing M7 contract, fail closed).
         services.AddSingleton<PolicyRegulatoryEvidenceProvider>();
         services.AddScoped<IRegulatoryEvidenceProvider, RagRegulatoryEvidenceProvider>();

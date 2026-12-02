@@ -91,11 +91,12 @@ public sealed class PlanV3EndpointModule : IApiEndpointModule
     }
 
     private static async Task<IResult> Refine(Guid projectId, Guid planId, [FromBody] RefineBody body, [FromServices] ICurrentUser user,
-        [FromServices] V3PlanEditingService service, CancellationToken ct)
+        [FromServices] V3AiRefinementService service, CancellationToken ct)
     {
         if (User(user) is not Guid id) return Results.Unauthorized();
+        // AI provider first when configured; the labelled rule interpreter is the fallback (response says which ran).
         return Map(await service.RefineAsync(id, projectId, planId, body.ExpectedRevision, body.Request ?? "", body.Requirements,
-            body.SlotOfSpace, ct), r => r.Raw);
+            body.SlotOfSpace, ct), r => r);
     }
 
     private static async Task<IResult> Confirm(Guid projectId, Guid planId, string proposalId, [FromServices] ICurrentUser user,

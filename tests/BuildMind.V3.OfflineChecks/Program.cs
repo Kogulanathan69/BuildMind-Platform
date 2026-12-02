@@ -228,6 +228,58 @@ checks.Add(("requirements revisions: ownership, schema, conflicts recorded, conc
     Assert((await svc.SaveAsync(owner, project, 1, req, rooms, 1, default)).Value!.Revision == 2);
 }));
 
+
+const string GEO = "{\"floors\":[{\"level\":0,\"spaces\":[{\"id\":\"k1\",\"name\":\"Kitchen\",\"type\":\"kitchen\",\"category\":\"ROOM\",\"polygon\":[{\"x\":0,\"y\":0},{\"x\":3,\"y\":0},{\"x\":3,\"y\":4},{\"x\":0,\"y\":4}]}],\"openings\":[{\"id\":\"d1\",\"kind\":\"door\",\"typeMark\":\"D1\",\"widthM\":0.9,\"offsetM\":0.2}]}],\"stairs\":[]}";
+
+(V3AiRefinementService Svc, Revisions Rev, FakeCompute Py, Proposals Prop, V3PlanEditingService Edit) Ai(IV3AiProposalProvider? provider)
+{
+    var rev = new Revisions();
+    rev.Items.Add(new V3PlanRevision(Guid.NewGuid(), owner, project, plan, 1, H1, null, GEO, "GENERATED", null, DateTime.UtcNow));
+    var py = new FakeCompute
+    {
+        Refine = J("{\"status\":\"PROPOSED\",\"interpreter\":\"bm-refine-rules/1\",\"languageModelUsed\":false,\"proposals\":[]}"),
+    };
+    var prop = new Proposals();
+    var edit = new V3PlanEditingService(rev, py, prop, TimeProvider.System);
+    return (new V3AiRefinementService(rev, py, prop, edit, TimeProvider.System, provider), rev, py, prop, edit);
+}
+
+checks.Add(("AI: valid bounded proposal is validated, stored and confirmable by hash", async () =>
+{
+    var provider = new FakeAi(new V3AiProviderResult(V3AiStatus.Proposed, [new V3AiOperation("RESIZE_ROOM", "R1", "E", 0.3, null, null)], "Kitchen larger", null));
+    var (svc, rev, py, prop, edit) = Ai(provider);
+    string? sentOps = null;
+    py.Edit = (_, b) => new V3EditComputeResult("ACCEPTED", [], [], ["Resized Kitchen"], "{}", H2, b, 2, null);
+    py.OnEdit = ops => sentOps = string.Join(",", ops.Select(o => o.GetRawText()));
+    var r = await svc.RefineAsync(owner, project, plan, 1, "make the kitchen bigger", null, null, default);
+    Assert(r.Status == V3Status.Ok && r.Value!["languageModelUsed"]!.GetValue<bool>() && !r.Value["fallback"]!.GetValue<bool>());
+    Assert(sentOps!.Contains("\"spaceId\":\"k1\"") && sentOps.Contains("\"deltaM\":0.3"));
+    Assert(prop.Items.Single().Interpreter == "ai:fake" && rev.Items.Count == 1);
+    var ok = await edit.ConfirmAsync(owner, project, plan, prop.Items.Single().ProposalId, default);
+    Assert(ok.Status == V3Status.Ok && rev.Items.Count == 2);
+}));
+checks.Add(("AI: not configured uses the labelled rule fallback", async () =>
+{
+    var (svc, _, _, _, _) = Ai(null);
+    var r = await svc.RefineAsync(owner, project, plan, 1, "make the kitchen bigger", null, null, default);
+    Assert(r.Value!["fallback"]!.GetValue<bool>() && r.Value["fallbackReason"]!.GetValue<string>() == "AI_PROVIDER_NOT_CONFIGURED");
+    Assert(!r.Value["languageModelUsed"]!.GetValue<bool>());
+}));
+checks.Add(("AI: provider failure, out-of-bounds and invalid proposals fall back without storing", async () =>
+{
+    var (svc1, _, _, p1, _) = Ai(new FakeAi(null));
+    Assert((await svc1.RefineAsync(owner, project, plan, 1, "x larger", null, null, default)).Value!["fallbackReason"]!.GetValue<string>() == "AI_PROVIDER_UNAVAILABLE");
+    var (svc2, _, py2, p2, _) = Ai(new FakeAi(new V3AiProviderResult(V3AiStatus.Proposed, [new V3AiOperation("RESIZE_ROOM", "R1", "E", 9.0, null, null)], null, null)));
+    Assert((await svc2.RefineAsync(owner, project, plan, 1, "x larger", null, null, default)).Value!["fallbackReason"]!.GetValue<string>() == "AI_OPERATION_OUT_OF_BOUNDS");
+    var (svc3, _, _, _, _) = Ai(new FakeAi(new V3AiProviderResult(V3AiStatus.Proposed, [new V3AiOperation("RESIZE_ROOM", "R99", "E", 0.3, null, null)], null, null)));
+    Assert((await svc3.RefineAsync(owner, project, plan, 1, "x larger", null, null, default)).Value!["fallbackReason"]!.GetValue<string>() == "AI_UNKNOWN_REFERENCE");
+    var (svc4, _, py4, p4, _) = Ai(new FakeAi(new V3AiProviderResult(V3AiStatus.Proposed, [new V3AiOperation("RESIZE_ROOM", "R1", "N", 0.5, null, null)], null, null)));
+    py4.Edit = (_, _) => new V3EditComputeResult("REJECTED", [new("CORRIDOR_TOO_NARROW", null, null)], [], [], null, null, null, null, null);
+    var r4 = await svc4.RefineAsync(owner, project, plan, 1, "x larger", null, null, default);
+    Assert(r4.Value!["fallbackReason"]!.GetValue<string>() == "AI_PROPOSAL_FAILED_VALIDATION:CORRIDOR_TOO_NARROW" && p4.Items.Count == 0);
+    Assert(p1.Items.Count == 0 && p2.Items.Count == 0 && py2.Calls == 1); // only the fallback interpreter ran; no edit call
+}));
+
 foreach (var (name, run) in checks)
 {
     try
@@ -274,8 +326,9 @@ sealed class FakeCompute : IV3ComputePort
     public JsonElement Refine;
     public Func<RenderResult>? Render;
     public JsonElement Check;
+    public Action<IReadOnlyList<JsonElement>>? OnEdit;
     public Task<V3EditComputeResult> EditAsync(string g, string h, IReadOnlyList<JsonElement> ops, JsonElement? r, IReadOnlyDictionary<string, string>? s, CancellationToken c)
-    { Calls++; return Task.FromResult(Edit!(g, h)); }
+    { Calls++; OnEdit?.Invoke(ops); return Task.FromResult(Edit!(g, h)); }
     public Task<JsonElement> RefineAsync(string g, string h, string t, JsonElement? r, IReadOnlyDictionary<string, string>? s, CancellationToken c)
     { Calls++; return Task.FromResult(Refine); }
     public Task<RenderResult> RenderAsync(string g, string n, DateOnly d, IReadOnlyList<string> k, JsonElement? e, CancellationToken c)
@@ -368,4 +421,12 @@ sealed class ReqStore : IRequirementsV3Store
 sealed class Owns(Guid owner, Guid project) : IV3ProjectOwnership
 {
     public Task<bool> OwnsAsync(Guid o, Guid p, CancellationToken c) => Task.FromResult(o == owner && p == project);
+}
+
+sealed class FakeAi(V3AiProviderResult? result) : IV3AiProposalProvider
+{
+    public string Name => "fake";
+    public bool IsConfigured => true;
+    public Task<V3AiProviderResult> ProposeAsync(V3AiPlanSummary plan, string instruction, CancellationToken c) =>
+        result is null ? throw new HttpRequestException("down") : Task.FromResult(result);
 }

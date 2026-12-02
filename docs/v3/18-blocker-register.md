@@ -13,3 +13,5 @@
 | BL-09 | OCR sandbox refuses root (cloud container runs as root) | Environment (by design) | 2 failures as root; 11/11 pass as non-root user | — (not a defect) |
 | BL-10 | Legal values for setbacks, coverage, FAR, height, parking, room minima are unknown | Regulatory data | Envelope/validation return REVIEW_REQUIRED / INSUFFICIENT_EVIDENCE without approved rules; no defaults are invented | BL-03 |
 | BL-11 | Floor heights, slab thickness, sill/head heights are design inputs, not legal values | Design data | Drawn as labelled concept defaults until the customer/architect supplies values | Requirements V3 (M09) inputs |
+| BL-12 | No .NET store for approved `bm-rule/3.0` rules | Implementation (M24) | V3 generation is not switched on in the .NET orchestrator (it would return NEEDS_REVIEW for every project). The V2 path stays live | Rule-version tables + repository + a synthetic-fixture seeding path for local acceptance |
+| BL-13 | Fonts not embedded in PDF | Implementation (M21/G14) | Viewers substituting Helvetica may not render "²" | Embed a font subset |

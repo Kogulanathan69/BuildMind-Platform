@@ -20,3 +20,14 @@ Only executed results are recorded. Environment: cloud workspace, Python 3.13.18
 | `pytest tests/v3` | 28 passed |
 | rag-service | unchanged code |
 | Frontend | unchanged code |
+
+## 2026-12-02, after Phase B3/C1/D1 slice (backend 883d767+, frontend 9f40945)
+| Suite | Result |
+| --- | --- |
+| python-services `pytest -q` (root) | **1482 passed**, 2 failed (OCR root guard; 11/11 pass non-root earlier). Delta vs B2: +23 tests |
+| `pytest tests/v3` | 53 passed |
+| Angular `npm run verify` | typecheck, lint, format, tokens, contrast, **936/936 tests (89 files)**, build, build:mock: EXIT 0 |
+| DXF (V3 sample) via `ezdxf.recover.readfile` | 0 errors, 0 fixes, `$INSUNITS`=6; POLYLINE 103, LINE 138, ARC 12, CIRCLE 5, TEXT 29 |
+| SVG (V3 sample) via `xml.etree` | parses, 159 elements |
+| PDF (V3 sample) `pdfinfo`/`pdftotext` | 8 A3 pages; "m²", marks, mm dims present in the text layer; visual inspection done (site, plan, elevations, sections, schedules) |
+| .NET (`1207ad8` C# + test) | NOT RUN (BL-01): run `dotnet test tests/BuildMind.Application.UnitTests --filter SiteContextV3MapperTests` on WSL |

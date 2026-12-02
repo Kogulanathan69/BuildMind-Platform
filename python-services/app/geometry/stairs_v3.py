@@ -82,18 +82,37 @@ class _Frame:
         return [self.world(u0, v0), self.world(u1, v0), self.world(u1, v1), self.world(u0, v1)]
 
 
-def _fit(frame: _Frame, n: int, d: dict):
+def _fit(frame: _Frame, n: int, d: dict, preferred: str | None = None):
+    if preferred:
+        order = [preferred] + [t for t in ("STRAIGHT", "U_SHAPED", "L_SHAPED") if t != preferred]
+        for kind in order:
+            got = _fit(frame, n, d, None) if kind == "_" else _fit_one(frame, n, d, kind)
+            if got[0]:
+                return got
+        return None, 0.0
+    for kind in ("STRAIGHT", "U_SHAPED", "L_SHAPED"):
+        got = _fit_one(frame, n, d, kind)
+        if got[0]:
+            return got
+    return None, 0.0
+
+
+def _fit_one(frame: _Frame, n: int, d: dict, kind: str):
     g, a = d["goingM"], d["approachM"]
-    # STRAIGHT
-    width = min(frame.short, d["maxWidthM"])
-    if width >= d["minWidthM"] and a + (n - 1) * g + d["minWidthM"] <= frame.long + 1e-9:
-        return "STRAIGHT", width
-    # U: two flights side by side, half landing at the far end
-    w = min((frame.short - d["wellGapM"]) / 2, d["maxWidthM"])
-    n1 = ceil(n / 2)
-    if w >= d["minWidthM"] and a + (n1 - 1) * g + w <= frame.long + 1e-9:
-        return "U_SHAPED", w
-    # L: first flight along u, quarter landing in the far corner, second flight across
+    if kind == "STRAIGHT":
+        width = min(frame.short, d["maxWidthM"])
+        ok = width >= d["minWidthM"] and a + (n - 1) * g + d["minWidthM"] <= frame.long + 1e-9
+        return ("STRAIGHT", width) if ok else (None, 0.0)
+    if kind == "U_SHAPED":
+        w = min((frame.short - d["wellGapM"]) / 2, d["maxWidthM"])
+        n1 = ceil(n / 2)
+        ok = w >= d["minWidthM"] and a + (n1 - 1) * g + w <= frame.long + 1e-9
+        return ("U_SHAPED", w) if ok else (None, 0.0)
+    return _fit_l(frame, n, d)
+
+
+def _fit_l(frame: _Frame, n: int, d: dict):
+    g, a = d["goingM"], d["approachM"]
     w = min(frame.short, d["maxWidthM"]) if frame.short < 2 * d["minWidthM"] else d["minWidthM"]
     for n1 in range(n - 2, 1, -1):
         n2 = n - n1
@@ -102,7 +121,7 @@ def _fit(frame: _Frame, n: int, d: dict):
     return None, 0.0
 
 
-def derive_stairs(floors, levels, floor_to_floor: float, f2f_source: str):
+def derive_stairs(floors, levels, floor_to_floor: float, f2f_source: str, preferences: dict[str, str] | None = None):
     """Return (stairs, stair opening voids, warnings) for bm-geometry/3.1."""
     from app.geometry.contract_v3 import Pt, Stair, StairFlight, StairLanding, Void, _r
 
@@ -126,7 +145,7 @@ def derive_stairs(floors, levels, floor_to_floor: float, f2f_source: str):
             frame = _Frame(rect, _door_point(low, lower, walls))
             n = ceil(round(floor_to_floor / d["maxRiserM"], 6))
             r = floor_to_floor / n
-            kind, w = _fit(frame, n, d)
+            kind, w = _fit(frame, n, d, (preferences or {}).get(low.id))
             if kind is None:
                 warnings.append("STAIR_GEOMETRY_NOT_FITTED")
                 continue

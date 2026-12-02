@@ -364,6 +364,8 @@ def upgrade_v01(
     courtyards: list | None = None,
     footprint: str = "UNKNOWN",
     furniture_set: str = "v1",
+    furniture_override: list[dict] | None = None,
+    stair_preferences: dict[str, str] | None = None,
 ) -> GeometryV3:
     """Build the V3 document from a 0.1-draft PlanGeometry dict. Pure and deterministic."""
     from app.architecture.furniture import furnish
@@ -447,7 +449,11 @@ def upgrade_v01(
         # ---- furniture (axis-aligned rooms only; others are reported, never guessed)
         furniture: list[Furniture] = []
         interior_half = min((w["thickness"] for w in floor["walls"]), default=0.115) / 2
-        for room in floor["rooms"]:
+        room_ids = {r["id"] for r in floor["rooms"]}
+        if furniture_override is not None:
+            furniture = [Furniture(**{k: (_r(v) if isinstance(v, float) else v) for k, v in it.items()})
+                         for it in furniture_override if it["spaceId"] in room_ids]
+        for room in ([] if furniture_override is not None else floor["rooms"]):
             rect = _rect_of(room["polygon"])
             if rect is None:
                 if room["type"] not in CIRCULATION_TYPES:
@@ -547,7 +553,7 @@ def upgrade_v01(
         poly = Polygon(ring)
         voids.append(Void(id=f"court-{i + 1}", kind="COURTYARD", level=0,
                           polygon=[Pt(x=_r(x), y=_r(y)) for x, y in list(poly.exterior.coords)[:-1]], areaM2=_r(poly.area)))
-    stairs, stair_voids, stair_warnings = derive_stairs(out_floors, levels, f2f, f2f_src)
+    stairs, stair_voids, stair_warnings = derive_stairs(out_floors, levels, f2f, f2f_src, stair_preferences)
     voids += stair_voids
     warnings += stair_warnings
     if stairs:

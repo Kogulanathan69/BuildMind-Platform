@@ -367,6 +367,7 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
         alternatives.append({"alternativeId": alt["alternativeId"], "planId": alt["geometry"]["planId"],
                              "strategy": concept.strategy, "footprint": concept.footprint,
                              "courtyards": [[{"x": x, "y": y} for x, y in ring] for ring in concept.courtyards],
+                             "slotOfSpace": dict(sorted(concept.slot_of_room.items())),
                              **{k: v for k, v in extras.items() if k != "unmetMandatory"},
                              "geometryV3": geometry_v3})
     document["v3"] = {"engine": V3_ENGINE, "requirementsConflicts": conflicts, "alternatives": alternatives,

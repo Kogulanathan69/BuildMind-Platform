@@ -204,6 +204,18 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
         except (KeyError, TypeError, ValueError):
             raise _Rejected(422, "VALIDATION_FAILED") from None
 
+    @application.post("/internal/v3/plans/edit")
+    async def plan_edit_v3(request: Request):
+        from app.editing.v3 import EditRequestV3, edit
+
+        return await run_in_threadpool(edit, await body(request, EditRequestV3))
+
+    @application.post("/internal/v3/plans/refine")
+    async def plan_refine_v3(request: Request):
+        from app.editing.refinement import RefinementRequestV3, refine
+
+        return await run_in_threadpool(refine, await body(request, RefinementRequestV3))
+
     @application.post("/internal/v1/plans/validate")
     async def plan_validate(request: Request):
         return validate_plan(await body(request, PlanValidationRequest))

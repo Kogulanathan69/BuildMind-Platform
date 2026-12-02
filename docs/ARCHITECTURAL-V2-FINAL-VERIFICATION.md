@@ -70,7 +70,7 @@ BE = `python-services/app/architecture/*`, FE = `src/app/shared/plan/*`, `src/ap
 | F11–F12 | Select / confirm | IMPLEMENTED AND VERIFIED (mock) | Existing flow + tests | Live not run |
 | F13 | Reports page | IMPLEMENTED AND VERIFIED (mock, unchanged) | — | — |
 | G01–G03 | Editing new geometry, move/resize | IMPLEMENTED AND VERIFIED (Python) | edit-preview with `adjustAdjacent`; invalid moves rejected | UI uses existing neighbour policy control |
-| G04 | Wall re-normalisation after edits | NOT IMPLEMENTED | — | Split segments not re-merged |
+| G04–G07 | Re-normalise walls, re-attach openings, re-check overlap/access after edits | IMPLEMENTED AND VERIFIED (Python) | `architecture/normalize.py`, `internal/plan_edit.py`, 2 new tests + updated edit test | Furniture/areas recomputed on the client from the candidate |
 | G05–G08 | Openings/furniture/circulation/area after edit | PARTIAL | Frontend recomputes drawing, furniture and areas from the server candidate | Server does not re-run the architectural gate on edits |
 | G09–G11 | Hashes, save/confirm, AI edits | IMPLEMENTED BUT UNVERIFIED | Unchanged server flows | Live not run |
 | H01–H09 | Title block, site, floor sheets, stairs, area/room/door/window schedules | IMPLEMENTED AND VERIFIED | `drawing-export.ts`, `pdf-writer.ts`, 9 + 2 tests, rendered with poppler | Browser-generated download, not stored by the server |

@@ -68,6 +68,8 @@ public static class CaptainLocalIntegration
         services.AddScoped<IRequirementsApplicationService>(sp => ActivatorUtilities.CreateInstance<RequirementsApplicationService>(
             sp, sp.GetRequiredService<IProjectAuthorizationPort>()));
         services.AddScoped<IRequirementsSectionApplicationService, RequirementsSectionApplicationService>();
+        services.AddScoped<RequirementsCatalogueReadService>();
+        services.AddSingleton<IApiEndpointModule, RequirementsCatalogueEndpointModule>();
         services.AddSingleton<IApiEndpointModule, RequirementsEndpointModule>();
         services.AddSingleton<IApiEndpointModule, RequirementsSectionsEndpointModule>();
 

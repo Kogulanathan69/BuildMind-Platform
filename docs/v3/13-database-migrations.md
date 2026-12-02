@@ -1,0 +1,34 @@
+# 13 — Database and Migrations (V3)
+
+## Status: model changed, migration NOT generated (must be done on WSL)
+Commit `8b6e9ad` adds two EF entities (namespace `Persistence.Configurations.RegulationV3`). The EF migration and model snapshot
+were **not hand-written**: the snapshot must be produced by the EF tool, and a forged snapshot can block every future migration.
+Until this step runs, `dotnet ef database update` reports pending model changes. The application does not migrate at startup.
+
+### Procedure (WSL, against a disposable or backed-up database: no destructive operation)
+```bash
+dotnet ef migrations add AddApprovedRuleVersionsV3 -p src/BuildMind.Infrastructure -s src/BuildMind.API
+# review the generated Up/Down against the expected schema below, then:
+dotnet ef migrations script <previous> AddApprovedRuleVersionsV3 -p src/BuildMind.Infrastructure -s src/BuildMind.API -o v3-rules.sql
+dotnet ef database update -p src/BuildMind.Infrastructure -s src/BuildMind.API
+```
+Add the new migration to both registries (expected-set tests):
+- `tests/BuildMind.Infrastructure.Tests/Persistence/PersistenceRegistrationTests.cs`:
+  `("<timestamp>_AddApprovedRuleVersionsV3", ["regulation_rule_publication_events", "regulation_rule_versions"], ["fk_regulation_rule_publication_events_rule_versions", "fk_regulation_rule_versions_users_created_by"])`
+- `tests/BuildMind.Persistence.IntegrationTests/BuildMindMigrationTests.cs`: same, with `=RESTRICT` suffixes on both FKs.
+
+### Expected schema (additive only; existing tables untouched)
+`regulation_rule_versions`: `id char(36)` PK · `rule_id varchar(100)` · `version int` · `category varchar(48)` · `payload_json mediumtext` ·
+`payload_sha256 varchar(71)` · `synthetic tinyint(1)` · `publication varchar(16)` · `effective_from date` · `effective_to date null` ·
+`reviewer_id varchar(120)` · `reviewed_on date` · `created_by char(36)` FK→`users(id)` RESTRICT · `created_at_utc datetime(6)` ·
+`row_version bigint` (concurrency token) · unique `(rule_id, version)` · index `publication`.
+`regulation_rule_publication_events`: `id char(36)` PK · `rule_version_id char(36)` FK→`regulation_rule_versions(id)` RESTRICT · `action varchar(16)` ·
+`actor char(36)` · `at_utc datetime(6)` · `note varchar(500) null` · index `rule_version_id`.
+
+### Rollback
+`dotnet ef database update AddDurableJobsMustChangePasswordAndEntitlements` (drops only the two new tables), then `git revert 8b6e9ad`.
+Runtime rollback without schema change: `BuildMind:V3:GenerationEngine=v2` (default).
+
+## Still pending (M24)
+Persistence of V3 geometry documents per revision (read-side upgrade route exists), land boundary provenance and north on
+`land_revisions`, validation reports and export artifacts.

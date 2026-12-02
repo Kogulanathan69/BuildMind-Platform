@@ -97,7 +97,8 @@ def _derive_metrics(geometry: CandidateGeometry) -> ComparisonMetrics:
         supported_area_m2=round(supported_area, 4),
         # Prototype: equals supported_area until gross-area deduction is available.
         total_floor_area_m2=round(supported_area, 4),
-        room_count=len(geometry.rooms),
+        # Generated circulation (hallways) is not a customer room; it stays in the area breakdown.
+        room_count=sum(1 for room in geometry.rooms if room.room_type not in ("hallway", "foyer", "circulation")),
         room_breakdown=room_breakdown,
         wall_count=len(geometry.walls),
         opening_count=len(geometry.openings),

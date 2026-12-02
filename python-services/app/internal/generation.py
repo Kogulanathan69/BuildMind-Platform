@@ -90,6 +90,17 @@ _MESSAGES = {
     "ROOM_WITHOUT_EXTERNAL_WINDOW": "A habitable room has no external wall long enough for a window.",
     "ACCESS_THROUGH_BEDROOM": "Some rooms are reached through a bedroom.",
     "CIRCULATION_IS_RESIDUAL_SPACE": "Circulation is the unoccupied space inside the envelope, closed by generated exterior walls.",
+    "ARCHITECTURAL_DESIGN_DEFAULTS": "Room sizes, corridor width and wall thicknesses are concept-design defaults, not statutory requirements.",
+    "CONCEPT_REQUIRES_PROFESSIONAL_REVIEW": "This is a preliminary architectural concept and needs review by a qualified professional.",
+    "ROOM_PROPORTION_ELONGATED": "A room is much longer than it is wide; review its proportions.",
+    "FURNITURE_LAYOUT_INCOMPLETE": "Some required furniture could not be placed with clearance in at least one room.",
+    "INSUFFICIENT_DIVERSITY": "Fewer than three acceptable and meaningfully different concepts could be produced; review the requirements.",
+    "BUILDABLE_AREA_INSUFFICIENT": "The requested home does not fit inside the buildable area of this land.",
+    "UNASSIGNED_ENCLOSED_SPACE": "The building would enclose space that belongs to no room or circulation.",
+    "NET_TO_GROSS_BELOW_CONCEPT_GATE": "Too little of the building would be usable room area.",
+    "CIRCULATION_SHARE_ABOVE_CONCEPT_GATE": "Corridors would take too much of the building area.",
+    "ENTRANCE_NOT_PLACEABLE": "No exterior wall can take an entrance door.",
+    "ROOM_NOT_CONNECTED_TO_CIRCULATION": "A room cannot be reached from the corridor.",
 }
 
 _D04_OUTCOME = {
@@ -578,7 +589,160 @@ def _run_extended_generation(run: ExtendedGenerationRunRequest) -> dict:
     return _failure(request, "NEEDS_REVIEW", "INSUFFICIENT_DIVERSITY")
 
 
+ARCH_ALGORITHM_VERSION = "bm-architectural-engine/2"
+ARCH_DIVERSITY_VERSION = "bm-topology-diversity/2"
+_ARCH_INFEASIBLE = {"BUILDABLE_AREA_INSUFFICIENT", "ROOM_PROGRAM_SIZE_UNSUPPORTED", "UPPER_FLOOR_LAYOUT_UNSATISFIABLE"}
+
+
+def _legacy_engine_requested() -> bool:
+    """Rollback switch: BM_GENERATION_ENGINE=legacy restores the captain-generation-adapter/1+d04 behaviour."""
+    import os
+    return os.environ.get("BM_GENERATION_ENGINE", "").strip().lower() == "legacy"
+
+
+def _run_architectural(run: Union[GenerationRunRequest, ExtendedGenerationRunRequest]) -> dict:
+    from app.architecture.assessment import plan_metrics
+    from app.architecture.engine import generate_concepts
+
+    request = run.input
+    evidence = request.regulatoryEvidence
+    if evidence.status != "REVIEWED":
+        return _failure(request, "NEEDS_REVIEW", "REGULATORY_EVIDENCE_" + evidence.status)
+    if not run.syntheticReviewedSetbacks:
+        return _failure(request, "NEEDS_REVIEW", "REVIEWED_SETBACK_SNAPSHOT_MISSING")
+    try:
+        parcel = validate_confirmed_parcel(
+            ConfirmedMetricParcel(projectId=request.projectId, landRevisionId=request.landRevisionId, land=request.land),
+            request.projectId, request.landRevisionId,
+        )
+        distances, _ = _setback_rules(evidence, len(parcel.edges))
+        buildable = build_footprint(parcel, distances).candidate
+    except ImportError:
+        return _failure(request, "UNAVAILABLE", "GENERATION_UNAVAILABLE")
+    except ParcelError as error:
+        code = str(error)
+        return _failure(request, "UNSUPPORTED" if code.endswith("_UNSUPPORTED") else "INFEASIBLE", code)
+    except FootprintError as error:
+        return _failure(request, "INFEASIBLE" if str(error) == "EMPTY_BUILDABLE_REGION" else "NEEDS_REVIEW", str(error))
+    except Exception:
+        return _failure(request, "NEEDS_REVIEW", "GENERATION_FAILED")
+    if buildable.is_empty or buildable.area <= 0:
+        return _failure(request, "INFEASIBLE", "EMPTY_BUILDABLE_REGION")
+
+    slots = list(request.roomProgram.rooms)
+    floor_count = getattr(request, "floorCount", 1)
+    if any(getattr(s, "floorLevel", 0) >= floor_count for s in slots):
+        return _failure(request, "INFEASIBLE", "UPPER_FLOOR_LAYOUT_UNSATISFIABLE")
+    if run.applicableConstraints is not None:
+        feas = evaluate_feasibility_constraints(
+            land_area_m2=float(parcel.polygon.area),
+            buildable_area_m2=float(buildable.area),
+            ground_required_m2=sum(s.dimensions.minWidthM * s.dimensions.minDepthM for s in slots if getattr(s, "floorLevel", 0) == 0),
+            total_required_m2=sum(s.dimensions.minWidthM * s.dimensions.minDepthM for s in slots),
+            floor_count=floor_count,
+            constraints=run.applicableConstraints,
+            parking_count=sum(1 for s in slots if s.roomType == "garage"),
+            room_min_areas_and_widths=[
+                (s.roomType, s.dimensions.minWidthM * s.dimensions.minDepthM, min(s.dimensions.minWidthM, s.dimensions.minDepthM))
+                for s in slots
+            ],
+        )
+        if feas.review_codes:
+            return _failure(request, "NEEDS_REVIEW", feas.review_codes[0])
+        if feas.blocking_codes:
+            return _failure(request, "INFEASIBLE", feas.blocking_codes[0])
+
+    revision = (request.projectId, request.landRevisionId, request.requirementsRevisionId)
+
+    def id_factory(strategy: str):
+        plan_id = _id(*revision, request.seed, ARCH_ALGORITHM_VERSION, strategy)
+        return lambda *parts: str(_id(plan_id, *parts))
+
+    result = generate_concepts(slots=slots, buildable=buildable, id_factory=id_factory)
+    if result.failure is not None:
+        outcome = "INFEASIBLE" if result.failure in _ARCH_INFEASIBLE else "NEEDS_REVIEW"
+        return _failure(request, outcome, result.failure)
+
+    validated_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    land_area = float(parcel.polygon.area)
+    alternatives = []
+    for concept in result.concepts:
+        plan_id = _id(*revision, request.seed, ARCH_ALGORITHM_VERSION, concept.strategy)
+        geometry = {
+            "schemaVersion": GEOMETRY_SCHEMA,
+            "projectId": str(request.projectId),
+            "planId": str(plan_id),
+            "landRevisionId": str(request.landRevisionId),
+            "requirementsRevisionId": str(request.requirementsRevisionId),
+            "coordinateSystem": request.land.coordinateSystem.model_dump(mode="json"),
+            "floors": concept.floors,
+        }
+        if run.applicableConstraints is not None:
+            comp = evaluate_plan_compliance(land_area_m2=land_area, floors=concept.floors, constraints=run.applicableConstraints)
+            if comp.review_codes:
+                return _failure(request, "NEEDS_REVIEW", comp.review_codes[0])
+            if comp.blocking_codes:
+                return _failure(request, "INFEASIBLE", comp.blocking_codes[0])
+        metrics = plan_metrics(geometry)
+        placed = sum(1 for f in concept.floors for r in f["rooms"] if r["type"] != "hallway")
+        geometry_hash = _canonical_hash(geometry)
+        warnings = [
+            _diagnostic("SYNTHETIC_REGULATORY_EVIDENCE", "WARNING"),
+            _diagnostic("OPENING_DIMENSIONS_DESIGN_PREFERENCE", "WARNING"),
+            _diagnostic("ARCHITECTURAL_DESIGN_DEFAULTS", "WARNING"),
+            _diagnostic("CONCEPT_REQUIRES_PROFESSIONAL_REVIEW", "WARNING"),
+            *[_diagnostic(code, "WARNING") for code in concept.warnings],
+        ]
+        alternatives.append({
+            "projectId": str(request.projectId),
+            "landRevisionId": str(request.landRevisionId),
+            "requirementsRevisionId": str(request.requirementsRevisionId),
+            "alternativeId": str(_id(plan_id, "alternative")),
+            "geometry": geometry,
+            "metrics": {
+                "floorAreaM2": round(metrics.grossFloorAreaM2, 2),
+                "footprintAreaM2": round(metrics.footprintM2, 2),
+                "roomCount": sum(len(f["rooms"]) for f in concept.floors),  # all spaces, incl. hallways
+            },
+            "validation": {
+                "projectId": str(request.projectId),
+                "landRevisionId": str(request.landRevisionId),
+                "requirementsRevisionId": str(request.requirementsRevisionId),
+                "validationId": str(_id(plan_id, "validation", geometry_hash)),
+                "candidateId": str(plan_id),
+                "geometryHash": geometry_hash,
+                "geometryValid": True,
+                "requirementsMatch": placed == len(slots),
+                "regulatoryEvidenceStatus": "REVIEWED",
+                "hasBlockingIssues": False,
+                "validatorVersion": "bm-architectural-validation/2",
+                "ruleSetVersion": request.regulatoryEvidence.ruleSetVersion,
+                "validatedAtUtc": validated_at,
+                "diagnostics": [d.model_dump(mode="json") for d in warnings],
+            },
+            "diversitySignature": {"version": ARCH_DIVERSITY_VERSION, "value": _canonical_hash(repr(concept.signature))[:40]},
+            "algorithmVersion": ARCH_ALGORITHM_VERSION,
+        })
+        if placed != len(slots):
+            return _failure(request, "NEEDS_REVIEW", "GENERATION_FAILED")
+    document = {
+        "schemaVersion": RESULT_SCHEMA,
+        "projectId": str(request.projectId),
+        "landRevisionId": str(request.landRevisionId),
+        "requirementsRevisionId": str(request.requirementsRevisionId),
+        "outcome": "SUCCESS",
+        "reasonCode": None,
+        "algorithmVersion": ARCH_ALGORITHM_VERSION,
+        "seed": request.seed,
+        "alternatives": alternatives,
+        "diagnostics": [_diagnostic("SYNTHETIC_REGULATORY_EVIDENCE", "WARNING").model_dump(mode="json")],
+    }
+    return GenerationResult.model_validate_json(json.dumps(document)).model_dump(mode="json")
+
+
 def run_generation(run: Union[GenerationRunRequest, ExtendedGenerationRunRequest]) -> dict:
+    if not _legacy_engine_requested():
+        return _run_architectural(run)
     if isinstance(run, ExtendedGenerationRunRequest):
         return _run_extended_generation(run)
     request = run.input

@@ -1,9 +1,46 @@
 # V3 Development Checkpoint
 
-**Updated:** 2026-12-03 (session 4 — Milestone E4 implementation checkpoint; integration gates still BLOCKED, scope NOT complete)
+**Updated:** 2026-12-03 (session 5 — Milestone E5 implementation checkpoint; integration gates still BLOCKED)
 
-This is **not** the final `BuildMind-Regulation-Driven-Architectural-V3` delivery: .NET Infrastructure/API compilation,
-official xUnit, EF migration, MySQL, Docker and the live journey have not been executed (no NuGet / DB / Docker here).
+Not the final `BuildMind-Regulation-Driven-Architectural-V3` delivery: .NET Infrastructure/API compilation, official
+xUnit, the EF migration, MySQL, Docker, the live V3 journey and Angular live integration have not been executed
+(NuGet 403 re-confirmed once this session; no database or Docker daemon here).
+
+## Repositories (local commits only; nothing pushed)
+| Repo | Branch | E4 | Session 5 head |
+| --- | --- | --- | --- |
+| backend | `feature/regulation-driven-architectural-v3` | `c26dacd` | `git log -1` |
+| frontend | `feature/regulation-driven-architectural-v3-ui` | `de56bf7` | `git log -1` |
+
+## Session 5 commits (backend)
+`151cc7f` multi-storey courtyard and U-shaped houses (WP04, WP05) · `67b6f68` one versioned generation response
+contract on every path (WP08/BL-18) · `c010207` authoritative room-slot identity end to end (WP09/BL-19) ·
+`88595d7` provider-independent GIS (WP01) · `3445710` regulatory document administration (WP02) · `6de7bdc` RAG
+infrastructure and the regulation assistant (WP03) · `53bca94` envelope layers and alternative comparison
+(WP06, WP07) · `082ffbd` the recorded generation outcome of every V3 run (WP08) · `0450e99` measured stage timings
+and benchmarks (WP11) · `8520c01` deterministic AI provider, time bound, before/after preview (WP17) ·
+`9cdf8f4` a package never ends on a nearly empty sheet (WP19) · `dac20b0` registers and verification report.
+Frontend: `658af06` GIS in the client (WP01) · `251ca4e` envelope viewer, alternative comparison, responsive
+evidence, structured rule form (WP06, WP07, WP10, WP12, WP13) · `cfa3185` UI fixes found in the screenshots.
+
+## Executed this session
+python-services 1651 passed + 2 OCR root-guard failures (11/11 as non-root) · rag-service 260 passed ·
+Angular `npm run verify` 986/986 · .NET Domain+Application compile 0 errors · OfflineChecks 26/26 ·
+benchmarks measured · 9 scenario sample packages (A, B, C, D, D2, F, F2, F3, F4) · 21 demo-build screenshots.
+NOT executed: every stage of `tools/v3/wsl-verify.sh`.
+
+## Next exact tasks (resume here)
+1. WSL: `tools/v3/wsl-verify.sh` (doc 17). Fix compile errors in the doc-21 files first; never weaken a test.
+2. Review the generated migration `AddV3PlanRevisionsArtifactsReviewsAndRules` — it must also create
+   `generation_alternatives_v3` and `generation_outcomes_v3`, and alter no V2 table.
+3. After stage 13: flip the `customer.v3.*`, `architect.v3.*` and `admin.v3.*` contracts to VERIFIED, one per
+   endpoint-specific piece of evidence, never in bulk.
+4. BL-23 (.NET performance metrics), WP16 Docker verification, architect review of the sample sheets.
+5. Remaining entries in `docs/v3/22-work-package-register.md`.
+
+---
+
+# Earlier checkpoints
 
 ## Repositories (local commits only; nothing pushed)
 | Repo | Branch | Session 4 start (E3) | Session 4 head |

@@ -195,6 +195,35 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
         except (KeyError, TypeError, ValueError):
             raise _Rejected(422, "VALIDATION_FAILED") from None
 
+    @application.post("/internal/v3/regulations/assistant")
+    async def regulation_assistant(request: Request):
+        """Classified regulation evidence for one plan revision (WP03). Synthetic corpus only while 8B is on hold.
+
+        Returns structured rules, source passages, unreviewed candidates, design assumptions and missing
+        evidence, each labelled; it never generates prose and never decides an outcome.
+        """
+        from app.regulations.v3.assistant import (
+            CorpusRetrieval,
+            answer,
+            build_context,
+            enforce_deterministic_authority,
+        )
+
+        raw = await raw_json(request)
+        try:
+            doc = json.loads(raw)
+            question = str(doc["question"])
+            context = build_context(
+                project_id=str(doc["projectId"]), land_revision_id=str(doc["landRevisionId"]),
+                jurisdiction_id=doc.get("jurisdictionId"), plan_revision=doc.get("planRevision"),
+                geometry_hash=doc.get("geometryIntegrityHash"), approved_rules=doc.get("approvedRules") or [],
+                rule_checks=doc.get("ruleChecks") or [], documents=doc.get("documents") or [],
+                candidates=doc.get("unreviewedCandidates") or [], assumptions=doc.get("designAssumptions") or [])
+        except (KeyError, TypeError, ValueError):
+            raise _Rejected(422, "VALIDATION_FAILED") from None
+        pack = answer(question, context, CorpusRetrieval(doc.get("documents") or []))
+        return enforce_deterministic_authority(pack, context["ruleChecks"])
+
     @application.post("/internal/v3/regulations/documents/inspect")
     async def inspect_document(request: Request):
         """Validate an uploaded regulatory PDF and return the record to store (WP02).

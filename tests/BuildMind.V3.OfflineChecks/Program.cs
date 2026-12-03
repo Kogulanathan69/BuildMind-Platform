@@ -10,6 +10,27 @@ var project = Guid.NewGuid();
 var plan = Guid.NewGuid();
 var job = Guid.NewGuid();
 
+const string GEO_BEFORE = """
+{"planId":"p","revision":1,"floors":[{"level":0,"spaces":[
+  {"id":"a","name":"Living room","type":"livingRoom","category":"ROOM","polygonAreaM2":20.16,
+   "polygon":[{"x":0,"y":0},{"x":4.2,"y":0},{"x":4.2,"y":4.8},{"x":0,"y":4.8}]},
+  {"id":"b","name":"Kitchen","type":"kitchen","category":"ROOM","polygonAreaM2":14.88,
+   "polygon":[{"x":4.2,"y":0},{"x":7.3,"y":0},{"x":7.3,"y":4.8},{"x":4.2,"y":4.8}]},
+  {"id":"c","name":"Hallway","type":"hallway","category":"CIRCULATION","polygonAreaM2":8.0,
+   "polygon":[{"x":0,"y":4.8},{"x":4.2,"y":4.8},{"x":4.2,"y":6.7},{"x":0,"y":6.7}]}],
+ "openings":[{"id":"d1","kind":"door","typeMark":"D1","widthM":0.9,"offsetM":0.2}]}],"stairs":[]}
+""";
+const string GEO_AFTER = """
+{"planId":"p","revision":2,"floors":[{"level":0,"spaces":[
+  {"id":"a","name":"Living room","type":"livingRoom","category":"ROOM","polygonAreaM2":20.16,
+   "polygon":[{"x":0,"y":0},{"x":4.2,"y":0},{"x":4.2,"y":4.8},{"x":0,"y":4.8}]},
+  {"id":"b","name":"Kitchen","type":"kitchen","category":"ROOM","polygonAreaM2":16.38,
+   "polygon":[{"x":4.2,"y":0},{"x":7.6,"y":0},{"x":7.6,"y":4.8},{"x":4.2,"y":4.8}]},
+  {"id":"c","name":"Hallway","type":"hallway","category":"CIRCULATION","polygonAreaM2":8.0,
+   "polygon":[{"x":0,"y":4.8},{"x":4.2,"y":4.8},{"x":4.2,"y":6.7},{"x":0,"y":6.7}]}],
+ "openings":[{"id":"d1","kind":"door","typeMark":"D1","widthM":0.9,"offsetM":0.2}]}],"stairs":[]}
+""";
+
 // Two generated alternatives plus one malformed entry, as the stored V3 block holds them.
 const string ALTERNATIVES = """
 {"alternatives":[
@@ -397,6 +418,32 @@ checks.Add(("alternative comparison summarises only what was generated and keeps
 }));
 
 
+checks.Add(("WP17: deterministic provider, timeout bound and a before/after preview the customer confirms", async () =>
+{
+    var deterministic = new DeterministicV3ProposalProvider();
+    var (svc, rev, py, prop, edits) = Ai(deterministic);
+    rev.Items[0] = rev.Items[0] with { GeometryJson = GEO_BEFORE };
+    py.Edit = (_, b) => new V3EditComputeResult("ACCEPTED", [], [], ["Resized Kitchen by +300 mm"], GEO_AFTER, H2, b, 2, null);
+    var body = (await svc.RefineAsync(owner, project, plan, 1, "make the Kitchen larger", null, null, default)).Value!;
+    Assert(body["interpreter"]!.GetValue<string>() == "ai:deterministic-test" && body["fallback"]!.GetValue<bool>() == false);
+    var preview = body["proposals"]!.AsArray()[0]!["preview"]!["rooms"]!.AsArray();
+    Assert(preview.Count == 1, "only the room that actually changed is listed");
+    Assert(preview[0]!["room"]!.GetValue<string>() == "Kitchen"
+        && Math.Abs(preview[0]!["deltaM2"]!.GetValue<double>() - 1.5) < 0.01, "the preview is computed from the geometries");
+    Assert(prop.Items.Count == 1 && prop.Items[0].State == "PROPOSED", "nothing is persisted as accepted before confirmation");
+
+    // A request the deterministic provider does not support falls back, labelled, rather than inventing an edit.
+    var unsupported = (await svc.RefineAsync(owner, project, plan, 1, "add a swimming pool", null, null, default)).Value!;
+    Assert(unsupported["fallback"]!.GetValue<bool>() && unsupported["fallbackReason"]!.GetValue<string>() == "DETERMINISTIC_REQUEST_NOT_SUPPORTED");
+
+    // A provider that never answers is unavailable within its budget, not a hang.
+    var slow = new TimeBoundedV3ProposalProvider(new SlowProvider(), TimeSpan.FromMilliseconds(40));
+    var bounded = new V3AiRefinementService(rev, py, prop, edits, TimeProvider.System, slow);
+    var timedOut = (await bounded.RefineAsync(owner, project, plan, 1, "make the Kitchen larger", null, null, default)).Value!;
+    Assert(timedOut["fallbackReason"]!.GetValue<string>() == "AI_PROVIDER_TIMEOUT");
+}));
+
+
 foreach (var (name, run) in checks)
 {
     try
@@ -598,4 +645,16 @@ sealed class GenerationRead : IV3GenerationReadPort
         Task.FromResult<JsonElement?>(Block is null ? null : Block());
     public Task<JsonElement?> GetOutcomeAsync(Guid o, Guid p, Guid j, CancellationToken c) =>
         Task.FromResult<JsonElement?>(Outcome is null ? null : Outcome());
+}
+
+
+sealed class SlowProvider : IV3AiProposalProvider
+{
+    public string Name => "slow-test";
+    public bool IsConfigured => true;
+    public async Task<V3AiProviderResult> ProposeAsync(V3AiPlanSummary p, string r, CancellationToken c)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(5), c);
+        return new V3AiProviderResult(V3AiStatus.Proposed, [], null, null);
+    }
 }

@@ -36,6 +36,65 @@ public interface IV3AiProposalProvider
 /// configured, or the provider is unavailable, rejects, or proposes something invalid, the labelled rule-based
 /// interpreter is used instead and the response says so.
 /// </summary>
+/// <summary>
+/// A provider that proposes from fixed rules instead of a model (WP17). It makes no network call and needs no
+/// credentials, so the AI path itself can be exercised end to end in development and integration tests. It is
+/// labelled like any other provider, so a run driven by it is never reported as a language-model result.
+/// </summary>
+public sealed class DeterministicV3ProposalProvider : IV3AiProposalProvider
+{
+    public string Name => "deterministic-test";
+
+    public bool IsConfigured => true;
+
+    public Task<V3AiProviderResult> ProposeAsync(V3AiPlanSummary plan, string request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var text = request.ToLowerInvariant();
+        var room = plan.Aliases.Keys.FirstOrDefault(alias =>
+            text.Contains(PlanName(plan, alias), StringComparison.OrdinalIgnoreCase));
+        if (room is null || !text.Contains("larger", StringComparison.Ordinal) && !text.Contains("bigger", StringComparison.Ordinal))
+            return Task.FromResult(new V3AiProviderResult(V3AiStatus.Rejected, [], null, "DETERMINISTIC_REQUEST_NOT_SUPPORTED"));
+        var operation = new V3AiOperation("RESIZE_ROOM", room, "E", 0.3, null, null);
+        return Task.FromResult(new V3AiProviderResult(V3AiStatus.Proposed, [operation],
+            "Deterministic test provider: widened the named room by 300 mm on its east side.", null));
+    }
+
+    private static string PlanName(V3AiPlanSummary plan, string alias)
+    {
+        using var document = JsonDocument.Parse(plan.Json);
+        foreach (var room in document.RootElement.GetProperty("rooms").EnumerateArray())
+            if (room.GetProperty("ref").GetString() == alias)
+                return room.GetProperty("name").GetString() ?? alias;
+        return alias;
+    }
+}
+
+/// <summary>
+/// Wraps a provider with the bound a customer request must respect: a provider that does not answer within its
+/// budget is unavailable, not a reason to wait. Cancellation by the caller is passed through untouched.
+/// </summary>
+public sealed class TimeBoundedV3ProposalProvider(IV3AiProposalProvider inner, TimeSpan budget) : IV3AiProposalProvider
+{
+    public string Name => inner.Name;
+
+    public bool IsConfigured => inner.IsConfigured;
+
+    public async Task<V3AiProviderResult> ProposeAsync(V3AiPlanSummary plan, string request, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(budget);
+        try
+        {
+            return await inner.ProposeAsync(plan, request, timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new V3AiProviderResult(V3AiStatus.Unavailable, [], null, "AI_PROVIDER_TIMEOUT");
+        }
+    }
+}
+
 public sealed class V3AiRefinementService(
     IV3PlanRevisionStore revisions,
     IV3ComputePort compute,
@@ -148,6 +207,8 @@ public sealed class V3AiRefinementService(
                     || w.Code.StartsWith("MANDATORY", StringComparison.Ordinal)).Select(Finding).ToArray()),
                 ["regulatoryConflicts"] = new JsonArray(check.Warnings.Where(w => w.Code.StartsWith("REGULATION", StringComparison.Ordinal))
                     .Select(Finding).ToArray()),
+                // What the customer is accepting, room by room, before anything is persisted.
+                ["preview"] = Preview(current.GeometryJson, check.GeometryJson),
             }),
             ["alternatives"] = new JsonArray(),
             ["infeasibleReasons"] = new JsonArray(),
@@ -156,6 +217,61 @@ public sealed class V3AiRefinementService(
     }
 
     private static JsonNode Finding(V3Finding f) => new JsonObject { ["code"] = f.Code, ["detail"] = f.Detail };
+
+    /// <summary>
+    /// Room-by-room before and after, computed from the two geometries themselves. Only rooms whose area actually
+    /// changed are listed; an unchanged plan produces an empty list rather than a reassuring one.
+    /// </summary>
+    public static JsonObject Preview(string beforeJson, string? afterJson)
+    {
+        var rows = new JsonArray();
+        if (afterJson is null)
+            return new JsonObject { ["unavailable"] = "NO_RESULT_GEOMETRY", ["rooms"] = rows };
+        var before = Areas(beforeJson);
+        var after = Areas(afterJson);
+        foreach (var (id, name, area) in after)
+        {
+            var previous = before.FirstOrDefault(b => b.Id == id);
+            if (previous.Id is null)
+            {
+                rows.Add(new JsonObject { ["room"] = name, ["beforeM2"] = null, ["afterM2"] = Math.Round(area, 2) });
+                continue;
+            }
+            if (Math.Abs(previous.Area - area) < 0.005)
+                continue;
+            rows.Add(new JsonObject
+            {
+                ["room"] = name, ["beforeM2"] = Math.Round(previous.Area, 2), ["afterM2"] = Math.Round(area, 2),
+                ["deltaM2"] = Math.Round(area - previous.Area, 2),
+            });
+        }
+        foreach (var (id, name, area) in before)
+            if (!after.Any(a => a.Id == id))
+                rows.Add(new JsonObject { ["room"] = name, ["beforeM2"] = Math.Round(area, 2), ["afterM2"] = null });
+        return new JsonObject { ["rooms"] = rows };
+    }
+
+    private static List<(string? Id, string Name, double Area)> Areas(string geometryJson)
+    {
+        var list = new List<(string?, string, double)>();
+        using var document = JsonDocument.Parse(geometryJson);
+        if (!document.RootElement.TryGetProperty("floors", out var floors) || floors.ValueKind != JsonValueKind.Array)
+            return list;
+        foreach (var floor in floors.EnumerateArray())
+        {
+            if (!floor.TryGetProperty("spaces", out var spaces) || spaces.ValueKind != JsonValueKind.Array)
+                continue;
+            foreach (var space in spaces.EnumerateArray())
+            {
+                if (!space.TryGetProperty("category", out var category) || category.GetString() != "ROOM")
+                    continue;
+                list.Add((space.TryGetProperty("id", out var id) ? id.GetString() : null,
+                    space.TryGetProperty("name", out var name) ? name.GetString() ?? "room" : "room",
+                    space.TryGetProperty("polygonAreaM2", out var area) && area.ValueKind == JsonValueKind.Number ? area.GetDouble() : 0d));
+            }
+        }
+        return list;
+    }
 
     /// <summary>Alias-only plan summary for the provider (rooms with sizes and level, openings with type and width, stairs).</summary>
     public static V3AiPlanSummary Summarize(string geometryJson)

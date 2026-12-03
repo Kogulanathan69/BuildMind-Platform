@@ -90,10 +90,23 @@ public static class CaptainLocalIntegration
         services.AddHostedService<ArtifactJobHostedService>();
         // V3 AI refinement: the existing authorized OpenAI-compatible client and keys; inactive unless
         // CaptainIntegration:AiEdit:BaseUrl is configured (the rule interpreter is then the labelled fallback).
+        // WP17: the AI refinement provider. "deterministic-test" is the local, credential-free provider used for
+        // development and integration testing; any other setting uses the configured OpenAI-compatible endpoint,
+        // which stays inactive until BaseUrl is set. Both are time-bounded: a provider that does not answer in its
+        // budget is unavailable, and refinement falls back to the labelled rule-based interpreter.
         services.AddScoped<BuildMind.Application.Features.V3.IV3AiProposalProvider>(provider =>
-            new BuildMind.Infrastructure.CaptainIntegration.V3.OpenAiCompatibleV3ProposalProvider(
-                provider.GetRequiredService<IHttpClientFactory>().CreateClient(OpenAiCompatibleEditProposalPort.ClientName),
-                provider.GetRequiredService<IConfiguration>()));
+        {
+            var configuration = provider.GetRequiredService<IConfiguration>();
+            var seconds = configuration.GetValue<double?>("CaptainIntegration:AiEdit:TimeoutSeconds") ?? 20d;
+            BuildMind.Application.Features.V3.IV3AiProposalProvider inner =
+                string.Equals(configuration["CaptainIntegration:AiEdit:Provider"], "deterministic-test", StringComparison.OrdinalIgnoreCase)
+                    ? new BuildMind.Application.Features.V3.DeterministicV3ProposalProvider()
+                    : new BuildMind.Infrastructure.CaptainIntegration.V3.OpenAiCompatibleV3ProposalProvider(
+                        provider.GetRequiredService<IHttpClientFactory>().CreateClient(OpenAiCompatibleEditProposalPort.ClientName),
+                        configuration);
+            return new BuildMind.Application.Features.V3.TimeBoundedV3ProposalProvider(inner,
+                TimeSpan.FromSeconds(Math.Clamp(seconds, 1d, 120d)));
+        });
         // Evidence modes: none / synthetic-fixture (policy) / rag-constraints (existing M7 contract, fail closed).
         services.AddSingleton<PolicyRegulatoryEvidenceProvider>();
         services.AddScoped<IRegulatoryEvidenceProvider, RagRegulatoryEvidenceProvider>();

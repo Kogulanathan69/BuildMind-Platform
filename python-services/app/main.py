@@ -188,6 +188,33 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
         except (KeyError, TypeError, ValueError):
             raise _Rejected(422, "VALIDATION_FAILED") from None
 
+    @application.get("/internal/v3/gis/capabilities")
+    async def gis_capabilities(request: Request):
+        from app.gis.providers import capabilities
+
+        return capabilities(request.query_params.get("provider"))
+
+    @application.post("/internal/v3/gis/measure")
+    async def gis_measure(request: Request):
+        from app.gis.measure import measure_ring, provider_change_is_safe
+
+        raw = await raw_json(request)
+        try:
+            body = json.loads(raw)
+            exterior = [(float(p["lng"]), float(p["lat"])) for p in body["exterior"]]
+            source_crs = str(body.get("sourceCrs") or "EPSG:4326")
+            calculation_crs = str(body["calculationCrs"])
+        except (KeyError, TypeError, ValueError):
+            raise _Rejected(422, "VALIDATION_FAILED") from None
+        from app.geometry.land.validation import LandGeometryError
+
+        try:
+            measured = measure_ring(exterior, source_crs, calculation_crs)
+            measured["providerIndependence"] = provider_change_is_safe(exterior, source_crs, calculation_crs)
+        except LandGeometryError as error:
+            raise _Rejected(422, str(error)) from None
+        return measured
+
     @application.post("/internal/v3/rules/check")
     async def rule_check(request: Request):
         from app.regulations.v3.rules import check_rule_payload

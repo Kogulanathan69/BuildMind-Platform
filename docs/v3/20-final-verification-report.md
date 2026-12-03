@@ -93,7 +93,7 @@ Historical numbers above are NOT part of this run. Logs are in the package `logs
 | .NET syntax (17 changed .cs since E3) | Roslyn **parser only** — not compilation | 17 OK — `logs/dotnet-roslyn-syntax-check.txt` |
 | DXF independent validation | `ezdxf.recover` on 6 scenario DXFs | **0 errors, 0 fixes** — `logs/dxf-ezdxf-audit.txt` |
 | PDF | `pdfinfo` / `pdffonts` / `pdftotext` on 12 PDFs | true A1/A3 sizes, all fonts embedded; every A1 is **one sheet** and contains the per-rule evidence table labelled synthetic — `logs/pdf-info.txt` |
-| Screenshots | Playwright on the **mock (demo) build** | 13 PNGs — demo data, not live evidence — `screenshots/` |
+| Screenshots | Playwright on the **mock (demo) build** | 12 PNGs — demo data, not live evidence — `screenshots/` |
 | .NET Infrastructure/API, official xUnit, EF migration, MySQL, Docker, live journey, Angular live | `tools/v3/wsl-verify.sh` | **NOT RUN — BLOCKED** (NuGet 403; no DB/Docker in this environment) |
 
 Skipped / deselected: none. No result here is combined with historical numbers.

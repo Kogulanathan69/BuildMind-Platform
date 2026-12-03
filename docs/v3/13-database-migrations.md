@@ -54,7 +54,7 @@ Existing V1/V2 tables are not altered. Generate together with the session-2 rule
 set -euo pipefail
 export BUILDMIND_MIGRATIONS_CONNECTION='Server=127.0.0.1;Port=3307;Database=buildmind_v3_scratch;User=root;Password=<disposable>'
 dotnet tool restore
-dotnet ef migrations add AddV3PlanRevisionsArtifactsAndRules \
+dotnet ef migrations add AddV3PlanRevisionsArtifactsReviewsAndRules \
   --project src/BuildMind.Infrastructure --startup-project src/BuildMind.API --output-dir Persistence/Migrations
 dotnet ef migrations script --idempotent --project src/BuildMind.Infrastructure --startup-project src/BuildMind.API -o /tmp/v3.sql
 dotnet ef database update --project src/BuildMind.Infrastructure --startup-project src/BuildMind.API

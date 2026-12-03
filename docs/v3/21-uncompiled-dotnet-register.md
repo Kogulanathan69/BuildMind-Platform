@@ -22,3 +22,19 @@ Dependent gates that cannot be accepted until this register is cleared: A (.NET)
 | `CaptainIntegrationInfrastructure.cs` (DI), `V3GenerationContextProvider.cs` (requirements), `Integration/PlanningComputeClient.cs` (requirements overload, capture) | IMPLEMENTED_UNVERIFIED (syntax OK) | same |
 | `src/BuildMind.API/Endpoints/V3/PlanV3EndpointModule.cs`, `Composition/ArtifactJobHostedService.cs`, `Composition/CaptainLocalIntegration.cs` | IMPLEMENTED_UNVERIFIED (syntax OK) | same |
 | `tests/BuildMind.V3.OfflineChecks` | Package-free executable checks (not a replacement for xUnit) | 18/18 |
+
+
+## Session 4 (backend `78ba179` … `e747e2b`)
+
+Semantic review done by reading the referenced real types (not a compilation). Roslyn syntax check is **not** compilation.
+
+| File | Status | Semantic review notes |
+| --- | --- | --- |
+| `Application/Features/V3/V3AiRefinement.cs`, `V3ArchitectReview.cs`; `V3PlanServices.cs` (evidence, regulation context carry-over); `V3Contracts.cs` (`RegulationContextJson`); `V3Ports.cs` (`ValidateRegulationAsync`, render `regulationContext`) | **COMPILED + EXECUTED** (OfflineChecks 23/23) | — |
+| `Infrastructure/CaptainIntegration/V3/OpenAiCompatibleV3ProposalProvider.cs` | IMPLEMENTED_UNVERIFIED | takes `HttpClient` (Infrastructure has no `IHttpClientFactory` reference); registered from API composition with the `captain-llm` named client |
+| `Infrastructure/CaptainIntegration/V3/PlanV3Infrastructure.cs` (`EfArchitectReviewStore`, `PrincipalArchitectDirectory`, `V3RuleChecker`, render/validate calls, revision mapping) | IMPLEMENTED_UNVERIFIED | `ExecuteUpdateAsync` chain matches existing EF 10 usage; `IPrincipalDirectory.GetAsync(...).IsArchitect` exists; `PostJsonVerifiedAsync<object, JsonElement>` as elsewhere in the file |
+| `Infrastructure/CaptainIntegration/V3/ApprovedRuleVersionStore.cs` (`ListAsync`, two-person publish) | IMPLEMENTED_UNVERIFIED | `Contains` over a `List<Guid>` translates in EF Core 10 |
+| `Infrastructure/Integration/PlanningComputeClient.cs` (regulation context capture) | IMPLEMENTED_UNVERIFIED | serialised with `JsonSerializerDefaults.Web` exactly as `InternalServiceClient` sends |
+| `Infrastructure/Persistence/Records/PlanV3/PlanV3Records.cs`, `Configurations/PlanV3/PlanV3Configurations.cs` (`architect_reviews_v3`, `regulation_context_json`) | IMPLEMENTED_UNVERIFIED | **model change → migration required** |
+| `CaptainIntegrationInfrastructure.cs` (DI for review service, stores, rule checker) | IMPLEMENTED_UNVERIFIED | `PythonServiceClient` is registered via `AddHttpClient<PythonServiceClient>()` |
+| `API/Endpoints/V3/PlanV3EndpointModule.cs` (refine via AI service, evidence, reviews), `API/Endpoints/V3/RuleReviewV3EndpointModule.cs`, `Composition/CaptainLocalIntegration.cs`, `Composition/ArtifactJobHostedService.cs` | IMPLEMENTED_UNVERIFIED | `AdministrationEndpointModule.AsAdmin/Problem` are `internal` in the same assembly |

@@ -21,3 +21,13 @@
 | BL-17 | Frontend V3 contracts are `MOCK` | Process | V3 studio / advanced requirements work in demo builds; production builds show the honest unavailable state | Flip to VERIFIED with evidence after BL-15/BL-16 |
 | BL-18 | Early V3 failures (parcel invalid, envelope infeasible) use the legacy failure envelope | Implementation | `algorithmVersion` on those failures is the adapter string; the `v3` engine block is present on requirement/strategy failures only | Add the `v3` block to every V3 failure path |
 | BL-19 | Requirements V3 room roles / adjacency need slot ids | Design | The UI uses slot-independent fields (style, privacy, light, budget, area, en-suite count, accessibility, parking); per-slot roles/adjacency are API-only | Expose generated slot ids to the requirements UI |
+
+## Session 4 changes
+| ID | Change |
+| --- | --- |
+| BL-01 | Unchanged environment. Application now also compiles the review, evidence and AI-refinement services (OfflineChecks 23/23) |
+| BL-12 | Migration name fixed to `AddV3PlanRevisionsArtifactsReviewsAndRules`; tables: `plan_revisions_v3` (+`regulation_context_json`), `refinement_proposals_v3`, `artifact_jobs_v3`, `artifacts_v3`, `requirements_revisions_v3`, `architect_reviews_v3`, `regulation_rule_versions`, `regulation_rule_publication_events`. Generate with `dotnet ef` only (stage 4 of `tools/v3/wsl-verify.sh`) |
+| BL-16 | Exact runner now exists: `tools/v3/wsl-verify.sh` + `tools/v3/v3_journey.py` (still not executed) |
+| BL-20 | **New.** The customer generation page compares candidates using the V2 candidate view; the V3 block (strategy, footprint, per-concept requirement status, site-access and per-rule evidence per alternative) is produced by Python and stored with revision 1 but not yet surfaced in a .NET customer endpoint or the comparison UI. Buildable-envelope visualisation likewise has no customer endpoint (python `/internal/v3/envelope/evaluate` only) |
+| BL-21 | **New.** AI refinement provider: implemented against the existing OpenAI-compatible `captain-llm` client; inactive unless `CaptainIntegration:AiEdit:BaseUrl` is configured to an authorised (local) endpoint. No paid provider was configured or called; all executed evidence is for the labelled rule fallback and a fake provider |
+| BL-22 | **New.** Architect review is a comment workflow only. `NO_FURTHER_COMMENTS` is not an approval; professional approval (Gate L) stays BLOCKED (BL-05) |

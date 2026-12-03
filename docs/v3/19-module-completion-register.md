@@ -57,3 +57,22 @@ programme (see `20-final-verification-report.md`). Baseline capability per modul
 | WP19 Live journey | BLOCKED | BL-16 |
 | WP20 Tests | PARTIALLY_VERIFIED | python 1570 + OCR 11 (non-root), RAG 260, Angular 952, .NET offline 18 |
 | WP21 Scenarios A–M | PARTIALLY_VERIFIED | `samples/acceptance-scenarios.json` (K at application level only) |
+
+
+## Session 4 update (2026-12-03)
+
+| Module / WP | Status | Evidence |
+| --- | --- | --- |
+| WP02 Multi-storey L-shaped (M10/M15) | PARTIALLY_VERIFIED | `_l_multi`: stair stacked in the night-wing column, day rooms under bedrooms, every floor within the ground envelope (`test_two_storey_l_shape_stacks_the_stair_and_supports_the_upper_floor`; scenario F2). Courtyard/U multi-storey: refused honestly (`STRATEGY_SINGLE_STOREY_ONLY`) |
+| WP03 Stair connectivity | PARTIALLY_VERIFIED | `STAIR_NOT_CONTINUOUS`, `STAIR_WITHOUT_UPPER_FLOOR`, `STAIR_REQUIRED_FOR_UPPER_FLOORS` raised by the L multi-storey strategy; headroom/landings unchanged (REVIEW_REQUIRED) |
+| WP05 Parking, driveway, manoeuvring (M18) | PARTIALLY_VERIFIED | `DRIVEWAY` site element; `validate_site_access` (bm-site-access/1) per alternative; manoeuvring always REVIEW_REQUIRED (road width not surveyed) |
+| WP06/07 Drawing quality | PARTIALLY_VERIFIED | free-rectangle A1 packing without rescaling (courtyard package on one A1 sheet), merged dimension points, elevation articulation (plinth, slab bands, coping, recess hatch), roof outlets labelled "assumed position" |
+| WP07 Per-rule evidence in package | PARTIALLY_VERIFIED | render with `regulation` recomputes evidence for the exact hash; `.NET` passes the stored regulation context for every revision (Application compiled + checked; HTTP unverified) |
+| WP10 AI refinement (M20) | PARTIALLY_VERIFIED (Application) / IMPLEMENTED_UNVERIFIED (provider) | bounded operations (≤3, ±2.0 m, allow-list), deterministic validation, confirmation required; labelled fallback with reason; 3 offline checks |
+| WP15.3 Rule review admin (M27) | PARTIALLY_VERIFIED (python check route 4 tests; Angular page 3 specs MOCK) / IMPLEMENTED_UNVERIFIED (.NET) | two-person publish, synthetic only, declared reviewer shown as declared |
+| WP15.4 Architect review (M28) | PARTIALLY_VERIFIED (Application 1 offline check; Angular 2+1 specs MOCK) / IMPLEMENTED_UNVERIFIED (EF/API) | exact revision + package hash binding, role-limited entries, no approval state |
+| WP15 Angular evidence panel | PARTIALLY_VERIFIED (MOCK) | studio Evidence tab, hash-bound, synthetic label |
+| WP15 Alternative comparison / envelope visualisation (V3) | NOT_STARTED in V3 | BL-20 |
+| Priority 6 WSL commands | IMPLEMENTED (not executed) | `tools/v3/wsl-verify.sh`, `v3_journey.py`, `register_synthetic_rules.py` |
+| WP12 Database | BLOCKED | migration not generated (BL-01) |
+| WP18/WP19 | BLOCKED | BL-01, BL-16 |

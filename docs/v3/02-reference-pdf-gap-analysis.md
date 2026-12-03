@@ -124,3 +124,16 @@ outcome is shown only when an approved rule exists (M12), otherwise "Threshold: 
 | G18 | Access/driveway/parking on site plan | M18 | M07, M09 parking | P2 |
 | G19 | Land admin reference fields (optional, user-declared) | M01 | M24 | P3 |
 | — | Construction/structural details | — | **Not generated** (directive §4) | Excluded |
+
+
+## 6. Session 4 status of the E3 review findings
+
+| Finding (E3 PDF review) | Status | Evidence |
+| --- | --- | --- |
+| Second A1 sheet almost empty | **Fixed**: free-rectangle packer, largest drawings first, schedules/notes fill gaps; scales unchanged | `test_a1_packs_the_courtyard_package_onto_one_sheet_without_rescaling`; `samples/*-A1.pdf` |
+| Dimension spacing / collisions | **Improved**: chain points closer than 0.12 m (tier 0) / 0.24 m (outer tiers) merged; full collision avoidance not claimed | visual review of samples |
+| Elevation articulation | **Improved** from geometry only: plinth at ground FFL, slab bands per upper FFL, coping and roof-slab line on parapet faces, hatch on recessed planes | `test_elevation_articulation_lines_come_from_the_levels` |
+| Roof access / representation | **Partial**: roof plan shows rainwater outlets at the two lowest inner corners labelled "assumed position"; no roof access hatch is invented (no regulation or design input) | roof plan in samples |
+| Per-rule evidence in the package | **Done** for the render path: one row per rule (category, scope, measured, operator, limit, rule id/version, source page), labelled SYNTHETIC when synthetic | `test_render_computes_per_rule_evidence_for_the_exact_revision` |
+| Fonts / cross-format consistency | Unchanged and still tested (embedded Noto subsets; SVG/DXF/PDF same geometry and marks) | `tests/v3/test_drawings_v3.py` 19 passed |
+| Drawings verified against the accepted revision | Every artifact carries and is checked against the revision integrity hash (render refuses mismatches; download header) | drawings tests; OfflineChecks |

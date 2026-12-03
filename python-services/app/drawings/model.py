@@ -92,6 +92,8 @@ class View:
     subtitle: str = ""
     paper: bool = False
     level: int | None = None
+    # (header, rows, text size) for paper tables, so a long schedule can continue in another free rectangle
+    table: tuple | None = None
 
     def add(self, *items: Item) -> None:
         self.items.extend(items)

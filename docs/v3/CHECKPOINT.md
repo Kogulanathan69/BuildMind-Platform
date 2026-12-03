@@ -1,5 +1,40 @@
 # V3 Development Checkpoint
 
+**Updated:** 2026-12-03 (session 4 — Milestone E4 implementation checkpoint; integration gates still BLOCKED, scope NOT complete)
+
+This is **not** the final `BuildMind-Regulation-Driven-Architectural-V3` delivery: .NET Infrastructure/API compilation,
+official xUnit, EF migration, MySQL, Docker and the live journey have not been executed (no NuGet / DB / Docker here).
+
+## Repositories (local commits only; nothing pushed)
+| Repo | Branch | Session 4 start (E3) | Session 4 head |
+| --- | --- | --- | --- |
+| backend | `feature/regulation-driven-architectural-v3` | `31a5c7a` | `git log -1` (docs commit after `e747e2b`) |
+| frontend | `feature/regulation-driven-architectural-v3-ui` | `d788d94` | `git log -1` |
+
+## Session 4 commits (backend)
+`7e264d5` A1 packing (free-rectangle, no rescale), per-rule evidence table, elevation articulation, roof outlets ·
+`6dda455` two-storey L-shaped houses, driveways, independent site-access validation · `78ba179` AI refinement provider
+abstraction + labelled rule fallback · `2d3ba3c` architect review bound to exact revision/package (no approval state) ·
+`a8e49f9` per-rule evidence for every revision (generation + render + endpoint) · `c7ede1f` V3 rule review admin
+(two-person publish, synthetic only) · `e747e2b` WSL verification runner + V3 live journey driver.
+Frontend: studio Evidence + Architect review tabs, AI-fallback disclosure, architect plan-review page, admin V3
+rule-versions page, demo screenshots spec (all V3 contracts MOCK).
+
+## Executed this session
+python-services 1581 passed + 2 OCR root-guard failures (OCR 11/11 as non-root, E3) · .NET Domain+Application compile
+0 errors · OfflineChecks 23/23 · Angular `npm run verify` (see doc 20) · samples regenerated (scenarios A–M + F2).
+NOT executed: everything in `tools/v3/wsl-verify.sh` stages 1–14.
+
+## Next exact tasks (resume here)
+1. WSL: `tools/v3/wsl-verify.sh` (doc 17 session 4). Fix compile errors in doc-21 files first; never weaken tests.
+2. Review the generated migration `AddV3PlanRevisionsArtifactsReviewsAndRules` (CREATE-only), commit it.
+3. After stage 13 passes: flip `customer.v3.*`, `architect.v3.*`, `admin.v3.*` contracts to VERIFIED with evidence.
+4. BL-18 (v3 block on early failures), BL-19 (slot ids for per-room roles), BL-20 (V3 alternatives/envelope in the
+   customer generation UI), multi-storey courtyard/U (refused honestly: geometry not supported).
+5. WP17 metrics; remaining modules per `19-module-completion-register.md`.
+
+---
+
 **Updated:** 2026-12-03 (session 3 — final for this session; context-limited checkpoint, scope NOT complete)
 
 ## Repositories (local commits only; nothing pushed)

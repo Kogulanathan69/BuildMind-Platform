@@ -114,3 +114,36 @@ GET `/api/v1/v3/artifact-jobs/{job}`, download each artifact, verify `sha256sum`
 
 **5. Frontend** — after step 4 succeeds, change the `customer.v3.*` contracts in `customer.contracts.ts` from MOCK to
 VERIFIED with method, path and the evidence reference, then `npm run verify`.
+
+
+## Session 4: one runner for all 14 items
+
+```bash
+cd ~/bm-v3/backend
+export FRONTEND=~/bm-v3/frontend
+# administrators for rule registration/publication (two different ADMIN accounts; never commit these)
+export BM_ADMIN_EMAIL=... BM_ADMIN_PASSWORD=... BM_ADMIN2_EMAIL=... BM_ADMIN2_PASSWORD=...
+# architect account for the review stage (bootstrap via the existing admin architect verification)
+export BM_JOURNEY_ARCHITECT_TOKEN=... BM_JOURNEY_ARCHITECT_ID=...
+tools/v3/wsl-verify.sh            # all stages; or --only N / --from N
+cat TestResults/v3-wsl-*/SUMMARY.txt
+```
+
+| Item (directive) | Stage | What it runs |
+| --- | --- | --- |
+| 1 restore | 1 | `dotnet tool restore && dotnet restore BuildMind.sln` |
+| 2 Debug/Release | 2 | `dotnet build -c Debug` and `-c Release` |
+| 3 xUnit | 3 | `dotnet test BuildMind.sln` (trx under the run folder) — the offline shim is stage 0 and is NOT counted |
+| 4 EF migration | 4 | `dotnet ef migrations add AddV3PlanRevisionsArtifactsReviewsAndRules`; fails if it drops/alters columns |
+| 5 MySQL apply | 5 | disposable `mysql:8.4` on 127.0.0.1:33079 (random password, guarded connection string), `dotnet ef database update` |
+| 6 rollback | 6 | update to `20261129181904_AddDurableJobsMustChangePasswordAndEntitlements`, assert V3 tables gone, reapply |
+| 7 Docker | 7 | `tools/captain/compose-verify.sh` |
+| 8 token permissions | 8 | secret mode 0600/0400, no ACL entries, python suite |
+| 9 synthetic V3 generation | 9 + 13 | API in V3 mode, synthetic rules registered + published by two admins, generation journey |
+| 10 Angular live | 10 | `npm ci && npm run verify && npm run build`, then the existing live specs (`customer-live`, `planning-journey-live`) through `serve-dist` proxied to the API; V3 screens become live only after the contract flip (next step) |
+| 11 edits/revisions | 13 | edit → revision 2, stale 409, cross-user 404 |
+| 12 artifacts/downloads | 13 | artifact job, sha256 + `X-BuildMind-Geometry-Hash`, cross-user 404, anonymous 401 |
+| 13 full journey | 13 | `tools/v3/v3_journey.py` (evidence JSON + downloaded files in the run folder) |
+| 14 security | 14 | anonymous 401 on V3/admin routes, malformed JSON 400, secret pattern scan |
+
+The V2 database is never used: stage 5 refuses any connection string other than the disposable one.

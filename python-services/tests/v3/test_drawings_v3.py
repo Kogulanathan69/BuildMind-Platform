@@ -290,3 +290,18 @@ def test_elevation_articulation_lines_come_from_the_levels(docs):
     for view in elevation_views(doc, 100):
         zs = {round(it.a[1], 4) for it in view.items if isinstance(it, Line) and it.a[1] == it.b[1] and it.layer.startswith("A-ELEV")}
         assert round(ground, 4) in zs and round(upper, 4) in zs and round(upper - SLAB_M, 4) in zs
+
+
+def test_long_tables_continue_in_free_space_with_every_row_exactly_once():
+    from app.drawings.layout import Project, pack, table_view
+    from app.drawings.model import Text
+
+    rows = [[f"R{i:03d}", "x" * 20] for i in range(160)]
+    big = table_view("big", "Long schedule", ["Row", "Value"], rows)
+    project = Project(name="T", reference="T", date="2026-12-03", revision=1, geometry_hash="sha256:" + "0" * 64,
+                      plan_id="p", synthetic_evidence=True)
+    sheets = pack([big], "A3", "T-", "Tables", project)
+    texts = [it.text for sh in sheets for pv in sh.views for it in pv.view.items if isinstance(it, Text)]
+    assert sorted(t for t in texts if t.startswith("R") and t[1:].isdigit()) == [r[0] for r in rows]
+    titles = [pv.view.title for sh in sheets for pv in sh.views]
+    assert titles[0] == "Long schedule" and all(t.endswith("continued") for t in titles[1:]) and len(titles) > 1

@@ -75,7 +75,24 @@ def table_view(key: str, title: str, header: list[str], rows: list[list[str]], s
     for c in cols[:-1]:
         x += c
         view.add(Line((x, 0.0), (x, y), "A-ANNO-SCHD", weight=0.1))
+    view.table = (header, rows, size)
     return view
+
+
+MIN_TABLE_ROWS = 4
+
+
+def _split_table(v: View, rects, area_w, area_h):
+    """Largest leading part of a long table that fits a free rectangle, and the continuation (header repeated)."""
+    header, rows, size = v.table
+    for n in range(len(rows) - 1, MIN_TABLE_ROWS - 1, -1):
+        head = table_view(v.key, v.title, header, rows[:n], size)
+        w, h = _size_mm(head)
+        spot = _spot(rects, w, h, area_w, area_h)
+        if spot is not None:
+            rest = table_view(v.key + "-cont", v.title.split(" — ")[0] + " — continued", header, rows[n:], size)
+            return head, spot, rest
+    return None
 
 
 def notes_view(key: str, title: str, lines: list[str], width_mm: float, size: float = 2.3) -> View:
@@ -303,11 +320,19 @@ def pack(views: list[View], size: str, number_prefix: str, title: str, project: 
         sheet = Sheet(f"{number_prefix}{len(sheets) + 1:02d}", title, size, W, H)
         rects: list[tuple[float, float, float, float]] = []
         rest = []
-        for v in pending:
+        queue = list(pending)
+        while queue:
+            v = queue.pop(0)
             w, h = _size_mm(v)
-            if w > area_w or h > area_h:
+            if (w > area_w or h > area_h) and not v.table:
                 raise ValueError(f"view {v.key} cannot fit an {size} sheet at 1:{v.scale}")
-            spot = _spot(rects, w, h, area_w, area_h)
+            spot = _spot(rects, w, h, area_w, area_h) if w <= area_w and h <= area_h else None
+            if spot is None and v.table and len(v.table[1]) > MIN_TABLE_ROWS:
+                split = _split_table(v, rects, area_w, area_h)
+                if split is not None:
+                    v, spot, continuation = split
+                    w, h = _size_mm(v)
+                    queue.insert(0, continuation)
             if spot is None:
                 rest.append(v)
                 continue

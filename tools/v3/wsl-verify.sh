@@ -129,7 +129,11 @@ s_journey()         { python3 tools/v3/v3_journey.py "$API_URL" --evidence "$OUT
 
 s_angular_live() {
   [[ -d "$FRONTEND" ]] || { echo "frontend not found at $FRONTEND"; return 1; }
-  cd "$FRONTEND" && npm ci && npm run verify && BM_API_URL="$API_URL" npx playwright test --project=live
+  # Existing live specs against the running API (production build proxied to it). The V3 studio calls stay MOCK in
+  # production builds until their contracts are flipped to VERIFIED with this run's journey evidence (doc 17).
+  cd "$FRONTEND" && npm ci && npm run verify && npm run build &&
+  BUILDMIND_API_PROXY="$API_URL" BUILDMIND_LIVE_API="$API_URL" \
+    npx playwright test e2e/customer-live.spec.ts e2e/planning-journey-live.spec.ts --project=desktop-1280
 }
 
 s_security() {

@@ -97,3 +97,29 @@ Historical numbers above are NOT part of this run. Logs are in the package `logs
 | .NET Infrastructure/API, official xUnit, EF migration, MySQL, Docker, live journey, Angular live | `tools/v3/wsl-verify.sh` | **NOT RUN — BLOCKED** (NuGet 403; no DB/Docker in this environment) |
 
 Skipped / deselected: none. No result here is combined with historical numbers.
+
+
+## Session 5 — results executed in this session (2026-12-03; backend `HEAD`, frontend `cfa3185`)
+
+Earlier sections are historical. Nothing below is combined with them, and nothing ran against a database, Docker or
+a compiled Infrastructure/API build.
+
+| Suite | Command | Result |
+| --- | --- | --- |
+| python-services (root) | `pytest -q tests` | **1651 passed, 2 failed** (OCR sandbox refuses root by design) — `logs/python-services-pytest.txt` |
+| python OCR sandbox (non-root) | `su claude -c 'pytest tests/captain/test_ocr_sandbox.py'` | **11 passed** — `logs/python-ocr-nonroot.txt` |
+| rag-service | `pytest -q tests` | **260 passed** — `logs/rag-service-pytest.txt` |
+| Angular | `npm run verify` | **986/986 tests**, typecheck, lint, format, tokens, contrast, production + mock builds: EXIT 0 — `logs/frontend-npm-verify.txt` |
+| .NET Domain + Application | offline harness `dotnet build -c Release` | **0 errors, 0 warnings** — `logs/dotnet-domain-application-compile.txt` |
+| .NET V3 application checks (offline shim, **not** xUnit) | `tests/BuildMind.V3.OfflineChecks` | **26 passed, 0 failed** — `logs/dotnet-v3-offline-checks.txt` |
+| .NET syntax (13 changed .cs since E4) | Roslyn **parser only** — not compilation | 13 OK — `logs/dotnet-roslyn-syntax-check.txt` |
+| V3 performance benchmarks | `tools/v3/benchmark.py --repeats 3` | measured per scenario — `logs/v3-benchmarks.json` |
+| DXF independent validation | `ezdxf.recover` on 9 scenario DXFs | **0 errors** — `logs/dxf-ezdxf-audit.txt` |
+| PDF | `pdfinfo` / `pdffonts` on 18 PDFs | true A1/A3 sizes, all fonts embedded — `logs/pdf-info.txt` |
+| Screenshots | Playwright on the **mock (demo) build**, 10 specs | 21 PNGs including evidence at 360/390/768/1024/1440/1920 px — `screenshots/` |
+| Official dependency restore | `dotnet restore BuildMind.sln` | **FAILED — NU1301, proxy 403** (BL-01), confirmed once and not retried |
+| .NET Infrastructure/API build, official xUnit, EF migration, MySQL, Docker, live journey, Angular live | `tools/v3/wsl-verify.sh` | **NOT RUN — BLOCKED** |
+
+Measured benchmark medians (same machine, synthetic fixtures; not a capacity estimate): compact house 0.6 s,
+irregular parcel 1.6 s, multi-storey L/courtyard/U 1.4–1.7 s generation, with a full A1+A3+DXF+SVG package build of
+1.1–1.4 s. Narrow-parcel scenarios are INFEASIBLE in 40–50 ms and produce no drawings.

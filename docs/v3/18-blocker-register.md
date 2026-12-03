@@ -31,3 +31,14 @@
 | BL-20 | **New.** The customer generation page compares candidates using the V2 candidate view; the V3 block (strategy, footprint, per-concept requirement status, site-access and per-rule evidence per alternative) is produced by Python and stored with revision 1 but not yet surfaced in a .NET customer endpoint or the comparison UI. Buildable-envelope visualisation likewise has no customer endpoint (python `/internal/v3/envelope/evaluate` only) |
 | BL-21 | **New.** AI refinement provider: implemented against the existing OpenAI-compatible `captain-llm` client; inactive unless `CaptainIntegration:AiEdit:BaseUrl` is configured to an authorised (local) endpoint. No paid provider was configured or called; all executed evidence is for the labelled rule fallback and a fake provider |
 | BL-22 | **New.** Architect review is a comment workflow only. `NO_FURTHER_COMMENTS` is not an approval; professional approval (Gate L) stays BLOCKED (BL-05) |
+
+## Session 5 changes (2026-12-03)
+| ID | Change |
+| --- | --- |
+| BL-01 | Re-confirmed once: `dotnet restore BuildMind.sln` fails with NU1301 (proxy 403 for api.nuget.org). Not re-investigated again this session. Domain + Application still compile offline; OfflineChecks 26/26 |
+| BL-12 | Two more V3 tables are now defined and must be in the same migration: `generation_alternatives_v3`, `generation_outcomes_v3`. Still CREATE-only; no V2 table is altered |
+| BL-18 | **Resolved in code.** Every V3 path returns the versioned contract (`67b6f68`) and the outcome is now persisted and readable per job (`082ffbd`). Live confirmation waits on stage 13 |
+| BL-19 | **Resolved in code** (`c010207`): slot identity is preserved through compilation, placement, editing and refinement, with deterministic slot checks |
+| BL-20 | **Resolved in code** (`53bca94`, `251ca4e`): the customer generation page now shows the buildable envelope, the V3 engine outcome and the generated alternatives with their comparison. Contracts stay MOCK until stage 13 |
+| BL-21 | Unchanged: no paid AI provider is configured. A deterministic, credential-free provider now exercises the AI path (`8520c01`) |
+| BL-23 | **New.** .NET-side performance metrics (API latency, artifact job durations) are not implemented; python stage timings and the benchmark script cover the engine only. Blocked behind BL-01 for the API half |

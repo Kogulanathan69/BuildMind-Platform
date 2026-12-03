@@ -56,7 +56,7 @@ stage() { # number name dependencies... -- command...
 }
 
 # --only/--from: earlier stages are assumed done by a previous run (their own SUMMARY lines are the evidence).
-if [[ -n "$ONLY" || "$FROM" -gt 0 ]]; then for i in $(seq 0 14); do RESULT[$i]=PASS; done; fi
+if [[ -n "$ONLY" || "$FROM" -gt 0 ]]; then for i in $(seq 0 15); do RESULT[$i]=PASS; done; fi
 
 s_restore()      { dotnet tool restore && dotnet restore BuildMind.sln; }
 s_build()        { dotnet build BuildMind.sln -c Debug --no-restore && dotnet build BuildMind.sln -c Release --no-restore; }
@@ -117,6 +117,8 @@ s_python_token() {
 s_api_up() {
   export Database__Enabled=true ConnectionStrings__BuildMind="$BUILDMIND_MIGRATIONS_CONNECTION"
   export BuildMind__V3__GenerationEngine=v3 BuildMind__V3__JurisdictionId=SYNTH-AUTHORITY-1
+  # WP17: the credential-free provider, so the AI refinement path is exercised without a paid provider.
+  export CaptainIntegration__AiEdit__Provider=deterministic-test
   export BuildMind__V3__Artifacts__StorageRoot="$OUT/artifact-store"; mkdir -p "$BuildMind__V3__Artifacts__StorageRoot"; chmod 700 "$BuildMind__V3__Artifacts__StorageRoot"
   nohup dotnet run --project src/BuildMind.API -c Release --no-build --urls "$API_URL" > "$OUT/api.log" 2>&1 &
   echo $! > "$OUT/api.pid"
@@ -126,6 +128,7 @@ s_api_up() {
 
 s_api_and_rules()   { s_api_up && python3 tools/v3/register_synthetic_rules.py "$API_URL"; }
 s_journey()         { python3 tools/v3/v3_journey.py "$API_URL" --evidence "$OUT/journey"; }
+s_benchmarks()      { (cd python-services && python ../tools/v3/benchmark.py --repeats 3 --json "$OUT/v3-benchmarks.json"); }
 
 s_angular_live() {
   [[ -d "$FRONTEND" ]] || { echo "frontend not found at $FRONTEND"; return 1; }
@@ -161,6 +164,7 @@ stage 9  "API (V3 mode) + synthetic rules"        3 5 -- s_api_and_rules
 stage 13 "V3 journey (items 9, 11, 12, 13)"       9 -- s_journey
 stage 10 "Angular live integration"               13 -- s_angular_live
 stage 14 "security and authorization probes"      9 -- s_security
+stage 15 "V3 performance benchmarks (measured)"   -- s_benchmarks
 
 [[ -f "$OUT/api.pid" ]] && kill "$(cat "$OUT/api.pid")" 2>/dev/null || true
 [[ "${KEEP_DB:-0}" == 1 ]] || docker rm -f "$DB_CONTAINER" >/dev/null 2>&1 || true

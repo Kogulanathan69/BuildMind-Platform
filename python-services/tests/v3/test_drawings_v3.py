@@ -115,11 +115,13 @@ def test_dxf_is_valid_layered_and_in_true_size_millimetres(artifacts, docs):
     assert [e for e in doc.modelspace().query("POLYLINE") if e.dxf.layer == "A-WALL"]
 
 
-def _plan_marks_svg(arts, sheet):
-    svg = next(a for a in arts.values() if a.kind == "SVG" and sheet in a.filename)
+def _plan_marks_svg(svg):
+    """Door and window type marks on one SVG sheet (empty when that sheet carries no symbol layer)."""
     root = ET.fromstring(svg.data)
     ns = {"s": "http://www.w3.org/2000/svg"}
     g = root.find("s:g[@id='A-ANNO-SYMB']", ns)
+    if g is None:
+        return set()
     return {t.text for t in g.findall("s:text", ns) if t.text and re.fullmatch(r"[DW]\d+", t.text)}
 
 
@@ -132,7 +134,7 @@ def test_type_marks_room_names_and_hash_agree_across_pdf_dxf_svg(artifacts, docs
     svg_marks = set()
     for a in arts.values():
         if a.kind == "SVG":
-            svg_marks |= _plan_marks_svg(arts, a.filename.split("-")[-1].removesuffix(".svg")) if b"A-ANNO-SYMB" in a.data else set()
+            svg_marks |= _plan_marks_svg(a)
     dxf = next(a for a in arts.values() if a.kind == "DXF")
     dxf_marks = {e.dxf.text for e in ezdxf.read(io.StringIO(dxf.data.decode())).modelspace().query("TEXT")
                  if re.fullmatch(r"[DW]\d+", e.dxf.text)}

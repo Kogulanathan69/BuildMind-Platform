@@ -43,11 +43,37 @@ def plan_ids(job):
 
 def v3():
     a, b, pid = state["alice"]["access"], state["bob"]["access"], state["project"]
+    # WP06: the buildable envelope of this project, bound to the land revision it was computed from.
+    status, env, _ = call("GET", f"/api/v1/v3/projects/{pid}/envelope", token=a)
+    save("envelope.json", env)
+    check("envelope returns drawable layers for the confirmed land", status == 200
+          and isinstance(env.get("envelope", {}).get("layers", {}).get("parcel"), list), status)
+    check("envelope names its land revision and rule set", status == 200 and env.get("landRevisionId") and env.get("ruleSetVersion"), status)
+    check("envelope draws no band for a constraint that is not established",
+          status == 200 and all(b.get("ruleId") for b in env["envelope"]["layers"]["setbacks"]), status)
+    status, _, _ = call("GET", f"/api/v1/v3/projects/{pid}/envelope", token=b)
+    check("cross-user envelope hidden (404)", status == 404, status)
+
     status, job, _ = call("GET", f"/api/v1/projects/{pid}/generation-jobs/{state['job']}", token=a)
     check("V3 job reports bm-architectural-engine/3", "bm-architectural-engine/3" in json.dumps(job), status)
     ids = plan_ids(job)
     if not check("generation candidates expose V3 plan ids", bool(ids), status):
         return
+    # WP08 / WP07: the recorded outcome of the run, and the alternatives it produced.
+    status, outcome, _ = call("GET", f"/api/v1/v3/projects/{pid}/generation-jobs/{state['job']}/outcome", token=a)
+    save("generation-outcome.json", outcome)
+    check("V3 outcome recorded with its contract and engine", status == 200
+          and outcome.get("contractVersion", "").startswith("bm-generation-result/3") and outcome.get("engineVersion") == "v3", status)
+    status, alts, _ = call("GET", f"/api/v1/v3/projects/{pid}/generation-jobs/{state['job']}/alternatives", token=a)
+    save("alternatives.json", alts)
+    check("alternatives are listed for the finished job", status == 200 and isinstance(alts, list) and alts, status)
+    check("each alternative carries its own figures", status == 200 and all(
+        set(x) >= {"strategy", "footprint", "grossFloorAreaM2", "requirementsStatus", "evidenceStatus"} for x in alts), status)
+    status, table, _ = call("GET", f"/api/v1/v3/projects/{pid}/generation-jobs/{state['job']}/alternatives/comparison", token=a)
+    check("comparison keeps quality apart from compliance", status == 200 and table.get("qualityIsNotCompliance") is True, status)
+    status, _, _ = call("GET", f"/api/v1/v3/projects/{pid}/generation-jobs/{state['job']}/alternatives", token=b)
+    check("cross-user alternatives hidden (404)", status == 404, status)
+
     base = f"/api/v1/v3/projects/{pid}/plans/{ids[0]}"
     status, revs, _ = call("GET", f"{base}/revisions", token=a)
     check("V3 revision 1 persisted by generation", status == 200 and isinstance(revs, list) and revs and revs[0].get("revision") == 1, status)
@@ -73,6 +99,13 @@ def v3():
     status, ref, _ = call("POST", f"{base}/refinements", {"expectedRevision": 2, "request": "make the first bedroom a little larger"}, token=a)
     save("refinement.json", ref)
     check("refinement returns a labelled proposal (AI or rule fallback)", status in (200, 201) and ("fallback" in json.dumps(ref) or "ai:" in json.dumps(ref)), status)
+    interpreter = ref.get("interpreter", "")
+    if interpreter.startswith("ai:"):
+        proposal = (ref.get("proposals") or [{}])[0]
+        check("an AI proposal carries a before/after preview and needs confirmation",
+              isinstance(proposal.get("preview", {}).get("rooms"), list) and proposal.get("requiresConfirmation") is True, status)
+    else:
+        check(f"rule fallback is labelled with its reason ({ref.get('fallbackReason')})", bool(ref.get("fallbackReason")), status)
 
     key = "journey-art-" + uuid.uuid4().hex[:10]
     status, aj, _ = call("POST", f"{base}/artifact-jobs", {"revision": 2, "kinds": ["PDF_A3", "PDF_A1", "DXF", "SVG"], "idempotencyKey": key}, token=a)

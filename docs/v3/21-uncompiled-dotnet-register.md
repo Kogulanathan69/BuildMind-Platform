@@ -38,3 +38,15 @@ Semantic review done by reading the referenced real types (not a compilation). R
 | `Infrastructure/Persistence/Records/PlanV3/PlanV3Records.cs`, `Configurations/PlanV3/PlanV3Configurations.cs` (`architect_reviews_v3`, `regulation_context_json`) | IMPLEMENTED_UNVERIFIED | **model change → migration required** |
 | `CaptainIntegrationInfrastructure.cs` (DI for review service, stores, rule checker) | IMPLEMENTED_UNVERIFIED | `PythonServiceClient` is registered via `AddHttpClient<PythonServiceClient>()` |
 | `API/Endpoints/V3/PlanV3EndpointModule.cs` (refine via AI service, evidence, reviews), `API/Endpoints/V3/RuleReviewV3EndpointModule.cs`, `Composition/CaptainLocalIntegration.cs`, `Composition/ArtifactJobHostedService.cs` | IMPLEMENTED_UNVERIFIED | `AdministrationEndpointModule.AsAdmin/Problem` are `internal` in the same assembly |
+
+
+## Session 5 (backend `53bca94` … `9cdf8f4`)
+
+| File | Status | Semantic review notes |
+| --- | --- | --- |
+| `Application/Features/V3/V3CustomerViews.cs` (envelope + alternatives + outcome), `V3AiRefinement.cs` (deterministic provider, time bound, preview) | **COMPILED + EXECUTED** (OfflineChecks 26/26) | — |
+| `Infrastructure/CaptainIntegration/V3/PlanV3Infrastructure.cs` (`EfV3ProjectContextPort`, `PythonV3EnvelopePort`, `EfV3GenerationReadPort`, alternative/outcome persistence in the sink) | IMPLEMENTED_UNVERIFIED | `LandEdgeRoleRecord` and `LandRevisionRecord` fields verified against their configurations; `SiteContextV3Mapper.GridNorthBearing` is public in Application.Generation.Contracts; `PostJsonVerifiedAsync<JsonElement, JsonElement>` matches existing use |
+| `Infrastructure/CaptainIntegration/V3/ApprovedRuleVersionStore.cs` (`PublishedSetVersionAsync`) | IMPLEMENTED_UNVERIFIED | same query shape as `PublishedPayloadsAsync`; hashing reuses `V3Hashing` |
+| `Infrastructure/Persistence/Records/PlanV3/PlanV3Records.cs`, `Configurations/PlanV3/PlanV3Configurations.cs` (`generation_alternatives_v3`, `generation_outcomes_v3`) | IMPLEMENTED_UNVERIFIED | **model change → migration required**; both are CREATE-only with FKs to users/projects |
+| `Application/Features/Planning/PlanningServices.cs` (sink called for every V3 run, not only successes) | IMPLEMENTED_UNVERIFIED | the sink is the only writer of the two new tables; a failed run writes the outcome row only |
+| `API/Endpoints/V3/CustomerV3EndpointModule.cs`, `PlanV3EndpointModule.cs` (helpers made internal), `Composition/CaptainLocalIntegration.cs` (module + AI provider selection) | IMPLEMENTED_UNVERIFIED | `internal` helpers are in the same assembly as the new module |

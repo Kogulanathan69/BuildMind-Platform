@@ -265,6 +265,25 @@ def evaluate_envelope_request(req: EnvelopeEvaluationRequestV3) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------ generation
+class StageTimer:
+    """Wall-clock milliseconds per generation stage (WP11). Measured, never estimated; empty when nothing ran."""
+
+    __slots__ = ("_started", "stages")
+
+    def __init__(self) -> None:
+        self.stages: dict[str, float] = {}
+        self._started = time.monotonic()
+
+    def mark(self, stage: str) -> None:
+        now = time.monotonic()
+        self.stages[stage] = round((now - self._started) * 1000, 3)
+        self._started = now
+
+    def document(self) -> dict:
+        return {"unit": "ms", "stages": dict(self.stages),
+                "totalMs": round(sum(self.stages.values()), 3)} if self.stages else {"unit": "ms", "stages": {}, "totalMs": 0.0}
+
+
 def run_generation_v3(run: GenerationRunRequestV3, cancelled=None) -> dict:
     """Run V3 generation and answer with the versioned V3 response contract whatever happens (WP08 / BL-18).
 
@@ -272,15 +291,16 @@ def run_generation_v3(run: GenerationRunRequestV3, cancelled=None) -> dict:
     timeout, cancellation and internal error — returns the same document shape with the V3 engine version, a
     stable reason code, its category and a message that is safe to show a customer.
     """
+    timings = StageTimer()
     try:
-        return _run_generation_v3(run, cancelled)
+        return _run_generation_v3(run, cancelled, timings)
     except Exception as error:   # never leak a stack trace or a half-built document to the caller
         logging.getLogger(__name__).exception("V3 generation failed")
         document = _v3_unavailable(run.input, "INTERNAL_ERROR", type(error).__name__)
         return _with_v3(document, run, None, (), status="INTERNAL_ERROR", code="INTERNAL_ERROR")
 
 
-def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None) -> dict:
+def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None, timings: "StageTimer | None" = None) -> dict:
     from shapely.geometry import Polygon
 
     from app.architecture.assessment import plan_metrics
@@ -295,6 +315,7 @@ def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None) -> dict:
     )
 
     request = run.input
+    timings = timings or StageTimer()
     try:
         validate_confirmed_parcel(
             ConfirmedMetricParcel(projectId=request.projectId, landRevisionId=request.landRevisionId, land=request.land),
@@ -303,30 +324,33 @@ def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None) -> dict:
     except ParcelError as error:
         code = str(error)
         outcome = "UNSUPPORTED" if code.endswith("_UNSUPPORTED") else "INFEASIBLE"
-        return _with_v3(_failure(request, outcome, code), run, None, (), status=outcome, code=code)
+        return _with_v3(_failure(request, outcome, code), run, None, (), status=outcome, code=code, timings=timings)
 
+    timings.mark("parcel")
     floors = request.floorCount
     applicability = resolve_v3(request.land, run.regulation, floors, tuple(s.roomType for s in request.roomProgram.rooms))
+    timings.mark("ruleApplicability")
     env = evaluate_envelope(request.land, run.site, run.regulation, run.design, floors, applicability)
+    timings.mark("envelope")
     if env.status == "INFEASIBLE":
         blocking = [c for c in env.diagnostics if c in (
             "ENVELOPE_EMPTY", "PLOT_BELOW_MINIMUM", "FLOORS_EXCEED_CAPACITY", "FOOTPRINT_EXCEEDS_CAPACITY",
             "GFA_EXCEEDS_CAPACITY")]
         code = blocking[0] if blocking else env.diagnostics[0]
         return _with_v3(_failure(request, "INFEASIBLE", code), run, None, (), status="INFEASIBLE", code=code,
-                        evidence=env.status)
+                        evidence=env.status, timings=timings)
     if not env.envelopeParts:
         code = decisive_review_code(env.diagnostics)
         return _with_v3(_failure(request, "NEEDS_REVIEW", code), run, None, (), status="NEEDS_REVIEW", code=code,
-                        evidence=env.status)
+                        evidence=env.status, timings=timings)
     if len(env.envelopeParts) > 1:
         return _with_v3(_failure(request, "NEEDS_REVIEW", "ENVELOPE_DISCONNECTED"), run, None, (),
-                        status="NEEDS_REVIEW", code="ENVELOPE_DISCONNECTED", evidence=env.status)
+                        status="NEEDS_REVIEW", code="ENVELOPE_DISCONNECTED", evidence=env.status, timings=timings)
 
     slots = list(request.roomProgram.rooms)
     if any(getattr(s, "floorLevel", 0) >= floors for s in slots):
         return _with_v3(_failure(request, "INFEASIBLE", "UPPER_FLOOR_LAYOUT_UNSATISFIABLE"), run, None, (),
-                        status="INFEASIBLE", code="UPPER_FLOOR_LAYOUT_UNSATISFIABLE", evidence=env.status)
+                        status="INFEASIBLE", code="UPPER_FLOOR_LAYOUT_UNSATISFIABLE", evidence=env.status, timings=timings)
 
     ring = _exterior(request.land)
     parcel = Polygon(ring)
@@ -356,7 +380,7 @@ def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None) -> dict:
         failure = _failure(request, "NEEDS_REVIEW", "REQUIREMENTS_CONFLICT",
                            [_diagnostic("REQUIREMENTS_CONFLICT", "CRITICAL", "; ".join(c["message"] for c in blocking))])
         return _with_v3(failure, run, None, conflicts, status="NEEDS_REVIEW", code="REQUIREMENTS_CONFLICT",
-                        evidence=env.status)
+                        evidence=env.status, timings=timings)
     if req is not None and run.design.parkingSpaces is None and req.parkingSpaces is not None:
         run = run.model_copy(update={"design": run.design.model_copy(update={"parkingSpaces": req.parkingSpaces})})
 
@@ -374,8 +398,10 @@ def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None) -> dict:
             return True
         return bool(cancelled and cancelled())
 
+    timings.mark("requirements")
     result = generate_concepts(slots=slots, buildable=buildable, defaults=defaults, id_factory=id_factory,
                                preferences=prefs, cancelled=stop)
+    timings.mark("architecturalGeneration")
     if not result.ranked:
         code = result.failure or "GENERATION_FAILED"
         if code == "GENERATION_CANCELLED" and timed_out:
@@ -383,10 +409,10 @@ def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None) -> dict:
         if code in ("GENERATION_TIMEOUT", "GENERATION_CANCELLED"):
             status = "TIMEOUT" if code == "GENERATION_TIMEOUT" else "CANCELLED"
             return _with_v3(_v3_unavailable(request, code), run, result, conflicts, status=status, code=code,
-                            evidence=env.status)
+                            evidence=env.status, timings=timings)
         outcome = "INFEASIBLE" if code in _ARCH_INFEASIBLE else "NEEDS_REVIEW"
         return _with_v3(_failure(request, outcome, code), run, result, conflicts, status=outcome, code=code,
-                        evidence=env.status)
+                        evidence=env.status, timings=timings)
 
     accepted = []
     capacity_failures: list[str] = []
@@ -436,7 +462,7 @@ def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None) -> dict:
         failure = _failure(request, outcome, code, [_diagnostic(code, "CRITICAL", message if code == "INSUFFICIENT_DIVERSITY" else None)])
         status = "PARTIAL" if chosen else outcome
         return _with_v3(failure, run, result, conflicts, status=status, code=code, feasible=len(chosen),
-                        rejected_after=capacity_failures, evidence=env.status)
+                        rejected_after=capacity_failures, evidence=env.status, timings=timings)
     kept = [c for c, _ in chosen]
 
     extra: list[tuple[str, str | None]] = []
@@ -463,7 +489,7 @@ def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None) -> dict:
     if document.get("outcome") != "SUCCESS":
         code = document.get("reasonCode") or "GENERATION_FAILED"
         return _with_v3(document, run, result, conflicts, status=document.get("outcome") or "NEEDS_REVIEW", code=code,
-                        feasible=len(accepted), rejected_after=capacity_failures, evidence=env.status)
+                        feasible=len(accepted), rejected_after=capacity_failures, evidence=env.status, timings=timings)
     alternatives = []
     from app.geometry.furniture_v3 import validate_furniture
 
@@ -486,7 +512,7 @@ def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None) -> dict:
                              **{k: v for k, v in extras.items() if k != "unmetMandatory"},
                              "geometryV3": geometry_v3})
     return _with_v3(document, run, result, conflicts, status="SUCCESS", code=None, feasible=len(accepted),
-                    rejected_after=capacity_failures, alternatives=alternatives, evidence=env.status)
+                    rejected_after=capacity_failures, alternatives=alternatives, evidence=env.status, timings=timings)
 
 
 V3_ALGORITHM_VERSION = "bm-architectural-engine/3"  # explicit engine reporting: never the V2 string on this path
@@ -575,6 +601,8 @@ def _v3_block(run: GenerationRunRequestV3 | None, *, status: str, code: str | No
         "rejectedAfterValidation": list(rejected_after),
         "evidenceStatus": evidence,
         "correlationId": run.correlationId if run is not None else None,
+        # Measured wall-clock per stage (WP11). Empty when the run ended before any stage completed.
+        "timings": {"unit": "ms", "stages": {}, "totalMs": 0.0},
     }
     block["alternatives"] = list(alternatives) if alternatives is not None else []
     return block
@@ -589,12 +617,14 @@ def _v3_unavailable(request, code: str, detail: str | None = None) -> dict:
 
 
 def _with_v3(document: dict, run, result, conflicts, *, status: str, code: str | None, feasible: int = 0,
-             rejected_after=(), alternatives=None, evidence: str | None = None) -> dict:
+             rejected_after=(), alternatives=None, evidence: str | None = None, timings=None) -> dict:
     """Every V3 response — success, partial or failure — leaves through here, with the V3 engine version."""
     document = dict(document)
     document["algorithmVersion"] = V3_ALGORITHM_VERSION
     document["v3"] = _v3_block(run, status=status, code=code, result=result, conflicts=conflicts, feasible=feasible,
                                rejected_after=rejected_after, alternatives=alternatives, evidence=evidence)
+    if timings is not None:
+        document["v3"]["timings"] = timings.document()
     return document
 
 

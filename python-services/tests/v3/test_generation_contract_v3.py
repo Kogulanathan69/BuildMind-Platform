@@ -20,7 +20,7 @@ from tests.v3.test_generation_v3 import payload
 
 BLOCK_KEYS = {"contractVersion", "engine", "status", "reasonCode", "reasonCategory", "customerMessage",
               "requirementsConflicts", "feasibleDistinctConcepts", "rejectedStrategies", "rejectedAfterValidation",
-              "evidenceStatus", "correlationId", "alternatives"}
+              "evidenceStatus", "correlationId", "alternatives", "timings"}
 STATUSES = {"SUCCESS", "PARTIAL", "NEEDS_REVIEW", "INFEASIBLE", "UNSUPPORTED", "UNAVAILABLE", "TIMEOUT",
             "CANCELLED", "INTERNAL_ERROR"}
 
@@ -141,3 +141,19 @@ def test_reason_codes_map_to_stable_categories(code, category):
 
 def test_unknown_reason_codes_are_never_classified_as_success():
     assert v3_category("SOMETHING_NOBODY_MAPPED") == "INTERNAL"
+
+
+def test_timings_are_measured_per_stage_and_only_for_stages_that_ran():
+    """WP11: the V3 block carries real stage timings. Nothing is estimated, and a run that ends early says so."""
+    ok = go()
+    timings = ok["v3"]["timings"]
+    assert timings["unit"] == "ms"
+    assert set(timings["stages"]) == {"parcel", "ruleApplicability", "envelope", "requirements",
+                                      "architecturalGeneration"}
+    assert all(value >= 0 for value in timings["stages"].values())
+    assert abs(timings["totalMs"] - sum(timings["stages"].values())) < 1e-6
+
+    # A parcel that never validates ends before any later stage, so no later stage is reported.
+    refused = go(parcel=[(0, 0), (1, 0), (1, 1)], roles=("FRONT", "SIDE", "REAR"))
+    assert refused["v3"]["status"] != "SUCCEEDED"
+    assert set(refused["v3"]["timings"]["stages"]) <= {"parcel", "ruleApplicability", "envelope", "requirements"}

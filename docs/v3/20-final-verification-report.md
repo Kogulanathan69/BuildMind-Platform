@@ -76,3 +76,24 @@ Historical numbers above are NOT part of this run.
 | .NET Infrastructure/API/xUnit, EF migration, MySQL, Docker, live journey | — | **BLOCKED** (NuGet 403; no DB/Docker) |
 
 Skipped / deselected: none. Blocked: as listed. No result here is combined with historical numbers.
+
+
+## Session 4 — results executed in this session (2026-12-03; backend `3f65360`, frontend `de56bf7`)
+
+Historical numbers above are NOT part of this run. Logs are in the package `logs/` folder.
+
+| Suite | Command | Result |
+| --- | --- | --- |
+| python-services (root) | `pytest -q tests` | **1582 passed, 2 failed** (OCR sandbox refuses root by design) — `logs/python-services-pytest.txt` |
+| python OCR sandbox (non-root) | `su claude -c 'pytest tests/captain/test_ocr_sandbox.py'` | **11 passed** — `logs/python-ocr-nonroot.txt` |
+| rag-service | `pytest -q tests` | **260 passed** — `logs/rag-service-pytest.txt` |
+| Angular | `npm run verify` | **961/961 tests (95 files)**, typecheck, lint, format, tokens, contrast, production + mock builds: EXIT 0 — `logs/frontend-npm-verify.txt` |
+| .NET Domain + Application | offline harness `dotnet build -c Release` | **0 errors, 0 warnings** — `logs/dotnet-domain-application-compile.txt` |
+| .NET V3 application checks (offline shim, not xUnit) | `tests/BuildMind.V3.OfflineChecks` | **23 passed, 0 failed** — `logs/dotnet-v3-offline-checks.txt` |
+| .NET syntax (17 changed .cs since E3) | Roslyn **parser only** — not compilation | 17 OK — `logs/dotnet-roslyn-syntax-check.txt` |
+| DXF independent validation | `ezdxf.recover` on 6 scenario DXFs | **0 errors, 0 fixes** — `logs/dxf-ezdxf-audit.txt` |
+| PDF | `pdfinfo` / `pdffonts` / `pdftotext` on 12 PDFs | true A1/A3 sizes, all fonts embedded; every A1 is **one sheet** and contains the per-rule evidence table labelled synthetic — `logs/pdf-info.txt` |
+| Screenshots | Playwright on the **mock (demo) build** | 13 PNGs — demo data, not live evidence — `screenshots/` |
+| .NET Infrastructure/API, official xUnit, EF migration, MySQL, Docker, live journey, Angular live | `tools/v3/wsl-verify.sh` | **NOT RUN — BLOCKED** (NuGet 403; no DB/Docker in this environment) |
+
+Skipped / deselected: none. No result here is combined with historical numbers.

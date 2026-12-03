@@ -145,3 +145,58 @@ def test_real_rules_never_reach_the_envelope_during_hold():
     real = [rule(x.category, x.value, rule_id=f"REAL-{x.category}", synthetic=False) for x in full_synthetic_set()]
     r = run(rules=real)
     assert r.status == "REVIEW_REQUIRED" and r.envelopeParts == ()
+
+
+# ---------------------------------------------------------------- WP06: drawable layers for the customer viewer
+def envelope_request(rules=None, parcel=RECT, roles=RECT_ROLES, **site_extra):
+    import json
+
+    from app.internal.generation_v3 import EnvelopeEvaluationRequestV3, evaluate_envelope_request
+
+    rules = full_synthetic_set() if rules is None else rules
+    ring = [*parcel, parcel[0]]
+    return evaluate_envelope_request(EnvelopeEvaluationRequestV3.model_validate_json(json.dumps({
+        "schemaVersion": "captain-envelope-evaluate/3", "projectId": "p", "landRevisionId": "l",
+        "land": {"schemaVersion": "metric-land/0.1-draft",
+                 "coordinateSystem": {"type": "localCartesian", "unit": "m", "origin": {"x": 0.0, "y": 0.0},
+                                      "xDirection": "right", "yDirection": "up"},
+                 "boundary": {"exterior": [{"x": x, "y": y} for x, y in ring], "holes": []}},
+        "site": {"northBearingDeg": 0.0, "boundaryProvenance": "SURVEY_EXTRACTED", "edgeRoles": list(roles), **site_extra},
+        "regulation": {"jurisdictionId": JURISDICTION, "onDate": str(ON_DATE),
+                       "rules": [json.loads(r.model_dump_json()) for r in rules]},
+    })))
+
+
+def test_envelope_layers_draw_the_actual_parcel_edges_and_applied_setback_bands():
+    layers = envelope_request()["layers"]
+    assert [(p["x"], p["y"]) for p in layers["parcel"]] == list(RECT)
+    assert [e["role"] for e in layers["edges"]] == list(RECT_ROLES)
+    assert layers["edges"][0]["lengthM"] == 15.0 and layers["edges"][1]["lengthM"] == 25.0
+
+    parcel, envelope = Polygon(RECT), Polygon([(p["x"], p["y"]) for p in layers["envelope"][0]])
+    assert {b["category"] for b in layers["setbacks"]} == {"SETBACK_FRONT", "SETBACK_REAR", "SETBACK_SIDE"}
+    front = [b for b in layers["setbacks"] if b["category"] == "SETBACK_FRONT"]
+    assert len(front) == 1 and front[0]["edgeIndex"] == 0 and front[0]["distanceM"] == 3.0 and front[0]["synthetic"]
+    for band in layers["setbacks"]:
+        strip = Polygon([(p["x"], p["y"]) for p in band["polygon"]])
+        assert strip.within(parcel.buffer(1e-6))              # a band only ever removes land inside the parcel
+        assert strip.intersection(envelope).area < 1e-6       # and never overlaps what is left buildable
+        assert band["ruleId"] and band["ruleVersion"]         # every band names the rule it came from
+
+
+def test_envelope_layers_name_what_is_missing_instead_of_drawing_a_representative_band():
+    no_front = [r for r in full_synthetic_set() if r.category != "SETBACK_FRONT"]
+    layers = envelope_request(rules=no_front)["layers"]
+    assert "SETBACK_FRONT" not in {b["category"] for b in layers["setbacks"]}
+    assert "SETBACK_FRONT" in layers["missing"]
+    assert layers["envelope"] == []                           # no envelope without the front setback, and no guess
+
+
+def test_envelope_layers_carry_declared_exclusions_with_their_provenance():
+    layers = envelope_request(exclusions=[{"kind": "EASEMENT", "label": "Drain reserve", "provenance": "USER_DECLARED",
+                                           "polygon": [{"x": 0.0, "y": 10.0}, {"x": 15.0, "y": 10.0},
+                                                       {"x": 15.0, "y": 12.0}, {"x": 0.0, "y": 12.0}]}])["layers"]
+    assert [(a["kind"], a["provenance"]) for a in layers["restrictedAreas"]] == [("EASEMENT", "USER_DECLARED")]
+    for part in layers["envelope"]:
+        assert Polygon([(p["x"], p["y"]) for p in part]).intersection(
+            Polygon([(0, 10), (15, 10), (15, 12), (0, 12)])).area < 1e-6

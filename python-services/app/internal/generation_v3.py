@@ -204,8 +204,64 @@ def envelope_document(result: EnvelopeResult, site: SiteContextV3) -> dict:
     }
 
 
+def envelope_layers(land: MetricLand, site: SiteContextV3, result: EnvelopeResult) -> dict:
+    """Drawable geometry for the customer's envelope view (WP06).
+
+    Every layer is the geometry the envelope was actually computed from — the confirmed parcel, the edges with
+    the role the customer confirmed, the band each applied setback removed, the declared exclusions and the
+    resulting envelope. Nothing is a representative rectangle: an unestablished constraint produces no band at
+    all, and is listed under ``missing`` instead.
+    """
+    from shapely.geometry import LineString, Polygon
+
+    ring = _exterior(land)
+    parcel = Polygon(ring)
+    closed = [*ring, ring[0]]
+    edges = []
+    for index in range(len(ring)):
+        a, b = closed[index], closed[index + 1]
+        role = site.edgeRoles[index] if index < len(site.edgeRoles) else "UNKNOWN"
+        edges.append({"index": index, "role": role,
+                      "start": {"x": a[0], "y": a[1]}, "end": {"x": b[0], "y": b[1]},
+                      "lengthM": round(LineString([a, b]).length, 3)})
+    setbacks = []
+    for item in result.evidence:
+        if item.status != "APPLIED" or item.value is None or not str(item.category).startswith("SETBACK"):
+            continue
+        for index in item.edges:
+            if index >= len(ring):
+                continue
+            a, b = closed[index], closed[index + 1]
+            band = LineString([a, b]).buffer(item.value, single_sided=False).intersection(parcel)
+            if band.is_empty:
+                continue
+            for part in (band.geoms if band.geom_type == "MultiPolygon" else [band]):
+                setbacks.append({
+                    "category": item.category, "edgeIndex": index, "distanceM": item.value,
+                    "unit": item.unit, "ruleId": item.ruleId, "ruleVersion": item.ruleVersion,
+                    "synthetic": item.synthetic,
+                    "polygon": [{"x": round(x, 4), "y": round(y, 4)} for x, y in part.exterior.coords[:-1]],
+                })
+    restricted = [{"kind": ex.kind, "label": ex.label, "provenance": ex.provenance,
+                   "polygon": [{"x": p.x, "y": p.y} for p in ex.polygon]}
+                  for ex in site.exclusions]
+    return {
+        "parcel": [{"x": x, "y": y} for x, y in ring],
+        "edges": edges,
+        "setbacks": setbacks,
+        "restrictedAreas": restricted,
+        "envelope": [[{"x": x, "y": y} for x, y in part] for part in result.envelopeParts],
+        # What could not be drawn because it is not established. Named, never approximated.
+        "missing": sorted({e.category for e in result.evidence
+                           if e.status in ("NOT_EVALUATED", "UNRESOLVED", "DESIGN_INPUT_MISSING", "CONFLICT")}),
+    }
+
+
 def evaluate_envelope_request(req: EnvelopeEvaluationRequestV3) -> dict:
-    return envelope_document(evaluate_envelope(req.land, req.site, req.regulation, req.design, req.floors), req.site)
+    result = evaluate_envelope(req.land, req.site, req.regulation, req.design, req.floors)
+    document = envelope_document(result, req.site)
+    document["layers"] = envelope_layers(req.land, req.site, result)
+    return document
 
 
 # ------------------------------------------------------------------------------------------------ generation

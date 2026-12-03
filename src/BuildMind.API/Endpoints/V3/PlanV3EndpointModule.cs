@@ -137,9 +137,9 @@ public sealed class PlanV3EndpointModule : IApiEndpointModule
     public sealed record ArtifactBody(int Revision, IReadOnlyList<string> Kinds, string IdempotencyKey);
     public sealed record RequirementsBody(int ExpectedRevision, JsonElement Requirements, JsonElement Rooms, int FloorCount);
 
-    private static Guid? User(ICurrentUser user) => user.IsAuthenticated ? user.UserId : null;
+    internal static Guid? User(ICurrentUser user) => user.IsAuthenticated ? user.UserId : null;
 
-    private static IResult Map<T>(V3Outcome<T> outcome, Func<T, object>? shape = null) => outcome.Status switch
+    internal static IResult Map<T>(V3Outcome<T> outcome, Func<T, object>? shape = null) => outcome.Status switch
     {
         V3Status.Ok => Results.Ok(shape is null ? outcome.Value : shape(outcome.Value!)),
         V3Status.NotFound => Results.Problem(statusCode: 404, title: "Not found", extensions: Ext(outcome.Code)),
@@ -149,7 +149,7 @@ public sealed class PlanV3EndpointModule : IApiEndpointModule
         _ => Results.Problem(statusCode: 503, title: "Service unavailable", extensions: Ext(outcome.Code)),
     };
 
-    private static Dictionary<string, object?> Ext(string? code) => new() { ["code"] = code };
+    internal static Dictionary<string, object?> Ext(string? code) => new() { ["code"] = code };
 
     private static object RevisionView(V3PlanRevision r) => new
     {

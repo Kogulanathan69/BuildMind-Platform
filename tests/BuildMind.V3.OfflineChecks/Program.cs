@@ -8,6 +8,22 @@ var owner = Guid.NewGuid();
 var other = Guid.NewGuid();
 var project = Guid.NewGuid();
 var plan = Guid.NewGuid();
+var job = Guid.NewGuid();
+
+// Two generated alternatives plus one malformed entry, as the stored V3 block holds them.
+const string ALTERNATIVES = """
+{"alternatives":[
+ {"alternativeId":"alt-1","planId":"9f1c0a3e-0000-4000-8000-000000000001","strategy":"l-shaped-wings","footprint":"L_SHAPED",
+  "quality":{"total":0.72},"slotValidation":{"passed":true},"regulationValidation":{"overall":"REVIEW_REQUIRED"},
+  "geometryV3":{"areas":{"grossFloorAreaM2":180.0,"netUsableM2":150.0,"circulationM2":18.0},
+   "siteElements":[{"kind":"PARKING_BAY"},{"kind":"DRIVEWAY"}],
+   "floors":[{"spaces":[{"category":"ROOM"},{"category":"ROOM"},{"category":"CORRIDOR"}]},{"spaces":[{"category":"ROOM"}]}]}},
+ {"alternativeId":"alt-2","planId":"9f1c0a3e-0000-4000-8000-000000000002","strategy":"courtyard-house","footprint":"COURTYARD",
+  "quality":{"total":0.64},"slotValidation":{"passed":false},"warnings":["COURTYARD_NARROW"],
+  "geometryV3":{"areas":{"grossFloorAreaM2":140.0,"netUsableM2":112.0,"circulationM2":21.0},
+   "floors":[{"spaces":[{"category":"ROOM"}]}]}},
+ {"alternativeId":"alt-rejected","strategy":"u-shaped-court"}]}
+""";
 
 JsonElement J(string json) => JsonDocument.Parse(json).RootElement.Clone();
 IReadOnlyList<JsonElement> Ops(params string[] ops) => ops.Select(J).ToList();
@@ -332,6 +348,48 @@ checks.Add(("regulation context travels with revisions and reaches the renderer 
     Assert((await edits.EvidenceAsync(owner, project, plan, 1, default)).Code == "REGULATION_CONTEXT_NOT_CAPTURED");
 }));
 
+checks.Add(("customer envelope view: owner-scoped, revision-bound, refuses an incomplete dependency answer", async () =>
+{
+    var ctx = new ProjectContext(owner);
+    var env = new EnvelopePort();
+    var svc = new V3CustomerViewService(ctx, env, new GenerationRead(), TimeProvider.System);
+    Assert((await svc.EnvelopeAsync(other, project, default)).Code == "PROJECT_CONTEXT_NOT_READY");
+    env.Document = () => JsonDocument.Parse("{\"status\":\"FEASIBLE\"}").RootElement;   // no layers
+    Assert((await svc.EnvelopeAsync(owner, project, default)).Code == "ENVELOPE_RESPONSE_INCOMPLETE");
+    env.Document = () => JsonDocument.Parse("{\"status\":\"REVIEW_REQUIRED\",\"layers\":{\"parcel\":[]}}").RootElement;
+    var view = (await svc.EnvelopeAsync(owner, project, default)).Value!;
+    Assert(view.LandRevisionId == ctx.Land && view.RuleSetVersion == "synthetic-fixture-v1");
+    env.Document = () => throw new V3DependencyException("ENVELOPE_UNAVAILABLE");
+    var failed = await svc.EnvelopeAsync(owner, project, default);
+    Assert(failed.Status == V3Status.Unavailable && failed.Code == "ENVELOPE_UNAVAILABLE");
+}));
+
+checks.Add(("alternative comparison summarises only what was generated and keeps quality apart from compliance", async () =>
+{
+    var read = new GenerationRead();
+    var svc = new V3CustomerViewService(new ProjectContext(owner), new EnvelopePort(), read, TimeProvider.System);
+    Assert((await svc.AlternativesAsync(owner, project, job, default)).Code == "GENERATION_JOB_NOT_FOUND");
+    read.Block = () => JsonDocument.Parse("{\"alternatives\":[]}").RootElement;
+    Assert((await svc.AlternativesAsync(owner, project, job, default)).Value!.Count == 0);
+    read.Block = () => JsonDocument.Parse(ALTERNATIVES).RootElement;
+    var list = (await svc.AlternativesAsync(owner, project, job, default)).Value!;
+    Assert(list.Count == 2, "an alternative without geometry is dropped, never replaced");
+    var l = list[0];
+    Assert(l.Strategy == "l-shaped-wings" && l.Footprint == "L_SHAPED" && l.Floors == 2 && l.RoomCount == 3
+        && l.ParkingBays == 1 && l.RequirementsStatus == "MET" && l.EvidenceStatus == "REVIEW_REQUIRED"
+        && Math.Abs(l.CirculationShare - 0.1) < 1e-9, "summary fields come from the geometry itself");
+    Assert(list[1].RequirementsStatus == "NOT_MET" && list[1].EvidenceStatus == "NOT_EVALUATED"
+        && list[1].Warnings.Single() == "COURTYARD_NARROW");
+    var table = V3CustomerViewService.Compare(list);
+    Assert(table["qualityIsNotCompliance"]!.GetValue<bool>());
+    var rows = table["rows"]!.AsArray();
+    var quality = rows.Single(r => r!["label"]!.GetValue<string>() == "Architectural quality");
+    Assert(quality["cells"]!.AsArray().Count == 2 && rows.Count == 6);
+    Assert(table["alternatives"]!.AsArray()[0]!["evidenceStatus"]!.GetValue<string>() == "REVIEW_REQUIRED",
+        "compliance is reported per alternative, separately from the score");
+}));
+
+
 foreach (var (name, run) in checks)
 {
     try
@@ -507,4 +565,27 @@ sealed class Reviews : IV3ArchitectReviewStore
 sealed class Architects(Guid architect) : IV3ArchitectDirectory
 {
     public Task<bool> IsActiveArchitectAsync(Guid id, CancellationToken c) => Task.FromResult(id == architect);
+}
+
+
+sealed class ProjectContext(Guid owner) : IV3ProjectContextPort
+{
+    public Guid Land { get; } = Guid.NewGuid();
+    public Task<JsonElement?> GetEnvelopeRequestAsync(Guid o, Guid p, CancellationToken c) =>
+        Task.FromResult<JsonElement?>(o == owner ? JsonDocument.Parse("{\"schemaVersion\":\"captain-envelope-evaluate/3\"}").RootElement : null);
+    public Task<(Guid LandRevisionId, string RuleSetVersion)?> GetRevisionBindingAsync(Guid o, Guid p, CancellationToken c) =>
+        Task.FromResult<(Guid, string)?>(o == owner ? (Land, "synthetic-fixture-v1") : null);
+}
+
+sealed class EnvelopePort : IV3EnvelopePort
+{
+    public Func<JsonElement>? Document;
+    public Task<JsonElement> EvaluateEnvelopeAsync(JsonElement request, CancellationToken c) => Task.FromResult(Document!());
+}
+
+sealed class GenerationRead : IV3GenerationReadPort
+{
+    public Func<JsonElement>? Block;
+    public Task<JsonElement?> GetV3BlockAsync(Guid o, Guid p, Guid j, CancellationToken c) =>
+        Task.FromResult<JsonElement?>(Block is null ? null : Block());
 }

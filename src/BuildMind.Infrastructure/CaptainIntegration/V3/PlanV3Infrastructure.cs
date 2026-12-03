@@ -1,11 +1,14 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using BuildMind.Application.Abstractions.Errors;
+using BuildMind.Application.Features.Generation.Contracts;
 using BuildMind.Application.Features.V3;
 using BuildMind.Infrastructure.Integration;
 using BuildMind.Infrastructure.Persistence;
 using BuildMind.Infrastructure.Persistence.Records;
+using BuildMind.Infrastructure.Persistence.Records.Planning;
 using BuildMind.Infrastructure.Persistence.Records.PlanV3;
 using Microsoft.EntityFrameworkCore;
 
@@ -399,17 +402,30 @@ internal sealed class V3RunCapture
 }
 
 /// <summary>Seeds revision 1 of each accepted V3 plan from the geometry the V3 engine produced in the same run.</summary>
-internal sealed class V3GenerationResultSink(V3RunCapture capture, IV3PlanRevisionStore revisions, TimeProvider time) : IV3GenerationResultSink
+internal sealed class V3GenerationResultSink(
+    V3RunCapture capture, IV3PlanRevisionStore revisions, BuildMindDbContext db, TimeProvider time) : IV3GenerationResultSink
 {
     public async Task StoreAsync(Guid ownerId, Guid projectId, Guid jobId, IReadOnlyList<Guid> planIds, CancellationToken ct)
     {
         if (capture.LastV3Block is not { } block || !block.TryGetProperty("alternatives", out var alts))
             return;
+        var ordinal = 0;
+        var stored = await db.Set<GenerationAlternativeV3Record>().AsNoTracking()
+            .AnyAsync(a => a.JobId == jobId, ct).ConfigureAwait(false);
         foreach (var alt in alts.EnumerateArray())
         {
             var planId = Guid.Parse(alt.GetProperty("planId").GetString()!);
             if (!planIds.Contains(planId))
                 continue;
+            if (!stored)
+                db.Add(new GenerationAlternativeV3Record
+                {
+                    Id = Guid.NewGuid(), OwnerId = ownerId, ProjectId = projectId, JobId = jobId, PlanId = planId,
+                    AlternativeId = alt.TryGetProperty("alternativeId", out var aid) ? aid.GetString() ?? planId.ToString() : planId.ToString(),
+                    Strategy = alt.GetProperty("strategy").GetString() ?? string.Empty,
+                    Footprint = alt.TryGetProperty("footprint", out var fp) ? fp.GetString() ?? string.Empty : string.Empty,
+                    Ordinal = ordinal++, PayloadJson = alt.GetRawText(), CreatedAtUtc = time.GetUtcNow().UtcDateTime,
+                });
             var geometry = alt.GetProperty("geometryV3");
             var hash = geometry.GetProperty("integrityHash").GetString()!;
             if (await revisions.GetLatestAsync(ownerId, projectId, planId, ct).ConfigureAwait(false) is not null)
@@ -419,6 +435,8 @@ internal sealed class V3GenerationResultSink(V3RunCapture capture, IV3PlanRevisi
                 { RegulationContextJson = capture.LastRegulationContextJson }, 0, ct)
                 .ConfigureAwait(false);
         }
+        if (!stored && db.ChangeTracker.HasChanges())
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
     }
 }
 
@@ -515,5 +533,112 @@ internal sealed record V3RunOutcome(string ContractVersion, string EngineVersion
             Text("reasonCategory") ?? "INTERNAL", Text("customerMessage") ?? string.Empty,
             v3.TryGetProperty("feasibleDistinctConcepts", out var f) && f.ValueKind == JsonValueKind.Number ? f.GetInt32() : 0,
             rejected, after, Text("evidenceStatus"), Text("correlationId"));
+    }
+}
+
+/// <summary>
+/// Builds the envelope request of a project (WP06) from persisted, customer-confirmed data only: the latest land
+/// revision of the project, the edge roles the customer reviewed and the published approved rules. A project whose
+/// land or edge roles are not confirmed yet produces no request, so the customer is told what is missing instead of
+/// being shown an envelope computed from assumptions.
+/// </summary>
+internal sealed class EfV3ProjectContextPort(
+    BuildMindDbContext db, ApprovedRuleVersionStore rules, V3Options options, TimeProvider time) : IV3ProjectContextPort
+{
+    public async Task<JsonElement?> GetEnvelopeRequestAsync(Guid ownerId, Guid projectId, CancellationToken ct)
+    {
+        var land = await LatestLandAsync(ownerId, projectId, ct).ConfigureAwait(false);
+        if (land is null)
+            return null;
+        var roles = EdgeRoles(land.FrameJson, await db.Set<LandEdgeRoleRecord>().AsNoTracking()
+            .Where(r => r.LandRevisionId == land.Id && r.ProjectId == projectId).ToListAsync(ct).ConfigureAwait(false));
+        // Every edge must carry a role the customer confirmed; one UNASSIGNED edge makes the envelope unanswerable.
+        if (roles.Count == 0 || roles.Contains("UNASSIGNED"))
+            return null;
+        var request = new JsonObject
+        {
+            ["schemaVersion"] = "captain-envelope-evaluate/3",
+            ["projectId"] = projectId.ToString(),
+            ["landRevisionId"] = land.Id.ToString(),
+            ["land"] = JsonNode.Parse(land.LandJson),
+            ["site"] = new JsonObject
+            {
+                ["northBearingDeg"] = SiteContextV3Mapper.GridNorthBearing(Crs(land.FrameJson)),
+                ["boundaryProvenance"] = "USER_ESTIMATED",
+                ["edgeRoles"] = new JsonArray([.. roles.Select(r => (JsonNode)r)]),
+                ["exclusions"] = new JsonArray(),
+                ["roadReservations"] = new JsonArray(),
+            },
+            ["regulation"] = new JsonObject
+            {
+                ["jurisdictionId"] = options.JurisdictionId,
+                ["onDate"] = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime).ToString("yyyy-MM-dd"),
+                ["buildingType"] = "RESIDENTIAL",
+                ["rules"] = JsonNode.Parse(JsonSerializer.Serialize(
+                    await rules.PublishedPayloadsAsync(ct).ConfigureAwait(false))),
+            },
+        };
+        return JsonSerializer.Deserialize<JsonElement>(request.ToJsonString());
+    }
+
+    public async Task<(Guid LandRevisionId, string RuleSetVersion)?> GetRevisionBindingAsync(Guid ownerId, Guid projectId,
+        CancellationToken ct)
+    {
+        var land = await LatestLandAsync(ownerId, projectId, ct).ConfigureAwait(false);
+        return land is null ? null : (land.Id, await rules.PublishedSetVersionAsync(ct).ConfigureAwait(false));
+    }
+
+    private sealed record LandRow(Guid Id, string LandJson, string? FrameJson);
+
+    private Task<LandRow?> LatestLandAsync(Guid ownerId, Guid projectId, CancellationToken ct) =>
+        db.Set<LandRevisionRecord>().AsNoTracking()
+            .Where(l => l.ProjectId == projectId
+                && db.Set<ProjectRecord>().Any(p => p.Id == projectId && p.OwnerId == ownerId))
+            .OrderByDescending(l => l.RevisionNumber)
+            .Select(l => new LandRow(l.Id, l.LandJson, l.FrameJson))
+            .FirstOrDefaultAsync(ct);
+
+    private static string? Crs(string? frameJson)
+    {
+        if (frameJson is null) return null;
+        using var document = JsonDocument.Parse(frameJson);
+        return document.RootElement.TryGetProperty("frame", out var f) && f.TryGetProperty("crs", out var c)
+            && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+    }
+
+    private static List<string> EdgeRoles(string? frameJson, List<LandEdgeRoleRecord> reviews)
+    {
+        var roles = new List<string>();
+        if (frameJson is null) return roles;
+        using var document = JsonDocument.Parse(frameJson);
+        if (!document.RootElement.TryGetProperty("edges", out var list) || list.ValueKind != JsonValueKind.Array)
+            return roles;
+        var byEdge = reviews.ToDictionary(r => r.EdgeId, r => r.Role);
+        foreach (var edge in list.EnumerateArray())
+            roles.Add(byEdge.GetValueOrDefault(edge.GetProperty("edgeId").GetGuid(), "UNASSIGNED"));
+        return roles;
+    }
+}
+
+/// <summary>Evaluates one project's buildable envelope through the Python V3 contract.</summary>
+internal sealed class PythonV3EnvelopePort(PythonServiceClient python) : IV3EnvelopePort
+{
+    public async Task<JsonElement> EvaluateEnvelopeAsync(JsonElement request, CancellationToken ct) =>
+        (await python.PostJsonVerifiedAsync<JsonElement, JsonElement>("internal/v3/envelope/evaluate", request,
+            (_, _) => true, ct).ConfigureAwait(false)).Clone();
+}
+
+/// <summary>Reads back the alternatives a finished V3 generation job produced, owner-scoped (WP07).</summary>
+internal sealed class EfV3GenerationReadPort(BuildMindDbContext db) : IV3GenerationReadPort
+{
+    public async Task<JsonElement?> GetV3BlockAsync(Guid ownerId, Guid projectId, Guid jobId, CancellationToken ct)
+    {
+        var rows = await db.Set<GenerationAlternativeV3Record>().AsNoTracking()
+            .Where(a => a.OwnerId == ownerId && a.ProjectId == projectId && a.JobId == jobId)
+            .OrderBy(a => a.Ordinal).Select(a => a.PayloadJson).ToListAsync(ct).ConfigureAwait(false);
+        if (rows.Count == 0)
+            return null;
+        var block = new JsonObject { ["alternatives"] = new JsonArray([.. rows.Select(r => JsonNode.Parse(r))]) };
+        return JsonSerializer.Deserialize<JsonElement>(block.ToJsonString());
     }
 }

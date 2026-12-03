@@ -183,3 +183,29 @@ internal sealed class ArchitectReviewV3RecordConfiguration : IEntityTypeConfigur
             .HasConstraintName("fk_architect_reviews_v3_users_architect_id");
     }
 }
+
+internal sealed class GenerationAlternativeV3RecordConfiguration : IEntityTypeConfiguration<GenerationAlternativeV3Record>
+{
+    public void Configure(EntityTypeBuilder<GenerationAlternativeV3Record> b)
+    {
+        b.ToTable("generation_alternatives_v3");
+        b.HasKey(r => r.Id).HasName("pk_generation_alternatives_v3");
+        b.Property(r => r.Id).HasColumnName("id").ValueGeneratedNever();
+        b.Property(r => r.OwnerId).HasColumnName("owner_id").IsRequired();
+        b.Property(r => r.ProjectId).HasColumnName("project_id").IsRequired();
+        b.Property(r => r.JobId).HasColumnName("job_id").IsRequired();
+        b.Property(r => r.PlanId).HasColumnName("plan_id").IsRequired();
+        b.Property(r => r.AlternativeId).HasColumnName("alternative_id").HasMaxLength(64).IsRequired();
+        b.Property(r => r.Strategy).HasColumnName("strategy").HasMaxLength(64).IsRequired();
+        b.Property(r => r.Footprint).HasColumnName("footprint").HasMaxLength(32).IsRequired();
+        b.Property(r => r.Ordinal).HasColumnName("ordinal").IsRequired();
+        b.Property(r => r.PayloadJson).HasColumnName("payload_json").HasColumnType("json").IsRequired();
+        b.Property(r => r.CreatedAtUtc).HasColumnName("created_at_utc").IsRequired();
+        b.HasIndex(r => new { r.JobId, r.AlternativeId }).IsUnique().HasDatabaseName("ux_generation_alternatives_v3_job_alt");
+        b.HasIndex(r => new { r.OwnerId, r.ProjectId, r.JobId }).HasDatabaseName("ix_generation_alternatives_v3_owner_project_job");
+        b.HasOne<UserRecord>().WithMany().HasForeignKey(r => r.OwnerId).OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("fk_generation_alternatives_v3_users_owner_id");
+        b.HasOne<ProjectRecord>().WithMany().HasForeignKey(r => r.ProjectId).OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("fk_generation_alternatives_v3_projects_project_id");
+    }
+}

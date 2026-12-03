@@ -109,3 +109,22 @@ internal sealed class ArchitectReviewV3Record
     public DateTime UpdatedAtUtc { get; set; }
     public long Version { get; set; }
 }
+
+/// <summary>
+/// One architectural alternative produced by a V3 generation run, kept so the customer can compare and select
+/// after the job finishes (WP07). Append-only: a rerun creates a new job, never rewrites an earlier alternative.
+/// </summary>
+internal sealed class GenerationAlternativeV3Record
+{
+    public Guid Id { get; init; }
+    public Guid OwnerId { get; init; }
+    public Guid ProjectId { get; init; }
+    public Guid JobId { get; init; }
+    public Guid PlanId { get; init; }
+    public required string AlternativeId { get; init; }
+    public required string Strategy { get; init; }
+    public required string Footprint { get; init; }
+    public int Ordinal { get; init; }
+    public required string PayloadJson { get; init; }
+    public DateTime CreatedAtUtc { get; init; }
+}

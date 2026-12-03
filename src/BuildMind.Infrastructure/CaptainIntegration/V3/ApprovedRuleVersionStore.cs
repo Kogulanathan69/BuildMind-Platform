@@ -152,6 +152,23 @@ public sealed class ApprovedRuleVersionStore
         return output;
     }
 
+    /// <summary>
+    /// Identifies the published rule set a result was computed against: the ordered rule ids and versions, hashed.
+    /// Two results carrying the same version were produced from exactly the same rules; publishing or unpublishing
+    /// one rule changes it. "none" when nothing is published, so an answer can never imply rules that do not exist.
+    /// </summary>
+    public async Task<string> PublishedSetVersionAsync(CancellationToken token)
+    {
+        var rows = await _context.Set<RegulationRuleVersionRecord>().AsNoTracking()
+            .Where(r => r.Publication == "PUBLISHED" && (r.Synthetic || _options.RealRuleActivationAuthorised))
+            .OrderBy(r => r.RuleId).ThenBy(r => r.Version)
+            .Select(r => new { r.RuleId, r.Version }).ToListAsync(token).ConfigureAwait(false);
+        if (rows.Count == 0)
+            return "none";
+        var text = string.Join("\n", rows.Select(r => $"{r.RuleId}@{r.Version}"));
+        return "ruleset:" + V3Hashing.Sha256Hex(text)[..16];
+    }
+
     internal static bool TryRead(JsonElement root, out string ruleId, out int version, out string category, out bool synthetic,
         out DateOnly from, out DateOnly? to, out string reviewer, out DateOnly reviewedOn)
     {

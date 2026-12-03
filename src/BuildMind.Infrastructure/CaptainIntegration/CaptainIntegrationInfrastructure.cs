@@ -181,6 +181,15 @@ public static class CaptainIntegrationInfrastructure
             p.GetRequiredService<BuildMind.Application.Features.V3.IV3RefinementProposalStore>(),
             p.GetRequiredService<BuildMind.Application.Features.V3.V3PlanEditingService>(), p.GetService<TimeProvider>() ?? TimeProvider.System,
             p.GetService<BuildMind.Application.Features.V3.IV3AiProposalProvider>()));
+        // WP06 / WP07: customer-facing envelope and alternative comparison reads.
+        services.TryAddScoped<BuildMind.Application.Features.V3.IV3ProjectContextPort, V3.EfV3ProjectContextPort>();
+        services.TryAddScoped<BuildMind.Application.Features.V3.IV3EnvelopePort, V3.PythonV3EnvelopePort>();
+        services.TryAddScoped<BuildMind.Application.Features.V3.IV3GenerationReadPort, V3.EfV3GenerationReadPort>();
+        services.TryAddScoped(p => new BuildMind.Application.Features.V3.V3CustomerViewService(
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3ProjectContextPort>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3EnvelopePort>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3GenerationReadPort>(),
+            p.GetService<TimeProvider>() ?? TimeProvider.System));
         services.TryAddScoped(p => new V3.V3RuleChecker(p.GetRequiredService<BuildMind.Infrastructure.Integration.PythonServiceClient>()));
         services.TryAddScoped<BuildMind.Application.Features.V3.IV3ArchitectReviewStore, V3.EfArchitectReviewStore>();
         services.TryAddScoped<BuildMind.Application.Features.V3.IV3ArchitectDirectory, V3.PrincipalArchitectDirectory>();

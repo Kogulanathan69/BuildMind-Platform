@@ -249,7 +249,7 @@ def _polys(floor: dict):
 def _slot_room(floors: list[dict], slot_id: str):
     for f in floors:
         for r in f["rooms"]:
-            if r["id"].endswith(slot_id) or r.get("slotId") == slot_id:
+            if r.get("slotId") == slot_id or (r.get("slotId") is None and r["id"].endswith(slot_id)):
                 return f, r
     return None, None
 

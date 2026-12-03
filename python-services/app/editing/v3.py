@@ -130,8 +130,8 @@ def to_v01(doc: dict) -> dict:
     for f in doc["floors"]:
         floors.append({
             "id": f"floor-{f['level']}", "level": f["level"],
-            "rooms": [{"id": s["id"], "name": s["name"], "type": s["type"], "polygon": [dict(p) for p in s["polygon"]],
-                       "wallIds": list(s["wallIds"])} for s in f["spaces"]],
+            "rooms": [{"id": s["id"], "slotId": s.get("slotId"), "name": s["name"], "type": s["type"],
+                       "polygon": [dict(p) for p in s["polygon"]], "wallIds": list(s["wallIds"])} for s in f["spaces"]],
             "walls": [{"id": w["id"], "start": dict(w["start"]), "end": dict(w["end"]), "thickness": w["thicknessM"]} for w in f["walls"]],
             "openings": [{"id": o["id"], "type": o["kind"], "wallId": o["wallId"], "offset": o["offsetM"], "width": o["widthM"]}
                          for o in f["openings"]],
@@ -294,6 +294,7 @@ def apply(g01: dict, furniture: list[dict], stair_prefs: dict[str, str], op) -> 
             raise EditError("CIRCULATION_CANNOT_BE_SWAPPED")
         a["type"], b["type"] = b["type"], a["type"]
         a["name"], b["name"] = b["name"], a["name"]
+        a["slotId"], b["slotId"] = b.get("slotId"), a.get("slotId")
         furniture[:] = [f for f in furniture if f["spaceId"] not in (a["id"], b["id"])]
         return f"Exchanged {b['name']} and {a['name']}"
     if op.op == "RENAME_ROOM":
@@ -321,8 +322,13 @@ def apply(g01: dict, furniture: list[dict], stair_prefs: dict[str, str], op) -> 
 
 
 # ------------------------------------------------------------------------------------------------ validation
-def validate(doc: dict, g01: dict, furniture_moved: bool, req=None, slot_of_space=None, regulation=None) -> tuple[list[dict], list[dict]]:
-    """(rejections, warnings) for a re-derived revision."""
+def validate(doc: dict, g01: dict, furniture_moved: bool, req=None, slot_of_space=None, regulation=None,
+             slots=None) -> tuple[list[dict], list[dict]]:
+    """(rejections, warnings) for a re-derived revision.
+
+    With ``slots`` (the room programme) the requirement-slot mapping is re-checked after the edit, so a room
+    cannot silently lose its identity, be duplicated, change type or fall below its requested minimum size.
+    """
     from shapely.geometry import LineString, Polygon
     from shapely.ops import unary_union
 
@@ -422,12 +428,17 @@ def validate(doc: dict, g01: dict, furniture_moved: bool, req=None, slot_of_spac
                 r("REGULATION_CHECK_FAILED", f"{c.category}: {c.message}", getattr(c, "ruleId", None))
             elif c.outcome in ("REVIEW_REQUIRED", "INSUFFICIENT_EVIDENCE"):
                 w("REGULATION_" + c.outcome, f"{c.category}")
+    # The authoritative mapping is the slot id each space carries; the caller's map is only a fallback for
+    # revisions produced before slot identity existed (WP09 / BL-19).
+    derived = {s["id"]: s["slotId"] for f in doc["floors"] for s in f["spaces"] if s.get("slotId")}
+    slot_of_space = derived or (slot_of_space or {})
     if req is not None:
         from app.architecture.requirements_v3 import RequirementsV3, evaluate, unmet_mandatory
 
         model = RequirementsV3.model_validate(req)
         gross = doc["areas"]["grossFloorAreaM2"]
-        floors01 = [{"level": f["level"], "rooms": [{"id": s["id"], "type": s["type"], "polygon": s["polygon"], "wallIds": s["wallIds"]}
+        floors01 = [{"level": f["level"], "rooms": [{"id": s["id"], "slotId": s.get("slotId"), "type": s["type"],
+                                                    "polygon": s["polygon"], "wallIds": s["wallIds"]}
                                                     for s in f["spaces"]],
                      "openings": [{"type": o["kind"], "wallId": o["wallId"], "width": o["widthM"]} for o in f["openings"]]}
                     for f in doc["floors"]]
@@ -438,6 +449,14 @@ def validate(doc: dict, g01: dict, furniture_moved: bool, req=None, slot_of_spac
         for x in results:
             if x["status"] in ("NOT_MET", "PARTIAL") and x["priority"] == "PREFERRED":
                 w("PREFERENCE_" + x["status"], x["requirement"])
+    if slots is not None:
+        from app.architecture.requirements_v3 import RequirementsV3
+        from app.architecture.slots_v3 import validate_slots
+
+        mapping = validate_slots(doc, slots, RequirementsV3.model_validate(req) if req is not None else None)
+        for issue in mapping["issues"]:
+            (r if issue["severity"] == "BLOCKING" else w)(issue["code"], issue["message"],
+                                                          issue["refs"][0] if issue["refs"] else None)
     return rej, warn
 
 

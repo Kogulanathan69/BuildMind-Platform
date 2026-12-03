@@ -418,6 +418,9 @@ def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None) -> dict:
         from app.architecture.site_layout import validate_site_access
 
         extras["siteAccessValidation"] = validate_site_access(geometry_v3)
+        from app.architecture.slots_v3 import validate_slots
+
+        extras["slotValidation"] = validate_slots(geometry_v3, slots, req)
         extras["regulationValidation"] = _regulation_evidence(request.land, run.regulation, geometry_v3, run.design.parkingSpaces)
         extras["quality"] = _furniture_adjusted(extras["quality"], extras["furnitureValidation"])
         alternatives.append({"alternativeId": alt["alternativeId"], "planId": alt["geometry"]["planId"],
@@ -620,7 +623,7 @@ def build_geometry_v3(request, geometry: dict, concept, run, env) -> dict:
     design = {k: v for k, v in run.design.model_dump().items() if v is not None and k != "parkingSpaces"}
     doc = upgrade_v01(geometry, algorithm_version="bm-architectural-engine/3", site=site_model(request.land, run.site),
                       envelope=envelope, design=design, site_elements=elements, courtyards=concept.courtyards,
-                      footprint=concept.footprint, furniture_set="v3")
+                      footprint=concept.footprint, furniture_set="v3", slot_of_room=concept.slot_of_room)
     return json.loads(doc.model_dump_json())
 
 

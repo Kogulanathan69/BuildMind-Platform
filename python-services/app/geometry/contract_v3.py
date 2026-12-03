@@ -101,6 +101,9 @@ class Space(_M):
     polygon: list[Pt]
     wallIds: list[str]
     polygonAreaM2: float
+    # Authoritative requirement identity (WP09 / BL-19): the slot this space realises. None for circulation the
+    # engine generates and for geometry produced before slot identity existed (V1/V2 and early V3 revisions).
+    slotId: str | None = None
 
 
 class Wall(_M):
@@ -362,6 +365,7 @@ def upgrade_v01(
     design: dict | None = None,
     site_elements: list[SiteElement] | None = None,
     courtyards: list | None = None,
+    slot_of_room: dict[str, str] | None = None,
     footprint: str = "UNKNOWN",
     furniture_set: str = "v1",
     furniture_override: list[dict] | None = None,
@@ -423,6 +427,7 @@ def upgrade_v01(
                 id=room["id"], code=_code(code_counter), name=room.get("name") or room["type"], type=room["type"],
                 category=_category(room["type"]), polygon=[_pt(p) for p in room["polygon"]],
                 wallIds=list(room["wallIds"]), polygonAreaM2=_r(area),
+                slotId=room.get("slotId") or (slot_of_room or {}).get(room["id"]),
             ))
             code_counter += 1
         out_walls = [Wall(id=w["id"], start=_pt(w["start"]), end=_pt(w["end"]), thicknessM=_r(w["thickness"]),

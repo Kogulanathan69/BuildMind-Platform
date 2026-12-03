@@ -14,6 +14,8 @@ G06 is on hold, so the server refuses such rules even if a caller tries to send 
 from __future__ import annotations
 
 import json
+import logging
+import time
 from datetime import date
 from math import hypot
 from typing import Annotated, Literal
@@ -100,6 +102,8 @@ class GenerationRunRequestV3(ContractModel):
     design: DesignInputsV3 = DesignInputsV3()
     syntheticReviewedSetbacks: StrictBool = False  # ignored on V3 (kept for envelope symmetry with v1/v2)
     requirements: RequirementsV3 | None = None  # bm-requirements/3.0 (WP01); None = programme only
+    correlationId: str | None = None  # echoed in the v3 block so one run can be followed across the stack
+    timeLimitSeconds: float | None = None  # wall-clock budget; exceeding it ends the run as GENERATION_TIMEOUT
 
 
 # Most decisive first: the reason a customer must resolve before anything else can be evaluated.
@@ -205,7 +209,22 @@ def evaluate_envelope_request(req: EnvelopeEvaluationRequestV3) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------ generation
-def run_generation_v3(run: GenerationRunRequestV3) -> dict:
+def run_generation_v3(run: GenerationRunRequestV3, cancelled=None) -> dict:
+    """Run V3 generation and answer with the versioned V3 response contract whatever happens (WP08 / BL-18).
+
+    Every execution path — early validation, envelope, requirements, engine, post-validation, dependency failure,
+    timeout, cancellation and internal error — returns the same document shape with the V3 engine version, a
+    stable reason code, its category and a message that is safe to show a customer.
+    """
+    try:
+        return _run_generation_v3(run, cancelled)
+    except Exception as error:   # never leak a stack trace or a half-built document to the caller
+        logging.getLogger(__name__).exception("V3 generation failed")
+        document = _v3_unavailable(run.input, "INTERNAL_ERROR", type(error).__name__)
+        return _with_v3(document, run, None, (), status="INTERNAL_ERROR", code="INTERNAL_ERROR")
+
+
+def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None) -> dict:
     from shapely.geometry import Polygon
 
     from app.architecture.assessment import plan_metrics
@@ -227,7 +246,8 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
         )
     except ParcelError as error:
         code = str(error)
-        return _failure(request, "UNSUPPORTED" if code.endswith("_UNSUPPORTED") else "INFEASIBLE", code)
+        outcome = "UNSUPPORTED" if code.endswith("_UNSUPPORTED") else "INFEASIBLE"
+        return _with_v3(_failure(request, outcome, code), run, None, (), status=outcome, code=code)
 
     floors = request.floorCount
     applicability = resolve_v3(request.land, run.regulation, floors, tuple(s.roomType for s in request.roomProgram.rooms))
@@ -236,15 +256,21 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
         blocking = [c for c in env.diagnostics if c in (
             "ENVELOPE_EMPTY", "PLOT_BELOW_MINIMUM", "FLOORS_EXCEED_CAPACITY", "FOOTPRINT_EXCEEDS_CAPACITY",
             "GFA_EXCEEDS_CAPACITY")]
-        return _failure(request, "INFEASIBLE", blocking[0] if blocking else env.diagnostics[0])
+        code = blocking[0] if blocking else env.diagnostics[0]
+        return _with_v3(_failure(request, "INFEASIBLE", code), run, None, (), status="INFEASIBLE", code=code,
+                        evidence=env.status)
     if not env.envelopeParts:
-        return _failure(request, "NEEDS_REVIEW", decisive_review_code(env.diagnostics))
+        code = decisive_review_code(env.diagnostics)
+        return _with_v3(_failure(request, "NEEDS_REVIEW", code), run, None, (), status="NEEDS_REVIEW", code=code,
+                        evidence=env.status)
     if len(env.envelopeParts) > 1:
-        return _failure(request, "NEEDS_REVIEW", "ENVELOPE_DISCONNECTED")
+        return _with_v3(_failure(request, "NEEDS_REVIEW", "ENVELOPE_DISCONNECTED"), run, None, (),
+                        status="NEEDS_REVIEW", code="ENVELOPE_DISCONNECTED", evidence=env.status)
 
     slots = list(request.roomProgram.rooms)
     if any(getattr(s, "floorLevel", 0) >= floors for s in slots):
-        return _failure(request, "INFEASIBLE", "UPPER_FLOOR_LAYOUT_UNSATISFIABLE")
+        return _with_v3(_failure(request, "INFEASIBLE", "UPPER_FLOOR_LAYOUT_UNSATISFIABLE"), run, None, (),
+                        status="INFEASIBLE", code="UPPER_FLOOR_LAYOUT_UNSATISFIABLE", evidence=env.status)
 
     ring = _exterior(request.land)
     parcel = Polygon(ring)
@@ -271,9 +297,10 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
     if blocking:
         from app.internal.generation import _diagnostic
 
-        return _failure(request, "NEEDS_REVIEW", "REQUIREMENTS_CONFLICT",
-                        [_diagnostic("REQUIREMENTS_CONFLICT", "CRITICAL", "; ".join(c["message"] for c in blocking))]) | {
-            "v3": {"engine": V3_ENGINE, "requirementsConflicts": conflicts}}
+        failure = _failure(request, "NEEDS_REVIEW", "REQUIREMENTS_CONFLICT",
+                           [_diagnostic("REQUIREMENTS_CONFLICT", "CRITICAL", "; ".join(c["message"] for c in blocking))])
+        return _with_v3(failure, run, None, conflicts, status="NEEDS_REVIEW", code="REQUIREMENTS_CONFLICT",
+                        evidence=env.status)
     if req is not None and run.design.parkingSpaces is None and req.parkingSpaces is not None:
         run = run.model_copy(update={"design": run.design.model_copy(update={"parkingSpaces": req.parkingSpaces})})
 
@@ -281,11 +308,29 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
     if req is not None and req.accessibility.minDoorWidthM:
         defaults = replace(defaults, minDoorWidthM=req.accessibility.minDoorWidthM)
     prefs = engine_preferences(req, ALL_STRATEGIES)
+    deadline = time.monotonic() + run.timeLimitSeconds if run.timeLimitSeconds else None
+    timed_out = False
+
+    def stop() -> bool:
+        nonlocal timed_out
+        if deadline is not None and time.monotonic() > deadline:
+            timed_out = True
+            return True
+        return bool(cancelled and cancelled())
+
     result = generate_concepts(slots=slots, buildable=buildable, defaults=defaults, id_factory=id_factory,
-                               preferences=prefs)
+                               preferences=prefs, cancelled=stop)
     if not result.ranked:
-        outcome = "INFEASIBLE" if (result.failure or "GENERATION_FAILED") in _ARCH_INFEASIBLE else "NEEDS_REVIEW"
-        return _with_v3(_failure(request, outcome, result.failure or "GENERATION_FAILED"), result, conflicts)
+        code = result.failure or "GENERATION_FAILED"
+        if code == "GENERATION_CANCELLED" and timed_out:
+            code = "GENERATION_TIMEOUT"
+        if code in ("GENERATION_TIMEOUT", "GENERATION_CANCELLED"):
+            status = "TIMEOUT" if code == "GENERATION_TIMEOUT" else "CANCELLED"
+            return _with_v3(_v3_unavailable(request, code), run, result, conflicts, status=status, code=code,
+                            evidence=env.status)
+        outcome = "INFEASIBLE" if code in _ARCH_INFEASIBLE else "NEEDS_REVIEW"
+        return _with_v3(_failure(request, outcome, code), run, result, conflicts, status=outcome, code=code,
+                        evidence=env.status)
 
     accepted = []
     capacity_failures: list[str] = []
@@ -333,7 +378,9 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
                    f"(strategies tried: {len(prefs.strategies)}); fewer than three are not padded.")
         outcome = "INFEASIBLE" if code in _ARCH_INFEASIBLE or code.endswith("_EXCEEDS_CAPACITY") else "NEEDS_REVIEW"
         failure = _failure(request, outcome, code, [_diagnostic(code, "CRITICAL", message if code == "INSUFFICIENT_DIVERSITY" else None)])
-        return _with_v3(failure, result, conflicts, feasible=len(chosen), rejected_after=capacity_failures)
+        status = "PARTIAL" if chosen else outcome
+        return _with_v3(failure, run, result, conflicts, status=status, code=code, feasible=len(chosen),
+                        rejected_after=capacity_failures, evidence=env.status)
     kept = [c for c, _ in chosen]
 
     extra: list[tuple[str, str | None]] = []
@@ -358,7 +405,9 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
                                        rule_set_version=applied_rule_set_version(env),
                                        algorithm_version=V3_ALGORITHM_VERSION)
     if document.get("outcome") != "SUCCESS":
-        return document
+        code = document.get("reasonCode") or "GENERATION_FAILED"
+        return _with_v3(document, run, result, conflicts, status=document.get("outcome") or "NEEDS_REVIEW", code=code,
+                        feasible=len(accepted), rejected_after=capacity_failures, evidence=env.status)
     alternatives = []
     from app.geometry.furniture_v3 import validate_furniture
 
@@ -377,20 +426,117 @@ def run_generation_v3(run: GenerationRunRequestV3) -> dict:
                              "slotOfSpace": dict(sorted(concept.slot_of_room.items())),
                              **{k: v for k, v in extras.items() if k != "unmetMandatory"},
                              "geometryV3": geometry_v3})
-    document["v3"] = {"engine": V3_ENGINE, "requirementsConflicts": conflicts, "alternatives": alternatives,
-                      "feasibleDistinctConcepts": len(accepted), "rejectedStrategies": result.rejected,
-                      "rejectedAfterValidation": capacity_failures}
-    return document
+    return _with_v3(document, run, result, conflicts, status="SUCCESS", code=None, feasible=len(accepted),
+                    rejected_after=capacity_failures, alternatives=alternatives, evidence=env.status)
 
 
 V3_ALGORITHM_VERSION = "bm-architectural-engine/3"  # explicit engine reporting: never the V2 string on this path
 V3_ENGINE = {"engineVersion": "v3", "architecturalEngine": "bm-architectural-engine/3",
              "strategies": list(__import__("app.architecture.engine", fromlist=["ALL_STRATEGIES"]).ALL_STRATEGIES)}
 
+# ---------------------------------------------------------------- WP08 / BL-18: one response contract, every path
+V3_RESULT_CONTRACT = "bm-generation-result/3"
 
-def _with_v3(document: dict, result, conflicts, feasible: int = 0, rejected_after=()) -> dict:
-    return document | {"v3": {"engine": V3_ENGINE, "requirementsConflicts": conflicts, "feasibleDistinctConcepts": feasible,
-                              "rejectedStrategies": result.rejected, "rejectedAfterValidation": list(rejected_after)}}
+# Stable reason code -> (category, message that is safe to show a customer). Categories are the failure classes of
+# the directive; every V3 execution path ends in exactly one of them, including the early returns.
+_CATEGORY_MESSAGES = {
+    "SUCCESS": "Architectural alternatives were generated for this land and programme.",
+    "PARTIAL": "Fewer alternatives than requested could be generated for this land and programme.",
+    "REQUIREMENTS_INFEASIBLE": "The requirements cannot all be satisfied together; resolve the conflicts and try again.",
+    "LAND_INSUFFICIENT": "The buildable land is not large enough for this programme.",
+    "EVIDENCE_MISSING": "Regulatory information needed for this site is not established, so nothing is assumed.",
+    "PARCEL_INVALID": "The confirmed parcel geometry cannot be used for generation.",
+    "SITE_CONTEXT_INVALID": "The site context (road frontage, edge roles or orientation) is incomplete.",
+    "REQUIREMENTS_INVALID": "The requirements could not be read as a valid programme.",
+    "STRATEGY_UNSUPPORTED": "No supported architectural strategy fits this programme.",
+    "GEOMETRY_INVALID": "The generated geometry did not pass validation, so it was discarded.",
+    "DEPENDENCY_UNAVAILABLE": "A service this generation depends on is unavailable.",
+    "TIMEOUT": "Generation took longer than the time allowed and was stopped.",
+    "CANCELLED": "Generation was cancelled.",
+    "UNAUTHORIZED": "This generation request is not authorised.",
+    "INTERNAL": "Generation could not be completed because of an internal error.",
+}
+_CODE_CATEGORY = {
+    "REQUIREMENTS_CONFLICT": "REQUIREMENTS_INFEASIBLE",
+    "BUILDABLE_AREA_INSUFFICIENT": "LAND_INSUFFICIENT", "ENVELOPE_EMPTY": "LAND_INSUFFICIENT",
+    "PLOT_BELOW_MINIMUM": "LAND_INSUFFICIENT", "FOOTPRINT_EXCEEDS_CAPACITY": "LAND_INSUFFICIENT",
+    "GFA_EXCEEDS_CAPACITY": "LAND_INSUFFICIENT", "FLOORS_EXCEED_CAPACITY": "LAND_INSUFFICIENT",
+    "ROOM_PROGRAM_SIZE_UNSUPPORTED": "LAND_INSUFFICIENT",
+    "SETBACK_NOT_ESTABLISHED": "EVIDENCE_MISSING", "RULE_UNRESOLVED": "EVIDENCE_MISSING",
+    "RULE_CONFLICT": "EVIDENCE_MISSING", "CAPACITY_NOT_ESTABLISHED": "EVIDENCE_MISSING",
+    "ROAD_CENTRELINE_NOT_ESTABLISHED": "EVIDENCE_MISSING", "FLOOR_HEIGHT_NOT_ESTABLISHED": "EVIDENCE_MISSING",
+    "RULE_EXCEPTIONS_REVIEW": "EVIDENCE_MISSING", "HEIGHT_DATUM_REVIEW": "EVIDENCE_MISSING",
+    "CATEGORY_NOT_EVALUATED": "EVIDENCE_MISSING",
+    "PARCEL_INVALID": "PARCEL_INVALID", "POLYGON_INVALID": "PARCEL_INVALID",
+    "PARCEL_COMPLEXITY_UNSUPPORTED": "PARCEL_INVALID", "PARCEL_PRECISION_UNSUPPORTED": "PARCEL_INVALID",
+    "INPUT_REVISION_MISMATCH": "PARCEL_INVALID",
+    "EDGE_ROLES_INCOMPLETE": "SITE_CONTEXT_INVALID", "EDGE_ROLE_UNRESOLVED": "SITE_CONTEXT_INVALID",
+    "ENVELOPE_DISCONNECTED": "SITE_CONTEXT_INVALID",
+    "UPPER_FLOOR_LAYOUT_UNSATISFIABLE": "STRATEGY_UNSUPPORTED", "UPPER_FLOOR_NOT_SUPPORTED": "STRATEGY_UNSUPPORTED",
+    "INSUFFICIENT_DIVERSITY": "STRATEGY_UNSUPPORTED", "GENERATION_FAILED": "STRATEGY_UNSUPPORTED",
+    "GENERATION_TIMEOUT": "TIMEOUT", "GENERATION_CANCELLED": "CANCELLED",
+    "GENERATION_UNAVAILABLE": "DEPENDENCY_UNAVAILABLE", "DEPENDENCY_UNAVAILABLE": "DEPENDENCY_UNAVAILABLE",
+    "UNAUTHORIZED": "UNAUTHORIZED", "INTERNAL_ERROR": "INTERNAL",
+}
+
+
+def v3_category(code: str | None) -> str:
+    """Category of a V3 reason code. Unknown codes are classified by their shape, never silently called success."""
+    if not code:
+        return "SUCCESS"
+    if code in _CODE_CATEGORY:
+        return _CODE_CATEGORY[code]
+    if code.startswith("REGULATION_CHECK_FAILED"):
+        return "EVIDENCE_MISSING"
+    if code.startswith("MANDATORY_REQUIREMENT_NOT_MET") or code.startswith("REQUIREMENTS_"):
+        return "REQUIREMENTS_INFEASIBLE"
+    if code.startswith("COURTYARD_") or code.startswith("L_SHAPE_") or code.startswith("STAIR_") \
+            or code.startswith("STRATEGY_"):
+        return "STRATEGY_UNSUPPORTED"
+    if code.endswith("_UNSUPPORTED"):
+        return "STRATEGY_UNSUPPORTED"
+    if code.startswith("ENVELOPE_") or code.startswith("WALL_") or code.startswith("ROOM_"):
+        return "GEOMETRY_INVALID"
+    return "INTERNAL"
+
+
+def _v3_block(run: GenerationRunRequestV3 | None, *, status: str, code: str | None, result=None, conflicts=(),
+              feasible: int = 0, rejected_after=(), alternatives=None, evidence: str | None = None) -> dict:
+    category = "SUCCESS" if status == "SUCCESS" else ("PARTIAL" if status == "PARTIAL" else v3_category(code))
+    block = {
+        "contractVersion": V3_RESULT_CONTRACT,
+        "engine": V3_ENGINE,
+        "status": status,
+        "reasonCode": code,
+        "reasonCategory": category,
+        "customerMessage": _CATEGORY_MESSAGES[category],
+        "requirementsConflicts": list(conflicts),
+        "feasibleDistinctConcepts": feasible,
+        "rejectedStrategies": dict(result.rejected) if result is not None else {},
+        "rejectedAfterValidation": list(rejected_after),
+        "evidenceStatus": evidence,
+        "correlationId": run.correlationId if run is not None else None,
+    }
+    block["alternatives"] = list(alternatives) if alternatives is not None else []
+    return block
+
+
+def _v3_unavailable(request, code: str, detail: str | None = None) -> dict:
+    """An UNAVAILABLE envelope keeps the V2 invariant reasonCode=GENERATION_UNAVAILABLE; the precise V3 code
+    (timeout, cancellation, internal error) is carried by the diagnostics and by the v3 block."""
+    from app.internal.generation import _diagnostic, _failure
+
+    return _failure(request, "UNAVAILABLE", code, [_diagnostic(code, "CRITICAL", detail)])
+
+
+def _with_v3(document: dict, run, result, conflicts, *, status: str, code: str | None, feasible: int = 0,
+             rejected_after=(), alternatives=None, evidence: str | None = None) -> dict:
+    """Every V3 response — success, partial or failure — leaves through here, with the V3 engine version."""
+    document = dict(document)
+    document["algorithmVersion"] = V3_ALGORITHM_VERSION
+    document["v3"] = _v3_block(run, status=status, code=code, result=result, conflicts=conflicts, feasible=feasible,
+                               rejected_after=rejected_after, alternatives=alternatives, evidence=evidence)
+    return document
 
 
 def _turn_rings(rings, quarter_turns: int):

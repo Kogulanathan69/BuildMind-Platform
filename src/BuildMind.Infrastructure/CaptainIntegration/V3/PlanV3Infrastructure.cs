@@ -384,8 +384,18 @@ internal sealed class V3RunCapture
 {
     public JsonElement? LastV3Block { get; set; }
 
+    /// <summary>The V3 response contract of the last run (bm-generation-result/3): status, stable reason code,
+    /// category and the message that is safe to show a customer. Null when the run did not take the V3 path.</summary>
+    public V3RunOutcome? LastV3Outcome { get; set; }
+
     /// <summary>{land, regulation, parkingSpaces} sent with that run, kept with revision 1 for per-revision evidence.</summary>
     public string? LastRegulationContextJson { get; set; }
+
+    /// <summary>Correlation id sent with the run so one generation can be followed across python, API and logs.</summary>
+    public string? CorrelationId { get; set; }
+
+    /// <summary>Wall-clock budget sent to the engine; exceeding it ends the run as a timeout, not a hang.</summary>
+    public double? TimeLimitSeconds { get; set; }
 }
 
 /// <summary>Seeds revision 1 of each accepted V3 plan from the geometry the V3 engine produced in the same run.</summary>
@@ -478,4 +488,32 @@ public sealed class V3RuleChecker
 
     public async Task<JsonElement> CheckAsync(JsonElement payload, CancellationToken ct) =>
         (await _python.PostJsonVerifiedAsync<object, JsonElement>("internal/v3/rules/check", payload, (_, _) => true, ct).ConfigureAwait(false)).Clone();
+}
+
+/// <summary>WP08 / BL-18: the versioned outcome every V3 generation path reports, whatever happened.</summary>
+internal sealed record V3RunOutcome(string ContractVersion, string EngineVersion, string Status, string? ReasonCode,
+    string ReasonCategory, string CustomerMessage, int FeasibleDistinctConcepts,
+    IReadOnlyDictionary<string, string> RejectedStrategies, IReadOnlyList<string> RejectedAfterValidation,
+    string? EvidenceStatus, string? CorrelationId)
+{
+    public static V3RunOutcome? From(JsonElement? block)
+    {
+        if (block is not { ValueKind: JsonValueKind.Object } v3 || !v3.TryGetProperty("contractVersion", out var contract))
+            return null;
+        string? Text(string name) => v3.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+        var rejected = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (v3.TryGetProperty("rejectedStrategies", out var rs) && rs.ValueKind == JsonValueKind.Object)
+            foreach (var entry in rs.EnumerateObject())
+                rejected[entry.Name] = entry.Value.GetString() ?? string.Empty;
+        var after = v3.TryGetProperty("rejectedAfterValidation", out var ra) && ra.ValueKind == JsonValueKind.Array
+            ? ra.EnumerateArray().Select(x => x.GetString() ?? string.Empty).ToList()
+            : [];
+        var engine = v3.TryGetProperty("engine", out var e) && e.TryGetProperty("engineVersion", out var ev)
+            ? ev.GetString() ?? string.Empty
+            : string.Empty;
+        return new V3RunOutcome(contract.GetString() ?? string.Empty, engine, Text("status") ?? "UNKNOWN", Text("reasonCode"),
+            Text("reasonCategory") ?? "INTERNAL", Text("customerMessage") ?? string.Empty,
+            v3.TryGetProperty("feasibleDistinctConcepts", out var f) && f.ValueKind == JsonValueKind.Number ? f.GetInt32() : 0,
+            rejected, after, Text("evidenceStatus"), Text("correlationId"));
+    }
 }

@@ -37,7 +37,7 @@ public interface IV3ArchitectDirectory
     Task<bool> IsActiveArchitectAsync(Guid userId, CancellationToken cancellationToken);
 }
 
-public sealed record V3ReviewView(V3ArchitectReview Review, bool Superseded, int LatestRevision);
+public sealed record V3ReviewView(V3ArchitectReview Review, bool Superseded, int LatestRevision, IReadOnlyList<ArtifactRecord> Files);
 
 public sealed class V3ArchitectReviewService(
     IV3ArchitectReviewStore reviews,
@@ -81,7 +81,12 @@ public sealed class V3ArchitectReviewService(
             return V3Outcome<V3ReviewView>.Fail(V3Status.NotFound, "REVIEW_NOT_FOUND");
         var latest = await revisions.GetLatestAsync(review.OwnerId, review.ProjectId, review.PlanId, ct).ConfigureAwait(false);
         var latestRevision = latest?.Revision ?? review.Revision;
-        return V3Outcome<V3ReviewView>.Ok(new V3ReviewView(review, latestRevision > review.Revision, latestRevision));
+        var now = time.GetUtcNow().UtcDateTime;
+        var files = review.State == ReviewStates.Withdrawn && actorId == review.ArchitectId
+            ? []
+            : (await records.ListForJobAsync(review.OwnerId, review.ArtifactJobId, ct).ConfigureAwait(false))
+                .Where(f => f.GeometryHash == review.IntegrityHash && f.ExpiresAtUtc > now).ToList();
+        return V3Outcome<V3ReviewView>.Ok(new V3ReviewView(review, latestRevision > review.Revision, latestRevision, files));
     }
 
     public async Task<V3Outcome<V3ArchitectReview>> AddEntryAsync(Guid actorId, Guid reviewId, string kind, string text, CancellationToken ct)

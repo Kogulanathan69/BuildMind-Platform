@@ -85,7 +85,15 @@ public sealed class PlanV3EndpointModule : IApiEndpointModule
         CancellationToken ct)
     {
         if (User(user) is not Guid id) return Results.Unauthorized();
-        return Map(await service.GetAsync(id, reviewId, ct), v => new { review = ReviewShape(v.Review), v.Superseded, v.LatestRevision });
+        return Map(await service.GetAsync(id, reviewId, ct), v => new
+        {
+            review = ReviewShape(v.Review), v.Superseded, v.LatestRevision,
+            files = v.Files.Select(f => new
+            {
+                f.Id, f.Kind, f.FileName, f.MediaType, f.SizeBytes, f.Sha256, f.Revision,
+                downloadUrl = $"/api/v1/v3/reviews/{v.Review.Id}/artifacts/{f.Id}/download",
+            }),
+        });
     }
 
     private static async Task<IResult> AddReviewEntry(Guid reviewId, [FromBody] ReviewEntryBody body, [FromServices] ICurrentUser user,

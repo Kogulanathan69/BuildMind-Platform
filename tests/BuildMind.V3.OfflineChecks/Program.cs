@@ -300,6 +300,7 @@ checks.Add(("architect review: consent, exact package binding, role-limited entr
     Assert((await svc.AddEntryAsync(owner, r.Id, "RESPONSE", "Will do", default)).Status == V3Status.Ok);
     var file = recs.Items.Single(x => x.JobId == job.Id);
     Assert((await svc.DownloadAsArchitectAsync(architect, r.Id, file.Id, default)).Status == V3Status.Ok);
+    Assert((await svc.GetAsync(architect, r.Id, default)).Value!.Files.Single().Id == file.Id);
     Assert((await svc.DownloadAsArchitectAsync(other, r.Id, file.Id, default)).Status == V3Status.NotFound);
     Assert((await svc.CloseAsync(architect, r.Id, "APPROVED", default)).Code == "OUTCOME_NOT_ALLOWED");
     Assert((await svc.CloseAsync(owner, r.Id, ReviewStates.NoFurtherComments, default)).Status == V3Status.NotFound);

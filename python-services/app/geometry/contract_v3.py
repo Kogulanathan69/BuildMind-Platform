@@ -548,11 +548,14 @@ def upgrade_v01(
     # ---- voids (courtyards, stair openings) and staircase geometry (WP03)
     from app.geometry.stairs_v3 import derive_stairs
 
+    # A courtyard is open to the sky, so the same void continues through every level of the building (WP04).
     voids: list[Void] = []
     for i, ring in enumerate(courtyards or []):
         poly = Polygon(ring)
-        voids.append(Void(id=f"court-{i + 1}", kind="COURTYARD", level=0,
-                          polygon=[Pt(x=_r(x), y=_r(y)) for x, y in list(poly.exterior.coords)[:-1]], areaM2=_r(poly.area)))
+        points = [Pt(x=_r(x), y=_r(y)) for x, y in list(poly.exterior.coords)[:-1]]
+        for lv in levels:
+            voids.append(Void(id=f"court-{i + 1}-l{lv.level}", kind="COURTYARD", level=lv.level,
+                              polygon=points, areaM2=_r(poly.area)))
     stairs, stair_voids, stair_warnings = derive_stairs(out_floors, levels, f2f, f2f_src, stair_preferences)
     voids += stair_voids
     warnings += stair_warnings

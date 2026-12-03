@@ -114,10 +114,69 @@ def test_narrow_site_rejects_unsuitable_strategies_and_reports_actual_count():
     assert doc["diagnostics"][0]["message"].startswith("Only 1 distinct feasible concept")
 
 
-def test_courtyard_and_u_strategies_refuse_multi_storey_programmes_honestly():
-    result = engine(prog=TWO_STOREY, site=(30, 30))
-    for name in ("courtyard-house", "u-shaped-court"):
-        assert result.rejected[name] == "STRATEGY_SINGLE_STOREY_ONLY"
+TWO_STOREY_COURT = TWO_STOREY + [("veranda", 2, 2)]
+
+
+@pytest.mark.parametrize("strategy,footprint,enclosed", [("courtyard-house", "COURTYARD", True),
+                                                         ("u-shaped-court", "U_SHAPED", False)])
+def test_multi_storey_court_rings_the_same_open_court_on_every_level(strategy, footprint, enclosed):
+    """WP04/WP05: rooms ring the court on both levels, the court is one continuous void open to the sky, the
+    staircase stacks exactly and nothing upstairs stands on air."""
+    c = by_strategy(engine(prog=TWO_STOREY_COURT, site=(34, 34), strategies=(strategy,)), strategy)
+    assert c.footprint == footprint and len(c.floors) == 2 and not c.quality.blocking
+    floors = {f["level"]: f for f in c.floors}
+    shapes = {lv: outline(floors[lv]) for lv in (0, 1)}
+    assert shapes[0].buffer(0.01).contains(shapes[1])          # every upper room stands on ground construction
+    assert bool(shapes[0].interiors) is enclosed               # courtyard encloses the court; U stays open
+    court = Polygon(c.courtyards[0])
+    for lv in (0, 1):
+        assert not shapes[lv].buffer(-0.01).intersects(court)  # no floor is built over the court
+        rooms = [r for r in floors[lv]["rooms"] if r["type"] != "hallway"]
+        gallery = [r for r in floors[lv]["rooms"] if r["type"] == "hallway"]
+        # the gallery rings the court and the rooms open onto it, on both levels
+        assert any(Polygon([(p["x"], p["y"]) for p in r["polygon"]]).distance(court) < 0.01 for r in gallery)
+        assert len(rooms) >= 3 and sum(Polygon([(p["x"], p["y"]) for p in r["polygon"]]).distance(court) < 1.3
+                                       for r in rooms) >= 2
+    stairs = [next(Polygon([(p["x"], p["y"]) for p in r["polygon"]]) for r in floors[lv]["rooms"]
+                   if r["type"] == "staircase") for lv in (0, 1)]
+    assert stairs[0].symmetric_difference(stairs[1]).area < 1e-6
+
+
+@pytest.mark.parametrize("strategy", ["courtyard-house", "u-shaped-court"])
+def test_multi_storey_court_geometry_carries_the_void_through_every_level(strategy):
+    doc = run(prog=TWO_STOREY_COURT, floors=2, parcel=[(0, 0), (34, 0), (34, 42), (0, 42)],
+              requirements=req(storeys=2, style="COURTYARD" if strategy == "courtyard-house" else "U_SHAPED"))
+    assert doc["outcome"] == "SUCCESS"
+    alt = next(a for a in doc["v3"]["alternatives"] if a["strategy"] == strategy)
+    g = alt["geometryV3"]
+    courts = [v for v in g["voids"] if v["kind"] == "COURTYARD"]
+    assert {v["level"] for v in courts} == {0, 1} and len({tuple((p["x"], p["y"]) for p in v["polygon"]) for v in courts}) == 1
+    assert g["stairs"] and g["stairs"][0]["toLevel"] == 1
+    # The court is open to the sky: its area is never counted as floor area on any level.
+    court_area = courts[0]["areaM2"]
+    assert court_area > 8.0
+    for floor in g["areas"]["perFloor"]:
+        assert floor["grossM2"] > 0
+    assert g["areas"]["grossFloorAreaM2"] < sum(f["grossM2"] for f in g["areas"]["perFloor"]) + court_area - 1e-6
+
+
+def test_multi_storey_court_refuses_a_programme_it_cannot_support_honestly():
+    """A ground floor with nothing to put on the second arm cannot ring a court: an explicit reason, no invention."""
+    thin = [("bedroom", 3, 3, 1), ("bedroom", 3, 3, 1), ("staircase", 2.4, 3.6, 1),
+            ("livingRoom", 4, 3), ("staircase", 2.4, 3.6)]
+    result = engine(prog=thin, site=(30, 30), strategies=("courtyard-house", "u-shaped-court"))
+    assert result.ranked == []
+    assert set(result.rejected) == {"courtyard-house", "u-shaped-court"}
+    assert all(r in {"COURTYARD_NEEDS_TWO_WINGS", "COURTYARD_NEEDS_ENTRANCE_ZONE", "COURTYARD_NOT_CLOSABLE",
+                     "UPPER_FLOOR_NOT_SUPPORTED", "UPPER_FLOOR_LAYOUT_UNSATISFIABLE", "COURTYARD_ARM_TOO_SHORT",
+                     "BUILDABLE_AREA_INSUFFICIENT"} for r in result.rejected.values()), result.rejected
+
+
+def test_multi_storey_alternatives_differ_in_topology_not_only_in_outline():
+    result = engine(prog=TWO_STOREY_COURT, site=(34, 34))
+    kept = {c.footprint for c in result.ranked[:4]}
+    assert {"COURTYARD", "U_SHAPED", "L_SHAPED"} & kept and len(kept) >= 3
+    assert len({c.signature for c in result.ranked}) == len(result.ranked)
 
 
 def test_two_storey_l_shape_stacks_the_stair_and_supports_the_upper_floor():
@@ -187,7 +246,7 @@ def test_blocking_conflicts_stop_generation_and_are_listed(bad, code):
 def test_preferred_conflicts_are_warnings_not_blockers():
     r = RequirementsV3.model_validate(req(storeys=2, style="COURTYARD", accessibility={"stepFreeEntrance": True}))
     found = {c["code"]: c["severity"] for c in detect_conflicts(r, slots(TWO_STOREY), 2, plinth_m=0.45)}
-    assert found == {"STYLE_SINGLE_STOREY_ONLY": "WARNING", "STEP_FREE_ENTRANCE_NEEDS_RAMP_DESIGN": "WARNING"}
+    assert found == {"STEP_FREE_ENTRANCE_NEEDS_RAMP_DESIGN": "WARNING"}
 
 
 def test_accessible_door_width_is_applied_by_the_engine():

@@ -137,7 +137,6 @@ def refine(req: RefinementRequestV3) -> dict:
             if len(proposals) >= limit:
                 break
 
-    single_storey = len(doc["levels"]) == 1
     if intent in ("ENLARGE_ROOM", "SHRINK_ROOM"):
         sign = 1 if intent == "ENLARGE_ROOM" else -1
         targets = _spaces(doc, params["roomType"])
@@ -232,15 +231,9 @@ def refine(req: RefinementRequestV3) -> dict:
                                       "minimum width, so a lower share needs a different layout strategy.",
                                       patch={"style": "COMPACT_MODERN"}))
     elif intent == "ADD_COURTYARD":
-        if single_storey:
-            proposals.append(_proposal(req, "REQUIREMENTS_CHANGE", "Regenerate as a courtyard house",
-                                       "Rooms around an open courtyard (not floor area), only if the buildable envelope fits it.",
-                                       patch={"style": "COURTYARD"}))
-        else:
-            reasons.append("COURTYARD_SINGLE_STOREY_ONLY")
-            alternatives.append(_proposal(req, "REQUIREMENTS_CHANGE", "Regenerate with high natural light",
-                                          "Courtyard layouts are generated for single-storey homes only; daylight can be "
-                                          "improved instead.", patch={"naturalLight": "HIGH"}))
+        proposals.append(_proposal(req, "REQUIREMENTS_CHANGE", "Regenerate as a courtyard house",
+                                   "Rooms around an open courtyard (not floor area) on every level, only if the "
+                                   "buildable envelope fits it.", patch={"style": "COURTYARD"}))
     elif intent == "ADD_ATTACHED_BATHROOM":
         proposals.append(_proposal(req, "REQUIREMENTS_CHANGE", "Add an attached bathroom and regenerate",
                                    "Adds a bathroom linked to the master bedroom; it opens only from that bedroom.",

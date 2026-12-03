@@ -152,7 +152,13 @@ def rederive(doc: dict, geometry01: dict, furniture: list[dict] | None, stair_pr
         design = {"floorToFloorM": lv0["floorToFloorM"], "plinthM": lv0["finishedFloorLevelM"]}
     if doc["roof"]["source"] == "DESIGN_INPUT":
         design["parapetM"] = doc["roof"]["parapetM"]
-    courts = [[(p["x"], p["y"]) for p in v["polygon"]] for v in doc.get("voids", []) if v["kind"] == "COURTYARD"]
+    seen_courts: set[tuple] = set()   # one ring per courtyard: the same void is declared on every level
+    courts = []
+    for v in doc.get("voids", []):
+        ring = tuple((p["x"], p["y"]) for p in v["polygon"])
+        if v["kind"] == "COURTYARD" and ring not in seen_courts:
+            seen_courts.add(ring)
+            courts.append([(x, y) for x, y in ring])
     new = upgrade_v01(
         geometry01, revision=doc["revision"] + 1, parent_integrity_hash=doc["integrityHash"],
         source_geometry_hash=None, algorithm_version=doc["provenance"]["algorithmVersion"],

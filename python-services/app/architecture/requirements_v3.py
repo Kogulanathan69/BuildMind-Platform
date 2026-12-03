@@ -35,7 +35,6 @@ STYLE_FOOTPRINTS = {
     "ANY": (), "COMPACT_MODERN": ("RECTANGULAR", "STEPPED"), "LINEAR": ("LINEAR",), "L_SHAPED": ("L_SHAPED",),
     "COURTYARD": ("COURTYARD",), "U_SHAPED": ("U_SHAPED",),
 }
-SINGLE_STOREY_STYLES = frozenset({"COURTYARD", "U_SHAPED"})
 TARGET_AREA_MET = 0.10
 TARGET_AREA_PARTIAL = 0.25
 PROGRAMME_OVERHEAD = 1.15  # walls + minimum circulation over the sum of minimum room areas (concept default)
@@ -193,9 +192,6 @@ def detect_conflicts(req: RequirementsV3, slots, floor_count: int, max_gfa_m2: f
         out.append(_conflict("STEP_FREE_ENTRANCE_NEEDS_RAMP_DESIGN", "WARNING",
                              "A step-free entrance needs a ramp or level-access design that this concept does not "
                              "produce; it is marked for professional review."))
-    if req.style in SINGLE_STOREY_STYLES and floor_count > 1:
-        out.append(_conflict("STYLE_SINGLE_STOREY_ONLY", "BLOCKING" if req.stylePriority == "MANDATORY" else "WARNING",
-                             f"The {req.style.replace('_', '-').lower()} layout is generated for single-storey homes only."))
     if req.parkingSpaces == 0 and any(s.roomType == "garage" for s in slots):
         out.append(_conflict("GARAGE_WITHOUT_PARKING", "WARNING", "A garage is requested with zero parking spaces."))
     return out

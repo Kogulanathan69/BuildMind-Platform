@@ -149,11 +149,12 @@ def test_geometry_proposals_are_validated_and_reproducible(g):
         assert res["status"] == "INFEASIBLE" and res["infeasibleReasons"]
 
 
-def test_infeasible_request_explains_and_offers_safe_alternatives():
+def test_courtyard_refinement_is_offered_on_multi_storey_plans_too():
+    """WP04: courtyards are generated for upper floors as well, so the request is a proposal, not a refusal."""
     two = run(prog=TWO_STOREY, floors=2, parcel=[(0, 0), (20, 0), (20, 30), (0, 30)])["v3"]["alternatives"][0]["geometryV3"]
     res = R(two, "add a courtyard")
-    assert res["status"] == "INFEASIBLE" and "COURTYARD_SINGLE_STOREY_ONLY" in res["infeasibleReasons"]
-    assert res["alternatives"] and res["proposals"] == []
+    assert res["status"] == "PROPOSED" and res["infeasibleReasons"] == []
+    assert [p["requirementsPatch"]["style"] for p in res["proposals"]] == ["COURTYARD"]
 
 
 def test_unsupported_request_is_not_guessed(g):

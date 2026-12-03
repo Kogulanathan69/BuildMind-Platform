@@ -322,7 +322,7 @@ def plan_view(doc: dict, level: int, scale: int) -> View:
 
     # courtyards and voids first (under everything)
     for v in doc.get("voids", []):
-        if v["level"] != level and not (v["kind"] == "COURTYARD" and level == 0):
+        if v["level"] != level:
             continue
         ring = tuple(_pts(v["polygon"]))
         if v["kind"] == "COURTYARD":
@@ -1026,7 +1026,7 @@ def roof_view(doc: dict, scale: int) -> View:
                 labels.place([(q[0] + 0.25, q[1] + 0.25 + 3.5 * view.mm)], [("RWO (assumed position)", False)], sizes=(SMALL * 0.9,))
         covered = face if covered is None else covered.union(face)
     for v in doc.get("voids", []):
-        if v["kind"] == "COURTYARD":
+        if v["kind"] == "COURTYARD" and v["level"] == floors[0]["level"]:
             c = Polygon(_pts(v["polygon"])).representative_point()
             labels.place([(c.x, c.y)], [("COURTYARD — OPEN TO SKY", False)], sizes=(SMALL,))
     for f in floors[1:]:

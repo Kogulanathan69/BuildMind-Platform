@@ -122,7 +122,8 @@ def schedules(doc: dict) -> list[View]:
              f"{f['stairM2']:.2f}", f"{f['wallM2']:.2f}"] for f in a["perFloor"]]
     rows.append(["Total", f"{a['grossFloorAreaM2']:.2f}", f"{a['netUsableM2']:.2f}", f"{a['circulationM2']:.2f}",
                  f"{a['stairM2']:.2f}", f"{a['wallM2']:.2f}"])
-    voids = sum(v["areaM2"] for v in doc.get("voids", []) if v["kind"] == "COURTYARD")
+    ground = min((lv["level"] for lv in doc["levels"]), default=0)   # one court counted once, not once per level
+    voids = sum(v["areaM2"] for v in doc.get("voids", []) if v["kind"] == "COURTYARD" and v["level"] == ground)
     out = [table_view("sched-area", "Area schedule (m²)", ["Floor", "Gross", "Net usable", "Circulation", "Stair", "Walls"], rows)]
     calc = [["Land area", f"{a['landAreaM2']:.2f} m²" if a["landAreaM2"] else "not established"],
             ["Footprint (coverage basis)", f"{a['regulatoryCoverageAreaM2']:.2f} m²"],

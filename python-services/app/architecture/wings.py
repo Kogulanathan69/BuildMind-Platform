@@ -11,6 +11,12 @@ unchanged. The footprints are real building shapes, not outlines drawn around a 
                       courtyard and the fourth side is closed by the living/dining rooms that face into it.
 * ``u-shaped-court``  as the courtyard house, but the court stays open on the far side (U footprint).
 
+The courtyard and U houses also build upper floors (WP04/WP05). Every level repeats the same ring of bands
+around the same court, so the court is one continuous void open to the sky on every level, upper rooms stand on
+ground rooms (checked, never assumed) and the staircase is the first room of the west arm on every level, which
+stacks it exactly. Unsupported upper geometry is refused with UPPER_FLOOR_NOT_SUPPORTED rather than invented
+structure; nothing cantilevers over the court.
+
 The courtyard is never floor area: it is declared on the layout, bounded by exterior walls and excluded from gross
 and net areas. Its minimum size (``COURTYARD_MIN_M``) and the minimum projection of an L arm are concept-design
 defaults, not regulations. A strategy that does not suit the programme raises PlanningError with a specific
@@ -26,7 +32,7 @@ from app.architecture.program import PRIVATE, PUBLIC, DesignDefaults, Space
 WING_STRATEGIES = ("linear-gallery", "l-shaped-wings", "courtyard-house", "u-shaped-court")
 COURTYARD_MIN_M = 3.0      # concept-design default: smallest usable open court side
 L_ARM_MIN_M = 2.4          # concept-design default: an L arm must project at least this far
-SINGLE_STOREY_ONLY = frozenset({"courtyard-house", "u-shaped-court"})
+MIN_WALL_M = 0.3           # shortest exterior wall segment the wall network accepts
 FOOTPRINT_OF = {"linear-gallery": "LINEAR", "l-shaped-wings": "L_SHAPED", "courtyard-house": "COURTYARD",
                 "u-shaped-court": "U_SHAPED"}
 
@@ -109,22 +115,33 @@ def _pairs(placed: list[PlacedSpace], ensuites: dict[str, str]) -> tuple[tuple[s
 def plan_wings(strategy: str, floors: dict[int, list[Space]], defaults: DesignDefaults,
                ensuites: dict[str, str] | None = None) -> list[FloorLayout]:
     ensuites = ensuites or {}
-    if strategy in SINGLE_STOREY_ONLY and set(floors) != {0}:
-        raise PlanningError("STRATEGY_SINGLE_STOREY_ONLY")
     if strategy == "linear-gallery":
         return _linear(floors, defaults, ensuites)
     stair, day, units = _zones(floors[0], ensuites)
+    multi = set(floors) != {0}
     if strategy == "l-shaped-wings":
-        if set(floors) != {0}:
+        if multi:
             return _l_multi(floors, defaults, ensuites)
         if stair:
             raise PlanningError("STAIR_WITHOUT_UPPER_FLOOR")
         return [_l_shape(day, units, defaults, ensuites)]
-    if stair:
-        raise PlanningError("STRATEGY_SINGLE_STOREY_ONLY")
     if strategy in ("courtyard-house", "u-shaped-court"):
-        return [_court(day, units, defaults, ensuites, closed=strategy == "courtyard-house")]
+        closed = strategy == "courtyard-house"
+        if multi:
+            return _court_multi(floors, defaults, ensuites, closed=closed)
+        if stair:
+            raise PlanningError("STAIR_WITHOUT_UPPER_FLOOR")
+        return [_court(day, units, defaults, ensuites, closed=closed)]
     raise PlanningError("UNKNOWN_STRATEGY")
+
+
+def _check_support(ground: FloorLayout, upper: FloorLayout) -> None:
+    """Every upper-floor room must stand on ground-floor construction. No structure is invented for anything that
+    oversails the court or the open side of a U, so such a layout is refused instead of drawn."""
+    from app.architecture.planner import outline
+
+    if not outline(ground).buffer(1e-6).contains(outline(upper)):
+        raise PlanningError("UPPER_FLOOR_NOT_SUPPORTED")
 
 
 # ------------------------------------------------------------------------------------------------ linear
@@ -236,6 +253,8 @@ def _l_multi(floors: dict[int, list[Space]], defaults: DesignDefaults, ensuites:
         placed = _row(spaces, widths, dn, y_wing, x_col, axis="y", band="west")
         placed.append(PlacedSpace(f"corridor-{level}", "hallway", Rect(_r(length - c), y_wing, length, _r(y_wing + sum(widths))), "corridor"))
         layouts.append(FloorLayout(level, tuple(placed), envelope, ensuites=_pairs(placed, ensuites), footprint="L_SHAPED"))
+    for upper in layouts[1:]:
+        _check_support(layouts[0], upper)
     return layouts
 
 
@@ -243,26 +262,109 @@ def _l_multi(floors: dict[int, list[Space]], defaults: DesignDefaults, ensuites:
 COURT_FACING = ("diningRoom", "livingRoom", "study")
 
 
+def _court_north(day: list[Space], closed: bool, limit: int = 2) -> list[Space]:
+    """The far side of the courtyard is closed by up to two day rooms that look into it. The entrance room
+    (living, or veranda) stays on the entrance side. Kitchen and dining together (functional pair, both lit from
+    the court); otherwise dining or study, or the living room when a veranda can take the entrance."""
+    if not closed:
+        return []
+    north: list[Space] = []
+    entrance_ok = any(s.room_type == "veranda" for s in day)
+    kinds = {s.room_type for s in day}
+    wanted = ("diningRoom", "kitchen") if {"diningRoom", "kitchen"} <= kinds else COURT_FACING
+    for kind in wanted:
+        for s in day:
+            if s.room_type == kind and len(north) < limit and s not in north and (kind != "livingRoom" or entrance_ok):
+                north.append(s)
+    return north
+
+
+def _court_bands(spaces: list[Space], ensuites: dict[str, str], *, closed: bool, north_limit: int = 2):
+    """Split one level's rooms into the four bands of the ring: (south, west, east, north, stair).
+
+    The entrance room holds the south (entrance) side, the court-facing day rooms close the north side, and the
+    remaining rooms are dealt onto the two side arms, bedrooms with their attached bathrooms kept together, so
+    both arms carry rooms rather than one long wing and one empty gallery. The staircase is always the first room
+    of the west arm, so it occupies the same rectangle on every level.
+    """
+    stair, day, units = _zones(spaces, ensuites)
+    north = _court_north(day, closed, north_limit)
+    rest = [s for s in day if s not in north]
+    south = rest[:1]
+    west, east = stair[:1], []
+    for group in units + [[s] for s in rest[1:]]:
+        (west if len(west) <= len(east) else east).extend(group)
+    return south, west, east, north, stair
+
+
+def _court_place(south, west, east, north, *, depths, width, court_d, top_arm, defaults, ensuites, level,
+                 closed: bool, targets: dict, must: dict) -> tuple[FloorLayout, dict]:
+    """Place one level on the shared ring geometry and report the length each band actually reached.
+
+    Every level uses the same band depths, the same overall rectangle and the same court, so the court is one
+    continuous void and upper rooms sit over ground rooms.
+    """
+    ds, dw, de, dn = depths
+    c = defaults.corridorWidthM
+    y0 = _r(ds + c)
+    x_court = _r(dw + c)
+    court_x1 = _r(width - de - c)
+    placed: list[PlacedSpace] = []
+    reached = {"south": 0.0, "west": 0.0, "east": 0.0, "north": 0.0}
+    if south:
+        w = _fit(south, ds, targets["south"], defaults, must=must["south"])
+        reached["south"] = _r(sum(w))
+        placed += _row(south, w, ds, 0.0, 0.0, axis="x", band="south")
+    for side, rooms, depth, at in (("west", west, dw, 0.0), ("east", east, de, _r(width - de))):
+        if not rooms:
+            continue
+        w = _fit(rooms, depth, targets[side], defaults, must=must[side])
+        # The gallery runs the whole arm, so an arm that stops just short of its end would leave a scrap of
+        # exterior wall at the corner: close that last step instead of drawing it.
+        if 0.0 < top_arm - sum(w) < MIN_WALL_M:
+            w = _fit(rooms, depth, top_arm, defaults, must=True)
+            if sum(w) < top_arm - 1e-6:
+                raise PlanningError("COURTYARD_ARM_TOO_SHORT")
+        reached[side] = _r(sum(w))
+        placed += _row(rooms, w, depth, y0, at, axis="y", band=side)
+    if north:
+        w = _fit(north, dn, targets["north"], defaults, must=must["north"])
+        reached["north"] = _r(sum(w))
+        placed += _row(north, w, dn, x_court, _r(y0 + court_d), axis="x", band="north")
+    extra = [Rect(dw, y0, x_court, _r(y0 + top_arm)), Rect(_r(width - de - c), y0, _r(width - de), _r(y0 + top_arm))]
+    placed.append(PlacedSpace(f"corridor-{level}", "hallway", Rect(0.0, ds, width, y0), "corridor", extra=tuple(extra)))
+    court = Rect(x_court, y0, court_x1, _r(y0 + court_d))
+    if court.w < COURTYARD_MIN_M - 1e-6 or court.d < COURTYARD_MIN_M - 1e-6:
+        raise PlanningError("COURTYARD_TOO_SMALL")
+    layout = FloorLayout(level, tuple(placed), Rect(0.0, 0.0, width, _r(y0 + top_arm)), courtyards=(court,),
+                         ensuites=_pairs(placed, ensuites), footprint="COURTYARD" if closed else "U_SHAPED")
+    return layout, reached
+
+
+def _court_sizes(bands: dict[int, tuple], defaults: DesignDefaults):
+    """Band depths, overall width, court depth and arm length shared by every level of the house."""
+    c = defaults.corridorWidthM
+    ds = max(band_depth(b[0], defaults) for b in bands.values())
+    dw = max(band_depth(b[1], defaults) for b in bands.values())
+    de = max(band_depth(b[2], defaults) for b in bands.values())
+    dn = max(band_depth(b[3], defaults) for b in bands.values())
+    need = {"south": max(sum(_widths(b[0], ds)) for b in bands.values()),
+            "west": max(sum(_widths(b[1], dw)) for b in bands.values()),
+            "east": max(sum(_widths(b[2], de)) for b in bands.values()),
+            "north": max(sum(_widths(b[3], dn)) for b in bands.values())}
+    court_w = max(COURTYARD_MIN_M, need["north"], need["south"] - dw - de - 2 * c)
+    width = _r(dw + c + court_w + c + de)
+    court_d = max(COURTYARD_MIN_M, max(need["west"], need["east"]) - dn)
+    return (ds, dw, de, dn), width, court_d, _r(court_d + dn), need
+
+
 def _court(day: list[Space], units: list[list[Space]], defaults: DesignDefaults, ensuites: dict[str, str],
            *, closed: bool) -> FloorLayout:
     if not units:
         raise PlanningError("COURTYARD_NEEDS_PRIVATE_WING")
-    c = defaults.corridorWidthM
-    north: list[Space] = []
-    if closed:
-        # The far side of the courtyard is closed by up to two day rooms that look into it. The entrance room
-        # (living, or veranda) stays on the entrance side.
-        # Kitchen and dining together (functional pair, both lit from the court); otherwise dining or study, or
-        # the living room when a veranda can take the entrance.
-        entrance_ok = any(s.room_type == "veranda" for s in day)
-        kinds = {s.room_type for s in day}
-        wanted = ("diningRoom", "kitchen") if {"diningRoom", "kitchen"} <= kinds else COURT_FACING
-        for kind in wanted:
-            for s in day:
-                if s.room_type == kind and len(north) < 2 and s not in north and (kind != "livingRoom" or entrance_ok):
-                    north.append(s)
-        if not north:
-            raise PlanningError("COURTYARD_NOT_CLOSABLE")
+    north = _court_north(day, closed)
+    if closed and not north:
+        raise PlanningError("COURTYARD_NOT_CLOSABLE")
     south = [s for s in day if s not in north]
     if not south:
         raise PlanningError("COURTYARD_NEEDS_ENTRANCE_ZONE")
@@ -271,33 +373,55 @@ def _court(day: list[Space], units: list[list[Space]], defaults: DesignDefaults,
     half = (len(units) + 1) // 2
     west = [s for u in units[:half] for s in u]
     east = [s for u in units[half:] for s in u]
-    ds = band_depth(south, defaults)
-    dw = band_depth(west, defaults)
-    de = band_depth(east, defaults)
-    dn = band_depth(north, defaults) if north else 0.0
-    court_w = max(COURTYARD_MIN_M, sum(_widths(north, dn)) if north else 0.0,
-                  sum(_widths(south, ds)) - dw - de - 2 * c)
-    width = _r(dw + c + court_w + c + de)
-    west_w, east_w = _widths(west, dw), _widths(east, de)
-    arm_len = max(sum(west_w), sum(east_w))
-    court_d = max(COURTYARD_MIN_M, arm_len - dn)
-    top_arm = _r(court_d + dn)  # length of the side arms from the south gallery to the far face
-    south_w = _fit(south, ds, width, defaults, must=False)
-    west_w = _fit(west, dw, top_arm, defaults, must=False)
-    east_w = _fit(east, de, top_arm, defaults, must=False)
-    y0 = _r(ds + c)
-    x_court = _r(dw + c)
-    placed = _row(south, south_w, ds, 0.0, 0.0, axis="x", band="south")
-    placed += _row(west, west_w, dw, y0, 0.0, axis="y", band="west")
-    placed += _row(east, east_w, de, y0, _r(width - de), axis="y", band="east")
-    extra = [Rect(dw, y0, x_court, _r(y0 + top_arm)), Rect(_r(width - de - c), y0, _r(width - de), _r(y0 + top_arm))]
-    court_x1 = _r(width - de - c)
-    if north:
-        north_w = _fit(north, dn, _r(court_x1 - x_court), defaults, must=True)
-        placed += _row(north, north_w, dn, x_court, _r(y0 + court_d), axis="x", band="north")
-    placed.append(PlacedSpace("corridor-0", "hallway", Rect(0.0, ds, width, y0), "corridor", extra=tuple(extra)))
-    court = Rect(x_court, y0, court_x1, _r(y0 + court_d))
-    if court.w < COURTYARD_MIN_M - 1e-6 or court.d < COURTYARD_MIN_M - 1e-6:
-        raise PlanningError("COURTYARD_TOO_SMALL")
-    return FloorLayout(0, tuple(placed), Rect(0.0, 0.0, width, _r(y0 + top_arm)), courtyards=(court,),
-                       ensuites=_pairs(placed, ensuites), footprint="COURTYARD" if closed else "U_SHAPED")
+    bands = {0: (south, west, east, north)}
+    depths, width, court_d, top_arm, _need = _court_sizes(bands, defaults)
+    targets = {"south": width, "west": top_arm, "east": top_arm,
+               "north": _r(width - depths[2] - 2 * defaults.corridorWidthM - depths[1])}
+    must = {"south": False, "west": False, "east": False, "north": True}
+    return _court_place(south, west, east, north, depths=depths, width=width, court_d=court_d, top_arm=top_arm,
+                        defaults=defaults, ensuites=ensuites, level=0, closed=closed, targets=targets, must=must)[0]
+
+
+def _court_multi(floors: dict[int, list[Space]], defaults: DesignDefaults, ensuites: dict[str, str],
+                 *, closed: bool) -> list[FloorLayout]:
+    """Multi-storey courtyard (WP04) and U-shaped (WP05) house: the same ring of rooms around the same open court
+    on every level. The court is a single void open to the sky, so every floor declares it and no floor builds
+    over it; the staircase heads the west arm on each level and therefore stacks exactly."""
+    bands: dict[int, tuple] = {}
+    for level in sorted(floors):
+        south, west, east, north, stair = _court_bands(floors[level], ensuites, closed=closed, north_limit=1)
+        if not stair:
+            raise PlanningError("STAIR_REQUIRED_FOR_UPPER_FLOORS" if level == 0 else "STAIR_NOT_CONTINUOUS")
+        if level == 0:
+            if closed and not north:
+                raise PlanningError("COURTYARD_NOT_CLOSABLE")
+            if not south:
+                raise PlanningError("COURTYARD_NEEDS_ENTRANCE_ZONE")
+            if len(west) < 2 or not east:  # stair + at least one private unit on the west arm, one on the east
+                raise PlanningError("COURTYARD_NEEDS_TWO_WINGS")
+        elif not (west[1:] or east or south or north):
+            raise PlanningError("UPPER_FLOOR_LAYOUT_UNSATISFIABLE")
+        bands[level] = (south, west, east, north)
+    depths, width, court_d, top_arm, need = _court_sizes(bands, defaults)
+    stair_w = {lvl: _width_for(b[1][0], depths[1]) for lvl, b in bands.items()}
+    if len(set(round(w, 6) for w in stair_w.values())) > 1:
+        raise PlanningError("STAIR_NOT_CONTINUOUS")
+    # The ground ring is stretched to carry every band any upper floor needs; the upper floors are then held
+    # inside what the ground actually reached, so no room above stands on nothing.
+    court_x = _r(width - depths[2] - 2 * defaults.corridorWidthM - depths[1])
+    targets = {"south": max(need["south"], width), "west": top_arm, "east": top_arm, "north": court_x}
+    ground, reached = _court_place(*bands[0], depths=depths, width=width, court_d=court_d, top_arm=top_arm,
+                                   defaults=defaults, ensuites=ensuites, level=0, closed=closed,
+                                   targets=targets, must=dict.fromkeys(targets, True))
+    layouts = [ground]
+    for lvl in sorted(bands)[1:]:
+        natural = {"south": sum(_widths(bands[lvl][0], depths[0])), "west": sum(_widths(bands[lvl][1], depths[1])),
+                   "east": sum(_widths(bands[lvl][2], depths[2])), "north": sum(_widths(bands[lvl][3], depths[3]))}
+        if any(natural[b] > reached[b] + 1e-6 for b in natural):
+            raise PlanningError("UPPER_FLOOR_LAYOUT_UNSATISFIABLE")
+        upper, _ = _court_place(*bands[lvl], depths=depths, width=width, court_d=court_d, top_arm=top_arm,
+                                defaults=defaults, ensuites=ensuites, level=lvl, closed=closed,
+                                targets=dict(reached), must=dict.fromkeys(reached, True))
+        _check_support(ground, upper)
+        layouts.append(upper)
+    return layouts

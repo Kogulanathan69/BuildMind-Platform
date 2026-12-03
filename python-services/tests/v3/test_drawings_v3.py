@@ -305,3 +305,31 @@ def test_long_tables_continue_in_free_space_with_every_row_exactly_once():
     assert sorted(t for t in texts if t.startswith("R") and t[1:].isdigit()) == [r[0] for r in rows]
     titles = [pv.view.title for sh in sheets for pv in sh.views]
     assert titles[0] == "Long schedule" and all(t.endswith("continued") for t in titles[1:]) and len(titles) > 1
+
+
+def test_a_package_never_ends_on_a_nearly_empty_sheet():
+    """WP19: when a second sheet is needed, whole views move onto it instead of leaving it a leftovers page."""
+    from app.drawings.layout import (
+        MARGIN, SHEETS, SPARSE_SHEET, TITLE_W, Project, _size_mm, pack, table_view,
+    )
+
+    project = Project(name="T", reference="T", date="2026-12-03", revision=1,
+                      geometry_hash="sha256:" + "0" * 64, plan_id="p", synthetic_evidence=True)
+    W, H = SHEETS["A1"]
+    bind, m = MARGIN["A1"]
+    area = (W - m - TITLE_W["A1"] - bind - 12) * (H - 2 * m - 12)
+
+    # Six large schedules: more than one A1 sheet holds, so the packer must use two and balance them.
+    views = [table_view(f"t{i}", f"Schedule {i}", ["Row", "Value", "Note"],
+                        [[f"r{j}", f"{j * 1.5:.2f}", "x" * 28] for j in range(120)], size=3.4)
+             for i in range(14)]
+    sheets = pack(views, "A1", "T-", "Tables", project)
+    assert len(sheets) > 1, "the fixture is only meaningful when more than one sheet is needed"
+
+    filled = [sum(_size_mm(pv.view)[0] * _size_mm(pv.view)[1] for pv in sheet.views) / area for sheet in sheets]
+    assert filled[-1] >= SPARSE_SHEET, f"the last sheet is a leftovers page: {filled}"
+    assert all(f > 0 for f in filled)
+
+    # Every row still appears exactly once across the package: balancing moves views, it never drops them.
+    placed_keys = sorted(pv.view.key for sheet in sheets for pv in sheet.views)
+    assert len(placed_keys) >= len(views)

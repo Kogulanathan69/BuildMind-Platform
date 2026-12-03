@@ -308,42 +308,102 @@ def _spot(rects, w, h, area_w, area_h):
     return None
 
 
+def _layout(views: list[View], area_w: float, area_h: float):
+    """Place as many of `views` as fit one sheet area, splitting a long table when that is what lets it fit.
+
+    Returns ``(placements, leftover, used_area)`` where a placement is ``(view, x, y, w, h)``. Positions only: a
+    view's scale is never changed to make it fit.
+    """
+    placements: list[tuple[View, float, float, float, float]] = []
+    rects: list[tuple[float, float, float, float]] = []
+    leftover: list[View] = []
+    queue = list(views)
+    while queue:
+        v = queue.pop(0)
+        w, h = _size_mm(v)
+        if (w > area_w or h > area_h) and not v.table:
+            raise ValueError(f"view {v.key} cannot fit the sheet at 1:{v.scale}")
+        spot = _spot(rects, w, h, area_w, area_h) if w <= area_w and h <= area_h else None
+        if spot is None and v.table and len(v.table[1]) > MIN_TABLE_ROWS:
+            split = _split_table(v, rects, area_w, area_h)
+            if split is not None:
+                v, spot, continuation = split
+                w, h = _size_mm(v)
+                queue.insert(0, continuation)
+        if spot is None:
+            leftover.append(v)
+            continue
+        rects.append((spot[0], spot[1], w, h))
+        placements.append((v, spot[0], spot[1], w, h))
+    return placements, leftover, sum(w * h for _, _, _, w, h in placements)
+
+
+# A final sheet below this share of the drawing area reads as a leftovers page; above it, as a sheet of its own.
+SPARSE_SHEET = 0.30
+# How full an earlier sheet must stay once something is moved off it.
+DENSE_ENOUGH = 0.45
+
+
+def _balance(groups: list[list[View]], area_w: float, area_h: float) -> list[list[View]]:
+    """Move whole views onto a sparse last sheet so the package does not end on a nearly empty page.
+
+    Only positions change: no view is rescaled, nothing is dropped, and a move is kept only when the sheet it came
+    from still reads as a full sheet.
+    """
+    area = area_w * area_h
+    while len(groups) > 1:
+        last_used = _layout(groups[-1], area_w, area_h)[2]
+        if last_used / area >= SPARSE_SHEET:
+            break
+        moved = False
+        for candidate in sorted(groups[-2], key=lambda v: -(_size_mm(v)[0] * _size_mm(v)[1])):
+            remaining = [v for v in groups[-2] if v is not candidate]
+            trial = [candidate, *groups[-1]]
+            placed, left, used = _layout(trial, area_w, area_h)
+            if left or len(placed) != len(trial):
+                continue
+            kept_placed, kept_left, kept_used = _layout(remaining, area_w, area_h)
+            if kept_left or len(kept_placed) != len(remaining) or (remaining and kept_used / area < DENSE_ENOUGH):
+                continue
+            groups[-2], groups[-1] = remaining, trial
+            moved = True
+            break
+        if not moved:
+            break
+        if not groups[-2]:
+            groups.pop(-2)
+    return groups
+
+
 def pack(views: list[View], size: str, number_prefix: str, title: str, project: Project) -> list[Sheet]:
-    """Pack views onto as few sheets of `size` as possible. Every view keeps its true scale; only its position is
-    chosen (top-most, left-most free rectangle), so smaller views and schedules fill the space beside larger ones."""
+    """Pack views onto as few sheets of `size` as read well. Every view keeps its true scale; only its position is
+    chosen (top-most, left-most free rectangle), so smaller views and schedules fill the space beside larger ones.
+    When the last sheet would carry only leftovers, whole views move onto it from the sheet before (`_balance`)."""
     W, H = SHEETS[size]
     bind, m = MARGIN[size]
     area_w = W - m - TITLE_W[size] - bind - 2 * 6
     area_h = H - 2 * m - 2 * 6
+
+    groups: list[list[View]] = []
     pending = list(views)
-    sheets: list[Sheet] = []
     while pending:
-        sheet = Sheet(f"{number_prefix}{len(sheets) + 1:02d}", title, size, W, H)
-        rects: list[tuple[float, float, float, float]] = []
-        rest = []
-        queue = list(pending)
-        while queue:
-            v = queue.pop(0)
-            w, h = _size_mm(v)
-            if (w > area_w or h > area_h) and not v.table:
-                raise ValueError(f"view {v.key} cannot fit an {size} sheet at 1:{v.scale}")
-            spot = _spot(rects, w, h, area_w, area_h) if w <= area_w and h <= area_h else None
-            if spot is None and v.table and len(v.table[1]) > MIN_TABLE_ROWS:
-                split = _split_table(v, rects, area_w, area_h)
-                if split is not None:
-                    v, spot, continuation = split
-                    w, h = _size_mm(v)
-                    queue.insert(0, continuation)
-            if spot is None:
-                rest.append(v)
-                continue
-            rects.append((spot[0], spot[1], w, h))
-            _place(sheet, v, bind + 6 + spot[0], H - m - 6 - spot[1])
-        if not rects:
+        placed, leftover, _ = _layout(pending, area_w, area_h)
+        if not placed:
             raise ValueError("no view fits the sheet")
+        groups.append([v for v, *_ in placed])
+        pending = leftover
+    groups = _balance(groups, area_w, area_h)
+
+    sheets: list[Sheet] = []
+    for index, group in enumerate(groups):
+        sheet = Sheet(f"{number_prefix}{index + 1:02d}", title, size, W, H)
+        placed, leftover, _ = _layout(group, area_w, area_h)
+        if leftover:  # a balanced group must always fit; fall back to its own sheet rather than drop anything
+            groups.append(leftover)
+        for v, x, y, _w, _h in placed:
+            _place(sheet, v, bind + 6 + x, H - m - 6 - y)
         sheet.scales = " · ".join(f"1:{s}" for s in sorted({pv.view.scale for pv in sheet.views if not pv.view.paper})) or "NTS"
         sheets.append(sheet)
-        pending = rest
     return sheets
 
 

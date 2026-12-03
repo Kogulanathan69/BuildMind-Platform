@@ -64,9 +64,16 @@ GenerationRunEnvelope = RootModel[
 ]
 
 
+DOCUMENT_INSPECT_PATH = "/internal/v3/regulations/documents/inspect"
+
+
 def _limit(path: str) -> int:
     if path == SURVEY_EXTRACT_PATH:
         return SURVEY_MAX_BODY_BYTES
+    if path == DOCUMENT_INSPECT_PATH:
+        from app.regulations.v3.documents import MAX_UPLOAD_BYTES
+
+        return MAX_UPLOAD_BYTES
     if path == EXACT_PLAN_VALIDATE_PATH:
         return EXACT_PLAN_MAX_BODY_BYTES
     return MAX_BODY_BYTES
@@ -108,7 +115,7 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
             return _problem(413, "PAYLOAD_TOO_LARGE")
         return await call_next(request)
 
-    async def raw_json(request: Request) -> bytes:
+    async def raw_json(request: Request, media: str = "application/json") -> bytes:
         limit = _limit(request.url.path)
         buffer = bytearray()
 
@@ -118,7 +125,7 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
             buffer.extend(chunk)
 
         raw = bytes(buffer)
-        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != media:
             raise _Rejected(415, "UNSUPPORTED_MEDIA_TYPE")
         return raw
 
@@ -187,6 +194,26 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
             return await run_in_threadpool(validate_regulation_request, await body(request, RegulationValidationRequestV3))
         except (KeyError, TypeError, ValueError):
             raise _Rejected(422, "VALIDATION_FAILED") from None
+
+    @application.post("/internal/v3/regulations/documents/inspect")
+    async def inspect_document(request: Request):
+        """Validate an uploaded regulatory PDF and return the record to store (WP02).
+
+        The body is the raw PDF with its declared metadata in the X-BuildMind-Document header (JSON). Nothing is
+        written here: the caller owns storage, this service owns validation, page extraction and duplicates.
+        """
+        from app.regulations.v3.documents import DocumentError, DocumentMetadataV3, register_document
+
+        content = await raw_json(request, media="application/pdf")
+        declared = request.headers.get("x-buildmind-document") or ""
+        try:
+            metadata = DocumentMetadataV3.model_validate_json(declared)
+        except ValueError:
+            raise _Rejected(422, "DOCUMENT_METADATA_INVALID") from None
+        try:
+            return register_document(content, metadata)
+        except DocumentError as error:
+            raise _Rejected(422, str(error)) from None
 
     @application.get("/internal/v3/gis/capabilities")
     async def gis_capabilities(request: Request):

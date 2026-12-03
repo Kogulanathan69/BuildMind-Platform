@@ -18,6 +18,7 @@ public sealed class CustomerV3EndpointModule : IApiEndpointModule
     {
         var projects = apiV1.MapGroup("/v3/projects/{projectId:guid}").WithTags("V3 customer").RequireAuthorization();
         projects.MapGet("/envelope", Envelope);
+        projects.MapGet("/generation-jobs/{jobId:guid}/outcome", Outcome);
         projects.MapGet("/generation-jobs/{jobId:guid}/alternatives", Alternatives);
         projects.MapGet("/generation-jobs/{jobId:guid}/alternatives/comparison", Comparison);
     }
@@ -30,6 +31,13 @@ public sealed class CustomerV3EndpointModule : IApiEndpointModule
         {
             v.ProjectId, v.LandRevisionId, v.RuleSetVersion, v.ComputedAtUtc, envelope = v.Document,
         });
+    }
+
+    private static async Task<IResult> Outcome(Guid projectId, Guid jobId, [FromServices] ICurrentUser user,
+        [FromServices] V3CustomerViewService service, CancellationToken ct)
+    {
+        if (P.User(user) is not Guid id) return Results.Unauthorized();
+        return P.Map(await service.GenerationOutcomeAsync(id, projectId, jobId, ct));
     }
 
     private static async Task<IResult> Alternatives(Guid projectId, Guid jobId, [FromServices] ICurrentUser user,

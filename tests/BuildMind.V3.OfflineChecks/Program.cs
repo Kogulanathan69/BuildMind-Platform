@@ -387,6 +387,13 @@ checks.Add(("alternative comparison summarises only what was generated and keeps
     Assert(quality["cells"]!.AsArray().Count == 2 && rows.Count == 6);
     Assert(table["alternatives"]!.AsArray()[0]!["evidenceStatus"]!.GetValue<string>() == "REVIEW_REQUIRED",
         "compliance is reported per alternative, separately from the score");
+
+    // WP08: a run that produced nothing is explained, never reported as an empty success.
+    Assert((await svc.GenerationOutcomeAsync(owner, project, job, default)).Code == "V3_OUTCOME_NOT_RECORDED");
+    read.Outcome = () => JsonDocument.Parse(
+        "{\"status\":\"REFUSED\",\"reasonCode\":\"INSUFFICIENT_BUILDABLE_LAND\",\"customerMessage\":\"m\"}").RootElement;
+    Assert((await svc.GenerationOutcomeAsync(owner, project, job, default)).Value!
+        .GetProperty("reasonCode").GetString() == "INSUFFICIENT_BUILDABLE_LAND");
 }));
 
 
@@ -586,6 +593,9 @@ sealed class EnvelopePort : IV3EnvelopePort
 sealed class GenerationRead : IV3GenerationReadPort
 {
     public Func<JsonElement>? Block;
+    public Func<JsonElement>? Outcome;
     public Task<JsonElement?> GetV3BlockAsync(Guid o, Guid p, Guid j, CancellationToken c) =>
         Task.FromResult<JsonElement?>(Block is null ? null : Block());
+    public Task<JsonElement?> GetOutcomeAsync(Guid o, Guid p, Guid j, CancellationToken c) =>
+        Task.FromResult<JsonElement?>(Outcome is null ? null : Outcome());
 }

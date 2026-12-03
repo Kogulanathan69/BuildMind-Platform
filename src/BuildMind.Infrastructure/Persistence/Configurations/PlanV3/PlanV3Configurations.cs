@@ -209,3 +209,31 @@ internal sealed class GenerationAlternativeV3RecordConfiguration : IEntityTypeCo
             .HasConstraintName("fk_generation_alternatives_v3_projects_project_id");
     }
 }
+
+internal sealed class GenerationOutcomeV3RecordConfiguration : IEntityTypeConfiguration<GenerationOutcomeV3Record>
+{
+    public void Configure(EntityTypeBuilder<GenerationOutcomeV3Record> b)
+    {
+        b.ToTable("generation_outcomes_v3");
+        b.HasKey(r => r.JobId).HasName("pk_generation_outcomes_v3");
+        b.Property(r => r.JobId).HasColumnName("job_id").ValueGeneratedNever();
+        b.Property(r => r.OwnerId).HasColumnName("owner_id").IsRequired();
+        b.Property(r => r.ProjectId).HasColumnName("project_id").IsRequired();
+        b.Property(r => r.ContractVersion).HasColumnName("contract_version").HasMaxLength(64).IsRequired();
+        b.Property(r => r.EngineVersion).HasColumnName("engine_version").HasMaxLength(32).IsRequired();
+        b.Property(r => r.Status).HasColumnName("status").HasMaxLength(32).IsRequired();
+        b.Property(r => r.ReasonCode).HasColumnName("reason_code").HasMaxLength(64);
+        b.Property(r => r.ReasonCategory).HasColumnName("reason_category").HasMaxLength(32).IsRequired();
+        b.Property(r => r.CustomerMessage).HasColumnName("customer_message").HasMaxLength(500).IsRequired();
+        b.Property(r => r.FeasibleDistinctConcepts).HasColumnName("feasible_distinct_concepts").IsRequired();
+        b.Property(r => r.EvidenceStatus).HasColumnName("evidence_status").HasMaxLength(32);
+        b.Property(r => r.CorrelationId).HasColumnName("correlation_id").HasMaxLength(64);
+        b.Property(r => r.PayloadJson).HasColumnName("payload_json").HasColumnType("json").IsRequired();
+        b.Property(r => r.CreatedAtUtc).HasColumnName("created_at_utc").IsRequired();
+        b.HasIndex(r => new { r.OwnerId, r.ProjectId }).HasDatabaseName("ix_generation_outcomes_v3_owner_project");
+        b.HasOne<UserRecord>().WithMany().HasForeignKey(r => r.OwnerId).OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("fk_generation_outcomes_v3_users_owner_id");
+        b.HasOne<ProjectRecord>().WithMany().HasForeignKey(r => r.ProjectId).OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("fk_generation_outcomes_v3_projects_project_id");
+    }
+}

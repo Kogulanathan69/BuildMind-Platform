@@ -704,7 +704,9 @@ public sealed partial class GenerationService
             return new(PlanningStatus.NotFound); // authorization or applicable inputs changed; no candidates published
         }
 
-        if (usedV3 && success && v3Sink is not null)
+        // WP08: the V3 outcome is recorded for every V3 run, successful or not, so the customer is told what
+        // happened and why. Alternatives are recorded when there are any.
+        if (usedV3 && v3Sink is not null)
             await v3Sink.StoreAsync(running.RequestedBy, running.ProjectId, running.Id,
                 candidates.Select(c => c.Geometry.PlanId).ToList(), token).ConfigureAwait(false);
         var view = new GenerationJobView(completed, candidates);

@@ -33,6 +33,9 @@ public interface IV3ProjectContextPort
 public interface IV3GenerationReadPort
 {
     Task<JsonElement?> GetV3BlockAsync(Guid ownerId, Guid projectId, Guid jobId, CancellationToken cancellationToken);
+
+    /// <summary>The recorded bm-generation-result/3 outcome of a run, including refusals (WP08).</summary>
+    Task<JsonElement?> GetOutcomeAsync(Guid ownerId, Guid projectId, Guid jobId, CancellationToken cancellationToken);
 }
 
 public interface IV3EnvelopePort
@@ -86,6 +89,20 @@ public sealed class V3CustomerViewService(
             if (Summarise(alt) is { } summary)
                 list.Add(summary);
         return V3Outcome<IReadOnlyList<V3AlternativeSummary>>.Ok(list);
+    }
+
+    /// <summary>
+    /// What a V3 run reported, whatever it reported: success, a partial result or a refusal with its stable reason
+    /// code and the message written for the customer. A run with no recorded outcome is reported as not found, never
+    /// as a success with no alternatives.
+    /// </summary>
+    public async Task<V3Outcome<JsonElement>> GenerationOutcomeAsync(Guid ownerId, Guid projectId, Guid jobId,
+        CancellationToken ct)
+    {
+        var outcome = await generation.GetOutcomeAsync(ownerId, projectId, jobId, ct).ConfigureAwait(false);
+        return outcome is null
+            ? V3Outcome<JsonElement>.Fail(V3Status.NotFound, "V3_OUTCOME_NOT_RECORDED")
+            : V3Outcome<JsonElement>.Ok(outcome.Value);
     }
 
     private static V3AlternativeSummary? Summarise(JsonElement alt)

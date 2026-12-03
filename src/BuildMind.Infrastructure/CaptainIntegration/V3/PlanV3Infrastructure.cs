@@ -407,8 +407,25 @@ internal sealed class V3GenerationResultSink(
 {
     public async Task StoreAsync(Guid ownerId, Guid projectId, Guid jobId, IReadOnlyList<Guid> planIds, CancellationToken ct)
     {
-        if (capture.LastV3Block is not { } block || !block.TryGetProperty("alternatives", out var alts))
+        if (capture.LastV3Block is not { } block)
             return;
+        // Every V3 run records its outcome, so a refusal is explained rather than silently empty (WP08).
+        if (capture.LastV3Outcome is { } outcome
+            && !await db.Set<GenerationOutcomeV3Record>().AsNoTracking().AnyAsync(o => o.JobId == jobId, ct).ConfigureAwait(false))
+            db.Add(new GenerationOutcomeV3Record
+            {
+                JobId = jobId, OwnerId = ownerId, ProjectId = projectId, ContractVersion = outcome.ContractVersion,
+                EngineVersion = outcome.EngineVersion, Status = outcome.Status, ReasonCode = outcome.ReasonCode,
+                ReasonCategory = outcome.ReasonCategory, CustomerMessage = outcome.CustomerMessage,
+                FeasibleDistinctConcepts = outcome.FeasibleDistinctConcepts, EvidenceStatus = outcome.EvidenceStatus,
+                CorrelationId = outcome.CorrelationId, PayloadJson = block.GetRawText(), CreatedAtUtc = time.GetUtcNow().UtcDateTime,
+            });
+        if (!block.TryGetProperty("alternatives", out var alts) || alts.ValueKind != JsonValueKind.Array)
+        {
+            if (db.ChangeTracker.HasChanges())
+                await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            return;
+        }
         var ordinal = 0;
         var stored = await db.Set<GenerationAlternativeV3Record>().AsNoTracking()
             .AnyAsync(a => a.JobId == jobId, ct).ConfigureAwait(false);
@@ -435,7 +452,7 @@ internal sealed class V3GenerationResultSink(
                 { RegulationContextJson = capture.LastRegulationContextJson }, 0, ct)
                 .ConfigureAwait(false);
         }
-        if (!stored && db.ChangeTracker.HasChanges())
+        if (db.ChangeTracker.HasChanges())
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
     }
 }
@@ -628,9 +645,34 @@ internal sealed class PythonV3EnvelopePort(PythonServiceClient python) : IV3Enve
             (_, _) => true, ct).ConfigureAwait(false)).Clone();
 }
 
-/// <summary>Reads back the alternatives a finished V3 generation job produced, owner-scoped (WP07).</summary>
+/// <summary>Reads back what a finished V3 generation job produced, owner-scoped (WP07, WP08).</summary>
 internal sealed class EfV3GenerationReadPort(BuildMindDbContext db) : IV3GenerationReadPort
 {
+    public async Task<JsonElement?> GetOutcomeAsync(Guid ownerId, Guid projectId, Guid jobId, CancellationToken ct)
+    {
+        var row = await db.Set<GenerationOutcomeV3Record>().AsNoTracking()
+            .Where(o => o.OwnerId == ownerId && o.ProjectId == projectId && o.JobId == jobId)
+            .Select(o => new { o.ContractVersion, o.EngineVersion, o.Status, o.ReasonCode, o.ReasonCategory,
+                o.CustomerMessage, o.FeasibleDistinctConcepts, o.EvidenceStatus, o.CorrelationId, o.PayloadJson })
+            .FirstOrDefaultAsync(ct).ConfigureAwait(false);
+        if (row is null)
+            return null;
+        var view = new JsonObject
+        {
+            ["contractVersion"] = row.ContractVersion,
+            ["engineVersion"] = row.EngineVersion,
+            ["status"] = row.Status,
+            ["reasonCode"] = row.ReasonCode,
+            ["reasonCategory"] = row.ReasonCategory,
+            ["customerMessage"] = row.CustomerMessage,
+            ["feasibleDistinctConcepts"] = row.FeasibleDistinctConcepts,
+            ["evidenceStatus"] = row.EvidenceStatus,
+            ["correlationId"] = row.CorrelationId,
+            ["detail"] = JsonNode.Parse(row.PayloadJson),
+        };
+        return JsonSerializer.Deserialize<JsonElement>(view.ToJsonString());
+    }
+
     public async Task<JsonElement?> GetV3BlockAsync(Guid ownerId, Guid projectId, Guid jobId, CancellationToken ct)
     {
         var rows = await db.Set<GenerationAlternativeV3Record>().AsNoTracking()

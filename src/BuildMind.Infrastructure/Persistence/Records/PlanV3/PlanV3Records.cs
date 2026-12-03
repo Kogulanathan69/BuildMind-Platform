@@ -128,3 +128,25 @@ internal sealed class GenerationAlternativeV3Record
     public required string PayloadJson { get; init; }
     public DateTime CreatedAtUtc { get; init; }
 }
+
+/// <summary>
+/// The bm-generation-result/3 outcome of one V3 generation run (WP08 / BL-18), kept for every run — successful,
+/// partial or refused — so the customer can be told the stable reason code and the message meant for them.
+/// </summary>
+internal sealed class GenerationOutcomeV3Record
+{
+    public Guid JobId { get; init; }
+    public Guid OwnerId { get; init; }
+    public Guid ProjectId { get; init; }
+    public required string ContractVersion { get; init; }
+    public required string EngineVersion { get; init; }
+    public required string Status { get; init; }
+    public string? ReasonCode { get; init; }
+    public required string ReasonCategory { get; init; }
+    public required string CustomerMessage { get; init; }
+    public int FeasibleDistinctConcepts { get; init; }
+    public string? EvidenceStatus { get; init; }
+    public string? CorrelationId { get; init; }
+    public required string PayloadJson { get; init; }
+    public DateTime CreatedAtUtc { get; init; }
+}

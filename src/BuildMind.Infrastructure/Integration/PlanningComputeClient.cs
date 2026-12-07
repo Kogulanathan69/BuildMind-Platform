@@ -134,7 +134,10 @@ internal sealed class PlanningComputeClient(PythonServiceClient python, CaptainI
             payload, (_, _) => true, token).ConfigureAwait(false);
         try
         {
-            return GenerationContractBoundary.Parse<GenerationResultDto>(raw.GetRawText());
+            var bodyJson = raw.ValueKind == JsonValueKind.Object && raw.TryGetProperty("v3", out _)
+                ? StripV3Property(raw)
+                : raw.GetRawText();
+            return GenerationContractBoundary.Parse<GenerationResultDto>(bodyJson);
         }
         catch (GenerationContractException)
         {
@@ -203,12 +206,32 @@ internal sealed class PlanningComputeClient(PythonServiceClient python, CaptainI
         }
         try
         {
-            return GenerationContractBoundary.Parse<GenerationResultDto>(raw.GetRawText());
+            var bodyJson = raw.ValueKind == JsonValueKind.Object && raw.TryGetProperty("v3", out _)
+                ? StripV3Property(raw)
+                : raw.GetRawText();
+            return GenerationContractBoundary.Parse<GenerationResultDto>(bodyJson);
         }
         catch (GenerationContractException)
         {
             throw new DependencyFailureException(PythonServiceClient.DependencyName, DependencyFailureKind.MalformedResponse);
         }
+    }
+
+
+    private static string StripV3Property(JsonElement obj)
+    {
+        using var buffer = new System.IO.MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            foreach (var prop in obj.EnumerateObject())
+            {
+                if (!string.Equals(prop.Name, "v3", StringComparison.Ordinal))
+                    prop.WriteTo(writer);
+            }
+            writer.WriteEndObject();
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer.ToArray());
     }
 
     private static object ExtendedInput(GenerationInputDto input) =>

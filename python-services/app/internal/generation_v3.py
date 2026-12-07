@@ -621,6 +621,8 @@ def _with_v3(document: dict, run, result, conflicts, *, status: str, code: str |
     """Every V3 response — success, partial or failure — leaves through here, with the V3 engine version."""
     document = dict(document)
     document["algorithmVersion"] = V3_ALGORITHM_VERSION
+    if isinstance(document.get("alternatives"), list):
+        document["alternatives"] = [{**a, "algorithmVersion": V3_ALGORITHM_VERSION} for a in document["alternatives"]]
     document["v3"] = _v3_block(run, status=status, code=code, result=result, conflicts=conflicts, feasible=feasible,
                                rejected_after=rejected_after, alternatives=alternatives, evidence=evidence)
     if timings is not None:

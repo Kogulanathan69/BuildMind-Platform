@@ -52,7 +52,7 @@ public static class SiteContextV3Mapper
 
     /// <summary>
     /// Role for every exterior edge of <paramref name="exterior"/> (closed or open ring, in generation order).
-    /// Edges are matched by endpoints in either direction; an edge with no reviewed match is UNKNOWN (never inferred).
+    /// Edges are matched by endpoints in either direction; an edge with no reviewed match, or with reviewed matches that disagree, is UNKNOWN (never inferred).
     /// </summary>
     public static IReadOnlyList<string> EdgeRoles(IReadOnlyList<CoordinatePointDto> exterior, IReadOnlyList<LandEdge> reviewedEdges)
     {
@@ -64,10 +64,83 @@ public static class SiteContextV3Mapper
         {
             var a = ring[i];
             var b = ring[(i + 1) % ring.Length];
-            var match = reviewedEdges.FirstOrDefault(e => Matches(e, a, b));
-            roles.Add(match is not null && RoleMap.TryGetValue(match.Role, out var role) ? role : "UNKNOWN");
+            var distinct = reviewedEdges.Where(e => Matches(e, a, b))
+                .Select(e => RoleMap.TryGetValue(e.Role, out var role) ? role : "UNKNOWN").Distinct().ToArray();
+            roles.Add(distinct.Length == 1 ? distinct[0] : "UNKNOWN"); // none, or reviewed edges that disagree: not inferred
         }
         return roles;
+    }
+
+    /// <summary>
+    /// One setback distance per boundary-ring edge (the order <c>ParcelEdgeIndex</c> uses), taken from the customer-reviewed role of the
+    /// geometrically matching edge. Reviewed edges are stored in calculation-frame order, so position is never used. Returns null when any
+    /// ring edge has no unambiguous role or no published value (the role value, else <paramref name="fallback"/>): nothing is invented.
+    /// </summary>
+    public static double[]? RingOrderedSetbacks(IReadOnlyList<CoordinatePointDto> exterior, IReadOnlyList<LandEdge> reviewedEdges,
+        double? front, double? rear, double? side, double? fallback)
+    {
+        var roles = EdgeRoles(exterior, reviewedEdges);
+        if (roles.Count == 0) return null;
+        var result = new double[roles.Count];
+        for (var i = 0; i < roles.Count; i++)
+        {
+            var value = roles[i] switch { "FRONT" => front ?? fallback, "REAR" => rear ?? fallback, "SIDE" => side ?? fallback, _ => null };
+            if (value is not { } v || !double.IsFinite(v) || v < 0) return null;
+            result[i] = v;
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Roles for the envelope request: one entry per edge of the boundary ring stored in <paramref name="landJson"/>
+    /// (<c>boundary.exterior</c>, the ring the Python envelope indexes edges by). The frame lists its edges in its own order,
+    /// so each ring edge is matched to a reviewed frame edge by coordinates, exactly as generation does; the order of the frame
+    /// edges, the first vertex of the ring and its winding make no difference.
+    /// </summary>
+    public static IReadOnlyList<string> EnvelopeEdgeRoles(string landJson, string? frameJson, IReadOnlyDictionary<Guid, string> reviewedRoles)
+    {
+        ArgumentNullException.ThrowIfNull(landJson);
+        ArgumentNullException.ThrowIfNull(reviewedRoles);
+        if (frameJson is null) return [];
+        var ring = ExteriorOf(landJson);
+        var frame = ReadFrame(frameJson, reviewedRoles);
+        return ring.Count < 3 || frame.Edges.Count == 0 ? [] : EdgeRoles(ring, frame.Edges);
+    }
+
+    /// <summary>The exterior ring of a stored land (<c>boundary.exterior</c> with x/y points); empty when absent.</summary>
+    public static IReadOnlyList<CoordinatePointDto> ExteriorOf(string landJson)
+    {
+        using var document = JsonDocument.Parse(landJson);
+        if (!document.RootElement.TryGetProperty("boundary", out var boundary)
+            || !boundary.TryGetProperty("exterior", out var exterior) || exterior.ValueKind != JsonValueKind.Array)
+            return [];
+        return [.. exterior.EnumerateArray().Select(p => new CoordinatePointDto { X = p.GetProperty("x").GetDouble(), Y = p.GetProperty("y").GetDouble() })];
+    }
+
+    /// <summary>The calculation-frame CRS and the reviewed edges stored with a land revision.</summary>
+    public sealed record FrameRead(string? Crs, IReadOnlyList<LandEdge> Edges);
+
+    /// <summary>Reads <c>frame.crs</c> and <c>edges</c> from a stored land frame; an edge without a customer review is UNASSIGNED.</summary>
+    public static FrameRead ReadFrame(string? frameJson, IReadOnlyDictionary<Guid, string> reviewedRoles)
+    {
+        string? crs = null;
+        var edges = new List<LandEdge>();
+        if (frameJson is null) return new FrameRead(null, edges);
+        using var document = JsonDocument.Parse(frameJson);
+        var root = document.RootElement;
+        if (root.TryGetProperty("frame", out var f) && f.TryGetProperty("crs", out var c) && c.ValueKind == JsonValueKind.String)
+            crs = c.GetString();
+        if (root.TryGetProperty("edges", out var list) && list.ValueKind == JsonValueKind.Array)
+        {
+            static double[] P(JsonElement v) => v.EnumerateArray().Select(x => x.GetDouble()).ToArray();
+            foreach (var e in list.EnumerateArray())
+            {
+                var id = e.GetProperty("edgeId").GetGuid();
+                edges.Add(new LandEdge(id, P(e.GetProperty("start")), P(e.GetProperty("end")), e.GetProperty("lengthM").GetDouble(),
+                    e.GetProperty("gridBearingDeg").GetDouble(), reviewedRoles.GetValueOrDefault(id, "UNASSIGNED"), null));
+            }
+        }
+        return new FrameRead(crs, edges);
     }
 
     public static double? GridNorthBearing(string? frameCrs) => string.IsNullOrWhiteSpace(frameCrs) ? null : 0.0;

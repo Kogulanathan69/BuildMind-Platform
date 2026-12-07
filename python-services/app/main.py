@@ -39,6 +39,11 @@ from app.geometry.land.contracts import LandGeometryValidationRequest
 from app.geometry.land.routes import validate_land_geometry
 from app.internal.survey_extract import IntegrityRejected, SurveyExtractRequest
 from app.internal.survey_extract import extract as extract_survey
+from app.internal.survey_location import SurveyLocationRequest
+from app.internal.survey_page import IntegrityRejected as PageRejected
+from app.internal.survey_page import SurveyPageRequest
+from app.internal.survey_page import render as render_survey_page
+from app.internal.survey_location import compare as compare_survey_location
 from app.plans.d06.d05_comparison_bridge import D05ComparisonBridgeError, compare_candidates_payload
 from app.validation.boundary import ContractJsonError, parse_contract_json
 from app.validation.boundary import _unique_members as _unique_json_members
@@ -339,6 +344,18 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
             return await run_in_threadpool(extract_survey, parsed)
         except IntegrityRejected as error:
             raise _Rejected(422, str(error)) from None
+
+    @application.post("/internal/v1/survey/page-image")
+    async def survey_page_image(request: Request):
+        parsed = await body(request, SurveyPageRequest)
+        try:
+            return await run_in_threadpool(render_survey_page, parsed)
+        except PageRejected as error:
+            raise _Rejected(422, str(error)) from None
+
+    @application.post("/internal/v1/survey/location-check")
+    async def survey_location_check(request: Request):
+        return compare_survey_location(await body(request, SurveyLocationRequest))
 
     @application.post("/internal/v1/plans/edit-preview")
     async def plan_edit_preview(request: Request):

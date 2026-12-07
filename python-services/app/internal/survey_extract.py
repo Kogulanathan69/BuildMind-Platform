@@ -1,9 +1,8 @@
 """Captain survey extraction route over the existing M2 extraction pipeline and extractors.
 
 1. Integrity: the decoded bytes must match the declared SHA-256 and size; media type must be PDF/PNG/JPEG/TIFF/WebP.
-2. Readable PDFs use the existing pdf-text pipeline (unchanged).
-3. If no readable text is found (or the file is an image), local OCR (Tesseract) supplies page text and the existing
-   extractors run on it. OCR-derived results are ALWAYS returned as NEEDS_REVIEW with REVIEW_REQUIRED values.
+2. PDFs use the pdf-text pipeline, which runs local OCR only for what the text layer does not give.
+3. Images are read by local OCR (Tesseract). OCR-derived values are ALWAYS REVIEW_REQUIRED.
 4. Nothing is inferred: no coordinates, bearings, CRS, units or polygon are invented; the result is evidence for
    review, not a legal survey determination.
 """
@@ -19,8 +18,8 @@ from app.geometry.footprint.contracts import ContractModel, NonNilUUID
 from app.survey import ocr
 from app.survey.contracts import SurveyExtraction
 from app.survey.extraction_pipeline import extract_survey_document
-from app.survey.measurement_extractor import extract_boundary_lengths
-from app.survey.metadata_extractor import extract_lot_reference, extract_reported_area
+from app.survey.intelligence import analyse
+from app.survey.layout import layouts_from_ocr
 
 SCHEMA = "captain-survey-extract/1"
 MAX_FILE_BYTES = 6 * 1024 * 1024
@@ -52,45 +51,37 @@ def _decode(request: SurveyExtractRequest) -> bytes:
     return content
 
 
-def _review_required(model):
-    return model.model_copy(update={"review_status": "REVIEW_REQUIRED"}) if model is not None else None
-
-
-def _ocr_extraction(request, content: bytes, prior: list[str]) -> SurveyExtraction:
+def _ocr_extraction(request, content: bytes) -> SurveyExtraction:
+    """A photographed or scanned image: everything comes from OCR and requires review."""
     try:
         pages = ocr.ocr_pages(content, request.mediaType)
     except ocr.OcrUnavailable:
         return SurveyExtraction(extraction_id=request.extractionId, file_id=request.fileId, status="NEEDS_REVIEW",
-                                diagnostics=prior + ["Local OCR is not available; manual review is required."])
+                                diagnostics=["Local OCR is not available; manual review is required."], coverage="NONE")
     except ocr.OcrFailed as error:
         return SurveyExtraction(extraction_id=request.extractionId, file_id=request.fileId, status="NEEDS_REVIEW",
-                                diagnostics=prior + [str(error), "Manual review is required."])
-    measurements = [_review_required(m) for m in extract_boundary_lengths(request.fileId, pages)][:MAX_MEASUREMENTS]
-    lot = _review_required(extract_lot_reference(request.fileId, pages))
-    area = _review_required(extract_reported_area(request.fileId, pages))
-    found = bool(measurements) or lot is not None or area is not None
-    return SurveyExtraction(
-        extraction_id=request.extractionId, file_id=request.fileId, status="NEEDS_REVIEW",
-        measurements=measurements, lot_reference=lot, reported_area=area,
-        diagnostics=prior + [
-            "Values were read by OCR and require manual review before use." if found
-            else "OCR found no supported labelled survey measurements or metadata; manual review is required."
-        ],
-    )
+                                diagnostics=[str(error), "Manual review is required."], coverage="NONE")
+    result = analyse(request.fileId, request.extractionId, (), layouts_from_ocr(pages), measurements=[])
+    found = bool(result.fields) or bool(result.measurements)
+    note = ("Values were read by OCR and require manual review before use." if found
+            else "OCR found no supported labelled survey measurements or metadata; manual review is required.")
+    return result.model_copy(update={"status": "NEEDS_REVIEW", "diagnostics": [note, *result.diagnostics]})
+
+
+def _used_ocr(result: SurveyExtraction) -> bool:
+    if any(f.method == "OCR" for f in result.fields):
+        return True
+    return bool(result.pages) and not any(p.text_source == "PDF_TEXT" for p in result.pages)
 
 
 def extract(request: SurveyExtractRequest) -> dict:
     content = _decode(request)
-    method = "PDF_TEXT"
     if request.mediaType == "application/pdf":
         result = extract_survey_document(request.fileId, request.extractionId, content)
-        if result.status == "NEEDS_REVIEW" and not result.measurements and result.lot_reference is None \
-                and result.reported_area is None:
-            method = "OCR"
-            result = _ocr_extraction(request, content, ["No readable PDF text; OCR was attempted."])
+        method = "OCR" if _used_ocr(result) else "PDF_TEXT"
     else:
         method = "OCR"
-        result = _ocr_extraction(request, content, [])
+        result = _ocr_extraction(request, content)
     payload = result.model_dump(mode="json")
     payload["measurements"] = payload["measurements"][:MAX_MEASUREMENTS]
     payload["diagnostics"] = [re.sub(r"[\x00-\x1f\x7f]", " ", d)[:300] for d in payload["diagnostics"][:MAX_DIAGNOSTICS]]

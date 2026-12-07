@@ -14,14 +14,14 @@ from app.survey.page_text import PageText
 
 _LOT_PATTERN = re.compile(
     r"\b(?:lot|block)\s*(?:number|no\.?|#)\s*[:=-]?\s*"
-    r"([A-Za-z0-9][A-Za-z0-9/-]{0,49})\b",
+    r"((?=[A-Za-z0-9/-]*\d)[A-Za-z0-9][A-Za-z0-9/-]{0,49}|[A-Za-z](?![A-Za-z0-9/-]))\b",
     re.IGNORECASE,
 )
 
 _AREA_PATTERN = re.compile(
     r"\b(?:reported\s+)?(?:land\s+)?(?:area|extent)\s*[:=-]?\s*"
     r"(\d+(?:\.\d+)?)\s*"
-    r"(m2|m²|sq\.?\s*m|square\s+met(?:er|re)s?|"
+    r"(m2|m²|sq\.?\s*met(?:er|re)s?|sq\.?\s*m|square\s+met(?:er|re)s?|"
     r"ft2|ft²|sq\.?\s*ft|square\s+feet)\b",
     re.IGNORECASE,
 )
@@ -72,11 +72,7 @@ def extract_reported_area(
 
             unit = (
                 "m2"
-                if raw_unit in {
-                    "m2", "m²", "sq m", "sq. m",
-                    "square meter", "square meters",
-                    "square metre", "square metres",
-                }
+                if "ft" not in raw_unit and "feet" not in raw_unit
                 else "ft2"
             )
 

@@ -81,6 +81,19 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         ("20261129094444_AddM5ReconciledRequirementConfirmation", ["requirement_confirmations"], ["fk_requirement_confirmations_confirmed_actor_id=RESTRICT", "fk_requirement_confirmations_project_id_revision_id=RESTRICT", "fk_requirement_confirmations_revoked_actor_id=RESTRICT"]),
         ("20261129152242_AddEmailOtpVerification", ["email_otp_challenges"], ["fk_email_otp_users_user_id=RESTRICT"]),
         ("20261129181904_AddDurableJobsMustChangePasswordAndEntitlements", ["subscription_entitlements"], ["fk_subscription_entitlements_users_user_id=RESTRICT"]),
+        ("20261203095053_AddV3PlanRevisionsArtifactsReviewsAndRules",
+            ["architect_reviews_v3", "artifact_jobs_v3", "artifacts_v3", "generation_alternatives_v3", "generation_outcomes_v3", "plan_revisions_v3", "refinement_proposals_v3", "requirements_revisions_v3", "regulation_rule_publication_events", "regulation_rule_versions"],
+            ["fk_architect_reviews_v3_artifact_jobs_v3_job_id=RESTRICT", "fk_architect_reviews_v3_users_architect_id=RESTRICT", "fk_architect_reviews_v3_users_owner_id=RESTRICT", "fk_artifact_jobs_v3_projects_project_id=RESTRICT", "fk_artifact_jobs_v3_users_owner_id=RESTRICT", "fk_artifacts_v3_artifact_jobs_v3_job_id=RESTRICT", "fk_artifacts_v3_users_owner_id=RESTRICT", "fk_generation_alternatives_v3_projects_project_id=RESTRICT", "fk_generation_alternatives_v3_users_owner_id=RESTRICT", "fk_generation_outcomes_v3_projects_project_id=RESTRICT", "fk_generation_outcomes_v3_users_owner_id=RESTRICT", "fk_plan_revisions_v3_projects_project_id=RESTRICT", "fk_plan_revisions_v3_users_owner_id=RESTRICT", "fk_refinement_proposals_v3_projects_project_id=RESTRICT", "fk_refinement_proposals_v3_users_owner_id=RESTRICT", "fk_requirements_revisions_v3_projects_project_id=RESTRICT", "fk_requirements_revisions_v3_users_owner_id=RESTRICT", "fk_regulation_rule_publication_events_rule_versions=RESTRICT", "fk_regulation_rule_versions_users_created_by=RESTRICT"]),
+        ("20261206021221_AddSurveyIntelligenceLocationAndFieldReviews",
+            ["project_location_pins", "survey_field_reviews"],
+            ["fk_project_location_pins_projects=RESTRICT", "fk_project_location_pins_users=RESTRICT",
+             "fk_survey_field_reviews_extractions=RESTRICT", "fk_survey_field_reviews_projects=RESTRICT",
+             "fk_survey_field_reviews_users=RESTRICT"]),
+        ("20261206053633_AddSurveyBoundaryDrafts", ["survey_boundary_drafts"],
+            ["fk_survey_boundary_drafts_extractions=RESTRICT", "fk_survey_boundary_drafts_projects=RESTRICT",
+             "fk_survey_boundary_drafts_surveys=RESTRICT", "fk_survey_boundary_drafts_users=RESTRICT"]),
+        // Adds the nullable land_revisions.measurement_basis column only: no new tables or foreign keys.
+        ("20261207090000_AddLandMeasurementBasis", [], []),
     ];
 
     private static readonly string[] ExpectedMigrations =
@@ -256,6 +269,80 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task M08_v3_migration_preserves_existing_user_and_project_data()
+    {
+        await using var database = await DisposableMySqlDatabase.CreateAsync();
+        await using var context = CreateContext(database.ConnectionString);
+        var migrator = context.GetService<IMigrator>();
+
+        const string v3 = "20261203095053_AddV3PlanRevisionsArtifactsReviewsAndRules";
+        var v3Index = Array.IndexOf(ExpectedMigrations, v3);
+        var previous = ExpectedMigrations[v3Index - 1];
+        var appliedAtV3 = ExpectedMigrations[..(v3Index + 1)];
+        var appliedBeforeV3 = ExpectedMigrations[..v3Index];
+        var laterTables = CaptainMigrations.SkipWhile(m => m.Migration != v3).Skip(1).SelectMany(m => m.Tables).ToArray();
+        var tablesAtV3 = Tables.Except(laterTables).Order(StringComparer.Ordinal).ToArray();
+
+        Assert.Equal("20261129181904_AddDurableJobsMustChangePasswordAndEntitlements", previous);
+
+        var v3Tables = CaptainMigrations.Single(m => m.Migration == v3).Tables;
+        Assert.Equal(10, v3Tables.Length);
+
+        var previousTables = tablesAtV3.Except(v3Tables)
+            .Order(StringComparer.Ordinal).ToArray();
+
+        await migrator.MigrateAsync(previous);
+        Assert.Equal(previousTables, await FeatureTablesAsync(database));
+        Assert.Equal(appliedBeforeV3,
+            await context.Database.GetAppliedMigrationsAsync());
+
+        var userId = Guid.NewGuid().ToString("D");
+        var projectId = Guid.NewGuid().ToString("D");
+
+        await ExecuteAsync(database,
+            $"INSERT INTO users (id, email, normalized_email, password_hash, is_active, created_at_utc, token_version, must_change_password) VALUES ('{userId}', 'v3-rollback@example.invalid', 'V3-ROLLBACK@EXAMPLE.INVALID', 'synthetic-hash', 1, UTC_TIMESTAMP(6), 1, 0);");
+
+        await ExecuteAsync(database,
+            $"INSERT INTO projects (id, owner_id, name, status, revision, authorization_version, created_at_utc) VALUES ('{projectId}', '{userId}', 'V3 Migration Test', 'Draft', 1, 1, UTC_TIMESTAMP(6));");
+
+        var userBefore = await ListAsync(database,
+            $"SELECT CONCAT_WS('|', id, email, password_hash, token_version, must_change_password) FROM users WHERE id = '{userId}';");
+
+        var projectBefore = await ListAsync(database,
+            $"SELECT CONCAT_WS('|', id, owner_id, name, status, revision, authorization_version) FROM projects WHERE id = '{projectId}';");
+
+        Assert.Single(userBefore);
+        Assert.Single(projectBefore);
+
+        async Task AssertExistingDataAsync()
+        {
+            Assert.Equal(userBefore, await ListAsync(database,
+                $"SELECT CONCAT_WS('|', id, email, password_hash, token_version, must_change_password) FROM users WHERE id = '{userId}';"));
+
+            Assert.Equal(projectBefore, await ListAsync(database,
+                $"SELECT CONCAT_WS('|', id, owner_id, name, status, revision, authorization_version) FROM projects WHERE id = '{projectId}';"));
+        }
+
+        await migrator.MigrateAsync(v3);
+        Assert.Equal(tablesAtV3, await FeatureTablesAsync(database));
+        Assert.Equal(appliedAtV3,
+            await context.Database.GetAppliedMigrationsAsync());
+        await AssertExistingDataAsync();
+
+        await migrator.MigrateAsync(previous);
+        Assert.Equal(previousTables, await FeatureTablesAsync(database));
+        Assert.Equal(appliedBeforeV3,
+            await context.Database.GetAppliedMigrationsAsync());
+        await AssertExistingDataAsync();
+
+        await migrator.MigrateAsync(v3);
+        Assert.Equal(tablesAtV3, await FeatureTablesAsync(database));
+        Assert.Equal(appliedAtV3,
+            await context.Database.GetAppliedMigrationsAsync());
+        await AssertExistingDataAsync();
+    }
+
+    [Fact]
     public async Task M04_reviewed_ranged_script_deploys_the_schema_once()
     {
         await using var database = await DisposableMySqlDatabase.CreateAsync();
@@ -310,12 +397,12 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
 
         Assert.Equal(previous, ExpectedMigrations[16]);
         Assert.Equal(latest, ExpectedMigrations[17]);
-        Assert.Equal(25, ExpectedMigrations.Length);
+        Assert.Equal(29, ExpectedMigrations.Length);
 
         await migrator.MigrateAsync(latest);
 
         var postReceiptTables = new[] { "email_otp_challenges", "project_idempotency_keys", "regulatory_constraint_sets", "requirement_confirmations", "regulation_extraction_jobs", "regulation_rule_candidates", "subscription_entitlements" };
-        var expectedTablesAtLatest = Tables.Where(t => !postReceiptTables.Contains(t)).ToArray();
+        var expectedTablesAtLatest = Tables.Where(t => !postReceiptTables.Contains(t) && !CaptainMigrations.SkipWhile(m => m.Migration != latest).Skip(1).SelectMany(m => m.Tables).Contains(t)).ToArray();
 
         Assert.Equal(ExpectedMigrations[..18],
             await context.Database.GetAppliedMigrationsAsync());
@@ -442,7 +529,10 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
         await using var context = CreateContext(database.ConnectionString);
         var migrator = context.GetService<IMigrator>();
 
-        Assert.Equal(latest, ExpectedMigrations[^4]);
+        var latestIndex = Array.IndexOf(ExpectedMigrations, latest);
+        Assert.Equal(21, latestIndex);
+        Assert.Equal("20261129094444_AddM5ReconciledRequirementConfirmation", ExpectedMigrations[latestIndex + 1]);
+        Assert.Equal("20261207090000_AddLandMeasurementBasis", ExpectedMigrations[^1]);
         await migrator.MigrateAsync(previous);
 
         var userId = Guid.NewGuid().ToString("D");
@@ -458,10 +548,17 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
 
         // Upgrade from 17 -> 18 must preserve the existing legacy land revision with null metadata.
         await migrator.MigrateAsync(latest);
-        Assert.Equal(ExpectedMigrations[..^3], await context.Database.GetAppliedMigrationsAsync());
-        Assert.Equal(ExpectedMigrations[^3..], await context.Database.GetPendingMigrationsAsync());
+        Assert.Equal(ExpectedMigrations[..(latestIndex + 1)], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(ExpectedMigrations[(latestIndex + 1)..], await context.Database.GetPendingMigrationsAsync());
         Assert.False(context.Database.HasPendingModelChanges());
 
+        // Historical-schema check at the intermediate migration: raw SQL (the current model maps columns that do not exist yet).
+        Assert.Null(await ColumnTypeAsync(database, "land_revisions", "measurement_basis"));
+        Assert.Equal(new[] { legacyLandId }, await ListAsync(database, "SELECT id FROM land_revisions ORDER BY revision_number;"));
+        // The store maps the current model (incl. measurement_basis), so complete the upgrade to head before reading through it.
+        await migrator.MigrateAsync();
+        Assert.Equal(ExpectedMigrations, await context.Database.GetAppliedMigrationsAsync());
+        Assert.NotNull(await ColumnTypeAsync(database, "land_revisions", "measurement_basis"));
         var store = new BuildMind.Infrastructure.Persistence.Repositories.Planning.MySqlLandRevisionStore(
             context, new BuildMind.Infrastructure.Persistence.Transactions.TransactionRunner(
                 new BuildMind.Infrastructure.Persistence.Transactions.DbContextTransactionSource(context)));
@@ -518,9 +615,9 @@ public sealed class BuildMindMigrationTests(ITestOutputHelper output)
 
         // Reapply 17 -> 18 cleanly.
         await migrator.MigrateAsync(latest);
-        Assert.Equal(ExpectedMigrations[..^3], await context.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(ExpectedMigrations[..(latestIndex + 1)], await context.Database.GetAppliedMigrationsAsync());
         Assert.Equal("double", await ColumnTypeAsync(database, "land_revisions", "perimeter_m"));
-        Assert.Equal(ExpectedMigrations[^3..], await context.Database.GetPendingMigrationsAsync());
+        Assert.Equal(ExpectedMigrations[(latestIndex + 1)..], await context.Database.GetPendingMigrationsAsync());
     }
 
     internal static BuildMindDbContext CreateContext(string connectionString)

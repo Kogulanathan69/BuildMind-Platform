@@ -62,6 +62,9 @@ internal sealed class LandRevisionRecord
 
     public string? ReportedAreaReviewStatus { get; set; }
 
+    /// <summary>How the boundary's metric scale was established (null = not stated). See LandMeasurementBasis.</summary>
+    public string? MeasurementBasis { get; set; }
+
     // Optional survey/site location. All-null means a legacy or missing location.
     public string? LocationLocalityId { get; set; }
 

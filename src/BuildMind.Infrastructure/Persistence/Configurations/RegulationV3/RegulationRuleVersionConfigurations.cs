@@ -9,6 +9,7 @@ internal sealed class RegulationRuleVersionRecordConfiguration : IEntityTypeConf
     public void Configure(EntityTypeBuilder<RegulationRuleVersionRecord> b)
     {
         b.ToTable("regulation_rule_versions");
+        b.HasIndex(r => r.CreatedBy).HasDatabaseName("ix_regulation_rule_versions_created_by");
         b.HasKey(r => r.Id).HasName("pk_regulation_rule_versions");
         b.Property(r => r.Id).HasColumnName("id").ValueGeneratedNever();
         b.Property(r => r.RuleId).HasColumnName("rule_id").HasMaxLength(100).IsRequired();
@@ -18,10 +19,14 @@ internal sealed class RegulationRuleVersionRecordConfiguration : IEntityTypeConf
         b.Property(r => r.PayloadSha256).HasColumnName("payload_sha256").HasMaxLength(71).IsRequired();
         b.Property(r => r.Synthetic).HasColumnName("synthetic").IsRequired();
         b.Property(r => r.Publication).HasColumnName("publication").HasMaxLength(16).IsRequired();
-        b.Property(r => r.EffectiveFrom).HasColumnName("effective_from").IsRequired();
-        b.Property(r => r.EffectiveTo).HasColumnName("effective_to");
+        b.Property(r => r.EffectiveFrom).HasColumnName("effective_from").HasColumnType("date")
+            .HasConversion(d => d.ToDateTime(TimeOnly.MinValue), dt => DateOnly.FromDateTime(dt)).IsRequired();
+        b.Property(r => r.EffectiveTo).HasColumnName("effective_to").HasColumnType("date")
+            .HasConversion(d => d.HasValue ? d.Value.ToDateTime(TimeOnly.MinValue) : (DateTime?)null,
+                           dt => dt.HasValue ? DateOnly.FromDateTime(dt.Value) : (DateOnly?)null);
         b.Property(r => r.ReviewerId).HasColumnName("reviewer_id").HasMaxLength(120).IsRequired();
-        b.Property(r => r.ReviewedOn).HasColumnName("reviewed_on").IsRequired();
+        b.Property(r => r.ReviewedOn).HasColumnName("reviewed_on").HasColumnType("date")
+            .HasConversion(d => d.ToDateTime(TimeOnly.MinValue), dt => DateOnly.FromDateTime(dt)).IsRequired();
         b.Property(r => r.CreatedBy).HasColumnName("created_by").IsRequired();
         b.Property(r => r.CreatedAtUtc).HasColumnName("created_at_utc").IsRequired();
         b.Property(r => r.RowVersion).HasColumnName("row_version").IsConcurrencyToken().IsRequired();

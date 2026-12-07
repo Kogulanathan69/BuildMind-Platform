@@ -14,6 +14,7 @@ internal sealed class PlanRevisionV3RecordConfiguration : IEntityTypeConfigurati
     public void Configure(EntityTypeBuilder<PlanRevisionV3Record> b)
     {
         b.ToTable("plan_revisions_v3");
+        b.HasIndex(r => r.ProjectId).HasDatabaseName("ix_plan_revisions_v3_project_id");
         b.HasKey(r => r.Id).HasName("pk_plan_revisions_v3");
         b.Property(r => r.Id).HasColumnName("id").ValueGeneratedNever();
         b.Property(r => r.OwnerId).HasColumnName("owner_id").IsRequired();
@@ -42,6 +43,7 @@ internal sealed class RefinementProposalV3RecordConfiguration : IEntityTypeConfi
     public void Configure(EntityTypeBuilder<RefinementProposalV3Record> b)
     {
         b.ToTable("refinement_proposals_v3");
+        b.HasIndex(r => r.ProjectId).HasDatabaseName("ix_refinement_proposals_v3_project_id");
         b.HasKey(r => r.Id).HasName("pk_refinement_proposals_v3");
         b.Property(r => r.Id).HasColumnName("id").ValueGeneratedNever();
         b.Property(r => r.ProposalId).HasColumnName("proposal_id").HasMaxLength(32).IsRequired();
@@ -73,6 +75,7 @@ internal sealed class ArtifactJobV3RecordConfiguration : IEntityTypeConfiguratio
     public void Configure(EntityTypeBuilder<ArtifactJobV3Record> b)
     {
         b.ToTable("artifact_jobs_v3");
+        b.HasIndex(r => r.ProjectId).HasDatabaseName("ix_artifact_jobs_v3_project_id");
         b.HasKey(r => r.Id).HasName("pk_artifact_jobs_v3");
         b.Property(r => r.Id).HasColumnName("id").ValueGeneratedNever();
         b.Property(r => r.OwnerId).HasColumnName("owner_id").IsRequired();
@@ -105,6 +108,7 @@ internal sealed class ArtifactV3RecordConfiguration : IEntityTypeConfiguration<A
     public void Configure(EntityTypeBuilder<ArtifactV3Record> b)
     {
         b.ToTable("artifacts_v3");
+        b.HasIndex(r => r.JobId).HasDatabaseName("ix_artifacts_v3_job_id");
         b.HasKey(r => r.Id).HasName("pk_artifacts_v3");
         b.Property(r => r.Id).HasColumnName("id").ValueGeneratedNever();
         b.Property(r => r.OwnerId).HasColumnName("owner_id").IsRequired();
@@ -135,6 +139,7 @@ internal sealed class RequirementsRevisionV3RecordConfiguration : IEntityTypeCon
     public void Configure(EntityTypeBuilder<RequirementsRevisionV3Record> b)
     {
         b.ToTable("requirements_revisions_v3");
+        b.HasIndex(r => r.OwnerId).HasDatabaseName("ix_requirements_revisions_v3_owner_id");
         b.HasKey(r => r.Id).HasName("pk_requirements_revisions_v3");
         b.Property(r => r.Id).HasColumnName("id").ValueGeneratedNever();
         b.Property(r => r.OwnerId).HasColumnName("owner_id").IsRequired();
@@ -158,6 +163,7 @@ internal sealed class ArchitectReviewV3RecordConfiguration : IEntityTypeConfigur
     public void Configure(EntityTypeBuilder<ArchitectReviewV3Record> b)
     {
         b.ToTable("architect_reviews_v3");
+        b.HasIndex(r => r.ArtifactJobId).HasDatabaseName("ix_architect_reviews_v3_artifact_job_id");
         b.HasKey(r => r.Id).HasName("pk_architect_reviews_v3");
         b.Property(r => r.Id).HasColumnName("id").ValueGeneratedNever();
         b.Property(r => r.OwnerId).HasColumnName("owner_id").IsRequired();
@@ -189,6 +195,7 @@ internal sealed class GenerationAlternativeV3RecordConfiguration : IEntityTypeCo
     public void Configure(EntityTypeBuilder<GenerationAlternativeV3Record> b)
     {
         b.ToTable("generation_alternatives_v3");
+        b.HasIndex(r => r.ProjectId).HasDatabaseName("ix_generation_alternatives_v3_project_id");
         b.HasKey(r => r.Id).HasName("pk_generation_alternatives_v3");
         b.Property(r => r.Id).HasColumnName("id").ValueGeneratedNever();
         b.Property(r => r.OwnerId).HasColumnName("owner_id").IsRequired();
@@ -215,6 +222,7 @@ internal sealed class GenerationOutcomeV3RecordConfiguration : IEntityTypeConfig
     public void Configure(EntityTypeBuilder<GenerationOutcomeV3Record> b)
     {
         b.ToTable("generation_outcomes_v3");
+        b.HasIndex(r => r.ProjectId).HasDatabaseName("ix_generation_outcomes_v3_project_id");
         b.HasKey(r => r.JobId).HasName("pk_generation_outcomes_v3");
         b.Property(r => r.JobId).HasColumnName("job_id").ValueGeneratedNever();
         b.Property(r => r.OwnerId).HasColumnName("owner_id").IsRequired();

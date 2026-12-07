@@ -664,6 +664,30 @@ public sealed class PlanEditorEndpointContractTests
         Assert.Equal(1, candidates.Calls);
     }
 
+    [Theory]
+    [InlineData(CandidatePreviewResultStatus.CandidateRejected, HttpStatusCode.UnprocessableEntity, "UNSUPPORTED_TOPOLOGY")]
+    [InlineData(CandidatePreviewResultStatus.InvalidDependencyResponse, HttpStatusCode.InternalServerError, "INVALID_DEPENDENCY_RESPONSE")]
+    public async Task Candidate_rejection_and_dependency_failure_have_distinct_responses(
+        CandidatePreviewResultStatus status, HttpStatusCode expectedStatus, string expectedCode)
+    {
+        var candidates = new StubEditValidationFacade
+        {
+            Result = new CandidatePreviewResult(status, Diagnostics:
+            [
+                new PlanEditDiagnosticDto { Code = "UNSUPPORTED_TOPOLOGY", Severity = "ERROR", Message = "private engine detail" },
+            ]),
+        };
+        await using var app = await Host(new StubActionFacade(), candidates: candidates);
+        using var client = AuthenticatedClient(app);
+        using var response = await client.PostAsJsonAsync(CandidateRoute, EditRequest());
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(expectedStatus, response.StatusCode);
+        Assert.Equal(expectedCode, payload.RootElement.GetProperty("code").GetString());
+        Assert.DoesNotContain("private engine detail", payload.RootElement.GetRawText());
+        Assert.Equal(status == CandidatePreviewResultStatus.CandidateRejected,
+            payload.RootElement.TryGetProperty("diagnosticCodes", out _));
+    }
+
     [Fact]
     public async Task Candidate_creation_preserves_caller_cancellation()
     {

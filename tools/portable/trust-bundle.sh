@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 umask 077
 
-STATE="${HOME}/.local/share/buildmind-integration-20261201"
+STATE="${BM_STATE:-${HOME}/.local/share/buildmind-v3-int}"
 TARGET="${STATE}/ca-bundle.pem"
 
 [[ -s "$STATE/pki/server-ca.crt" ]] || {
@@ -16,7 +16,7 @@ trap 'rm -f "$TEMP"' EXIT
 docker run --rm \
     --network none \
     --entrypoint cat \
-    buildmind-api:integration-20261201 \
+    buildmind-api:${BM_IMAGE_TAG:-v3-int} \
     /etc/ssl/certs/ca-certificates.crt > "$TEMP"
 
 printf '\n' >> "$TEMP"

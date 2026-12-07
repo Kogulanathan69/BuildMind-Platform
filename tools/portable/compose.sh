@@ -3,11 +3,11 @@ set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-export BM_STATE="${HOME}/.local/share/buildmind-integration-20261201"
+export BM_STATE="${BM_STATE:-${HOME}/.local/share/buildmind-v3-int}"
 export BM_UID="$(id -u)"
 export BM_GID="$(id -g)"
-export BM_API_PORT="${BM_API_PORT:-5282}"
-export BM_MAIL_PORT="${BM_MAIL_PORT:-8127}"
+export BM_API_PORT="${BM_API_PORT:-5382}"
+export BM_MAIL_PORT="${BM_MAIL_PORT:-8227}"
 
 command -v docker >/dev/null 2>&1 || {
     echo "DOCKER_CLI_UNAVAILABLE" >&2
@@ -16,8 +16,31 @@ command -v docker >/dev/null 2>&1 || {
 
 docker compose version >&2
 
+requirement_catalogue="${BM_REQUIREMENT_CATALOGUE:-requirement-catalogue.synthetic.json}"
+
+case "$requirement_catalogue" in
+    requirement-catalogue.synthetic.json|requirement-catalogue.residential-v2.json)
+        ;;
+    *)
+        echo "UNSUPPORTED_REQUIREMENT_CATALOGUE" >&2
+        exit 1
+        ;;
+esac
+
+# The room-size policy that pairs with the catalogue (both files are synthetic development data, labelled as such).
+generation_policy="generation-policy.synthetic.json"
+if [[ "$requirement_catalogue" == "requirement-catalogue.residential-v2.json" ]]; then
+    generation_policy="generation-policy.residential-v2.json"
+fi
+
+# The room-size policy that pairs with the catalogue (both files are synthetic development data, labelled as such).
+generation_policy="generation-policy.synthetic.json"
+if [[ "$requirement_catalogue" == "requirement-catalogue.residential-v2.json" ]]; then
+    generation_policy="generation-policy.residential-v2.json"
+fi
+
 sample_file="$(find "$ROOT" -type f \
-    -name requirement-catalogue.synthetic.json \
+    -name "$requirement_catalogue" \
     -print -quit)"
 
 if [[ -z "$sample_file" ]]; then
@@ -28,8 +51,8 @@ fi
 export BM_SAMPLES="$(dirname "$sample_file")"
 
 for file in \
-    requirement-catalogue.synthetic.json \
-    generation-policy.synthetic.json \
+    "$requirement_catalogue" \
+    "$generation_policy" \
     architect-directory.synthetic.json
 do
     [[ -f "$BM_SAMPLES/$file" ]] || {
@@ -93,6 +116,6 @@ case "${BM_EMAIL_MODE:-mailpit}" in
 esac
 
 docker compose \
-    --project-name bm-integration-20261201 \
+    --project-name "${BM_PROJECT_NAME:-bm-v3-int}" \
     "${compose_files[@]}" \
     "$@"

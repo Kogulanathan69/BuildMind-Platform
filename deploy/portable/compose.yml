@@ -1,5 +1,3 @@
-name: bm-integration-20261201
-
 services:
   mysql:
     image: mysql:8.4@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902
@@ -27,21 +25,21 @@ services:
       start_period: 30s
 
   artifacts-init:
-    image: buildmind-api:integration-20261201
+    image: buildmind-api:${BM_IMAGE_TAG:-v3-int}
     user: "0:0"
     network_mode: none
     entrypoint:
       - sh
       - -ec
       - |
-        mkdir -p /var/lib/buildmind/surveys /var/lib/buildmind/reports
+        mkdir -p /var/lib/buildmind/surveys /var/lib/buildmind/reports /var/lib/buildmind/artifacts
         chown -R 1654:1654 /var/lib/buildmind
         chmod -R 700 /var/lib/buildmind
     volumes:
       - artifacts:/var/lib/buildmind
 
   python-services:
-    image: buildmind-python:integration-20261201
+    image: buildmind-python:${BM_IMAGE_TAG:-v3-int}
     build:
       context: ../..
       dockerfile: deploy/captain/python.Dockerfile
@@ -104,10 +102,10 @@ services:
 
   rag-service:
     environment:
-      BUILDMIND_RAG_CORPUS_ROOT: ""
-      BUILDMIND_RAG_MANIFEST: ""
-      BUILDMIND_RAG_INDEX: ""
-    image: buildmind-rag:integration-20261201
+      BUILDMIND_RAG_CORPUS_ROOT: /corpus
+      BUILDMIND_RAG_MANIFEST: /corpus/approved_corpus_manifest.json
+      BUILDMIND_RAG_INDEX: /corpus/multi_document_index.json
+    image: buildmind-rag:${BM_IMAGE_TAG:-v3-int}
     build:
       context: ../..
       dockerfile: deploy/captain/rag.Dockerfile
@@ -178,7 +176,7 @@ services:
       - ${BM_STATE}/pki/mailpit.crt:/run/bm/mail/mailpit.crt:ro
       - ${BM_STATE}/pki/mailpit.key:/run/bm/mail/mailpit.key:ro
     ports:
-      - "127.0.0.1:${BM_MAIL_PORT:-8127}:8025"
+      - "127.0.0.1:${BM_MAIL_PORT:-8227}:8025"
     read_only: true
     tmpfs:
       - /tmp:size=64m
@@ -190,7 +188,7 @@ services:
       - edge
 
   api:
-    image: buildmind-api:integration-20261201
+    image: buildmind-api:${BM_IMAGE_TAG:-v3-int}
     build:
       context: ../..
       dockerfile: deploy/captain/api.Dockerfile
@@ -208,7 +206,7 @@ services:
       - ${BM_SAMPLES}:/app/samples:ro
       - artifacts:/var/lib/buildmind
     ports:
-      - "127.0.0.1:${BM_API_PORT:-5282}:8080"
+      - "127.0.0.1:${BM_API_PORT:-5382}:8080"
     read_only: true
     tmpfs:
       - /tmp:size=128m
@@ -231,7 +229,7 @@ services:
         condition: service_completed_successfully
 
   migrator:
-    image: buildmind-migrator:integration-20261201
+    image: buildmind-migrator:${BM_IMAGE_TAG:-v3-int}
     build:
       context: ../..
       dockerfile: deploy/portable/migrator.Dockerfile

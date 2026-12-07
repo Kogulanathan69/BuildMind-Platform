@@ -10,7 +10,7 @@ import time
 import urllib.error
 import urllib.request
 
-port = os.environ.get("BM_API_PORT", "5282")
+port = os.environ.get("BM_API_PORT", "5382")
 url = f"http://127.0.0.1:{port}/swagger/v1/swagger.json"
 required = {
     ("POST", "/api/v1/auth/register"),

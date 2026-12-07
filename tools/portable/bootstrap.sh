@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 umask 077
 
-STATE_DIR="${HOME}/.local/share/buildmind-integration-20261201"
+STATE_DIR="${BM_STATE:-${HOME}/.local/share/buildmind-v3-int}"
 SECRET_DIR="${STATE_DIR}/secrets"
 
 for cmd in docker openssl flock; do
@@ -51,5 +51,7 @@ ensure_secret jwt_signing_key base64
 ensure_secret email_otp_hmac_key base64
 ensure_secret python_internal_token hex
 ensure_secret rag_internal_token hex
+
+if [[ ! -e "${SECRET_DIR}/openai_api_key" ]]; then : > "${SECRET_DIR}/openai_api_key"; chmod 600 "${SECRET_DIR}/openai_api_key"; fi
 
 echo "PORTABLE_CREDENTIALS_READY"

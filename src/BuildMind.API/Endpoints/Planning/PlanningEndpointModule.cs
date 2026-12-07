@@ -56,7 +56,7 @@ public sealed class PlanningEndpointModule : IApiEndpointModule
         var result = await service.SubmitAsync(project, new SubmitLandCommand(
             request.Exterior?.Select(p => p is null ? null! : new CoordinatePointDto { X = p.X, Y = p.Y }).ToArray(),
             request.ExpectedCurrentLandRevisionId, request.SurveyId, ToGeoreference(request.Georeference),
-            ToLocation(request.Location), ToReportedArea(request.ReportedArea)), token);
+            ToLocation(request.Location), ToReportedArea(request.ReportedArea), request.MeasurementBasis), token);
         return Map(result, Land, created: true);
     }
 
@@ -163,6 +163,9 @@ public sealed class PlanningEndpointModule : IApiEndpointModule
             sourceFileId = rep.Source.FileId, sourcePageNumber = rep.Source.PageNumber,
             sourceReferenceText = rep.Source.ReferenceText, reviewStatus = rep.ReviewStatus.ToString(),
         } : null,
+        measurementBasis = land.MeasurementBasis,
+        measurementEstimated = LandMeasurementBasis.IsEstimated(land.MeasurementBasis),
+        measurementNotice = LandMeasurementBasis.IsEstimated(land.MeasurementBasis) ? LandMeasurementBasis.EstimatedNotice : null,
         provenance = "User-confirmed boundary in a local metric frame; not a cadastral survey verification.",
     };
 
@@ -225,7 +228,8 @@ public sealed record LandLocationHttpInput(string? LocalityId, string? LocalityN
 public sealed record ReportedLandAreaHttpInput(double? OriginalValue, string? Unit, Guid? SourceFileId, int? SourcePageNumber = null,
     string? SourceReferenceText = null, string? ReviewStatus = null);
 public sealed record PutLandHttpRequest(PointHttpInput?[]? Exterior, Guid? ExpectedCurrentLandRevisionId, Guid? SurveyId,
-    GeoreferenceHttpInput? Georeference = null, LandLocationHttpInput? Location = null, ReportedLandAreaHttpInput? ReportedArea = null);
+    GeoreferenceHttpInput? Georeference = null, LandLocationHttpInput? Location = null, ReportedLandAreaHttpInput? ReportedArea = null,
+    string? MeasurementBasis = null);
 
 /// <summary>Explicit source CRS (EPSG code or LOCAL), unit for LOCAL (m|ft), optional projected calculation CRS.</summary>
 public sealed record GeoreferenceHttpInput(string? SourceCrs, string? SourceUnit, string? CalculationCrs, PointHttpInput?[]? SourceExterior);

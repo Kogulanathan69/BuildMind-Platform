@@ -113,6 +113,7 @@ internal sealed class MySqlLandRevisionStore(BuildMindDbContext context, Transac
                 ReportedAreaSourcePageNumber = rep?.Source.PageNumber,
                 ReportedAreaSourceReferenceText = rep?.Source.ReferenceText,
                 ReportedAreaReviewStatus = rep?.ReviewStatus.ToString(),
+                MeasurementBasis = revision.MeasurementBasis,
                 EdgeCount = revision.EdgeCount,
                 SurveyId = revision.SurveyId, CreatedBy = revision.CreatedBy, CreatedAtUtc = revision.CreatedAtUtc,
                 FrameJson = revision.FrameJson, GeometryDigest = revision.GeometryDigest,
@@ -152,7 +153,7 @@ internal sealed class MySqlLandRevisionStore(BuildMindDbContext context, Transac
 
         return new(row.Id, row.ProjectId, row.RevisionNumber,
             PlanningJson.Read<MetricLandDto>(row.LandJson), row.AreaM2, row.EdgeCount, row.SurveyId, row.CreatedBy ?? Guid.Empty, row.CreatedAtUtc,
-            row.FrameJson, row.GeometryDigest, row.PerimeterM, location, reportedArea);
+            row.FrameJson, row.GeometryDigest, row.PerimeterM, location, reportedArea, row.MeasurementBasis);
     }
 }
 

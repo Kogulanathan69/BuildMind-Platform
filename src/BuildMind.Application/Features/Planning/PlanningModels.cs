@@ -51,7 +51,28 @@ public sealed record LandRevision(
     Guid? SurveyId, Guid CreatedBy, DateTimeOffset CreatedAtUtc, string? FrameJson = null, string? GeometryDigest = null,
     double? PerimeterM = null,
     BuildMind.Domain.ValueObjects.Land.LandLocation? Location = null,
-    BuildMind.Domain.ValueObjects.ReportedLandArea? ReportedArea = null);
+    BuildMind.Domain.ValueObjects.ReportedLandArea? ReportedArea = null,
+    string? MeasurementBasis = null);
+
+/// <summary>
+/// How the metric scale of a confirmed boundary was established. Null means not stated (earlier revisions and
+/// sources that carry no scale step). ESTIMATED_* bases are preliminary planning estimates, never verified measurements.
+/// </summary>
+public static class LandMeasurementBasis
+{
+    public const string VerifiedDistances = "VERIFIED_DISTANCES";
+    public const string EstimatedFromReportedArea = "ESTIMATED_FROM_REPORTED_AREA";
+    public const string EstimatedFromStatedScale = "ESTIMATED_FROM_STATED_SCALE";
+
+    public static bool IsKnown(string? value) =>
+        value is VerifiedDistances or EstimatedFromReportedArea or EstimatedFromStatedScale;
+
+    public static bool IsEstimated(string? value) => value is EstimatedFromReportedArea or EstimatedFromStatedScale;
+
+    public const string EstimatedNotice =
+        "Preliminary planning estimate: the scale of this boundary was estimated, not independently verified. " +
+        "It must not be used for regulatory compliance or construction.";
+}
 
 public enum GenerationJobStatus { Running, Succeeded, Failed, Queued }
 

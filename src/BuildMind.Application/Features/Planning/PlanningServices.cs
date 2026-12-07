@@ -77,7 +77,8 @@ public sealed record ReportedLandAreaInput(
     string? ReviewStatus = null);
 
 public sealed record SubmitLandCommand(IReadOnlyList<CoordinatePointDto>? Exterior, Guid? ExpectedCurrentLandRevisionId, Guid? SurveyId,
-    GeoreferenceInput? Georeference = null, LandLocationInput? Location = null, ReportedLandAreaInput? ReportedArea = null);
+    GeoreferenceInput? Georeference = null, LandLocationInput? Location = null, ReportedLandAreaInput? ReportedArea = null,
+    string? MeasurementBasis = null);
 
 public sealed class LandService(
     PlanningAccess access, ILandRevisionStore store, IPlanningComputeClient compute, ISurveyRepository surveys,
@@ -133,6 +134,8 @@ public sealed class LandService(
         var (reportedArea, areaError) = await ValidateReportedAreaAsync(projectId, command.ReportedArea, token).ConfigureAwait(false);
         if (areaError is not null)
             return new(PlanningStatus.ValidationFailed, Code: areaError);
+        if (command.MeasurementBasis is not null && !LandMeasurementBasis.IsKnown(command.MeasurementBasis))
+            return new(PlanningStatus.ValidationFailed, Code: "MEASUREMENT_BASIS_INVALID");
 
         var current = await store.GetCurrentAsync(projectId, token).ConfigureAwait(false);
         if (current?.Id != command.ExpectedCurrentLandRevisionId)
@@ -202,7 +205,7 @@ public sealed class LandService(
 
         var revision = new LandRevision(id, projectId, (current?.RevisionNumber ?? 0) + 1, land, area, edges,
             command.SurveyId, actor, PlanningClock.Now(time), frameJson, frame.GeometryDigest,
-            PerimeterM: perimeter, Location: location, ReportedArea: reportedArea);
+            PerimeterM: perimeter, Location: location, ReportedArea: reportedArea, MeasurementBasis: command.MeasurementBasis);
         return await store.TryAppendAsync(revision, command.ExpectedCurrentLandRevisionId, version, token).ConfigureAwait(false) switch
         {
             ProtectedWriteStatus.Written => PlanningResult<LandRevision>.Ok(revision),

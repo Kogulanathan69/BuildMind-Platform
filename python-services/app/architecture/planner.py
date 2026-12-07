@@ -278,6 +278,14 @@ def plan_floors(strategy: str, floors: dict[int, list[Space]], defaults: DesignD
             raise PlanningError("UPPER_FLOOR_LAYOUT_UNSATISFIABLE")
         ws = _stretch(south, raw[level][0], ls, defaults, must_reach=level == 0 and upper_s > sum(raw[0][0]) + 1e-6) if south else []
         wn = _stretch(north, raw[level][1], ln, defaults, must_reach=level == 0 and upper_n > sum(raw[0][1]) + 1e-6) if north else []
+        # Close any sub-0.3m residual step between bands so the corridor never exposes an ENVELOPE_SLIVER.
+        end_s, end_n = _r(sum(ws)), _r(sum(wn))
+        if south and end_s < end_n and 1e-6 < round(end_n - end_s, 6) < 0.3 and end_n <= cap_s + 1e-6:
+            if any(s.room_type in STRETCH_PRIORITY for s in south):
+                ws = _stretch(south, ws, end_n, defaults, must_reach=True)
+        elif north and end_n < end_s and 1e-6 < round(end_s - end_n, 6) < 0.3 and end_s <= cap_n + 1e-6:
+            if any(s.room_type in STRETCH_PRIORITY for s in north):
+                wn = _stretch(north, wn, end_s, defaults, must_reach=True)
         placed: list[PlacedSpace] = []
         x = 0.0
         for space, w in zip(south, ws):

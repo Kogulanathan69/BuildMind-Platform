@@ -6,6 +6,7 @@ using BuildMind.Application.Features.PlanEditor.Integration;
 using BuildMind.Application.Features.PlanEditor.Versioning;
 using BuildMind.Application.Features.Planning;
 using BuildMind.Application.Features.Requirements.Abstractions;
+using BuildMind.Application.Features.Requirements.Contracts;
 using BuildMind.Application.Features.Survey.Abstractions;
 using BuildMind.Domain.Entities;
 using BuildMind.Domain.ValueObjects;
@@ -351,6 +352,82 @@ public sealed class PlanningServiceTests
         Boundary = new PolygonBoundaryDto { Exterior = new[] { (0d, 0d), (12d, 0d), (12d, 10d), (0d, 10d), (0d, 0d) }.Select(p => new CoordinatePointDto { X = p.Item1, Y = p.Item2 }).ToArray() },
     }, 120, 4, null, Actor, DateTimeOffset.UtcNow);
 
+    private sealed class FakeCatalogue(RequirementCatalogue catalogue) : IRequirementCatalogueProvider
+    {
+        public Task<RequirementCatalogue?> GetForProjectAsync(Guid projectId, CancellationToken cancellationToken) =>
+            Task.FromResult<RequirementCatalogue?>(catalogue);
+    }
+
+    [Fact]
+    public async Task Generation_is_refused_when_the_requirements_do_not_fit_the_land()
+    {
+        var harness = new Harness();
+        harness.Compute.BuildableArea = 10; // two bedrooms and a kitchen need 24.25 m²
+        var result = await harness.Service.StartAsync(Project, harness.Command("key-infeasible-1"), default);
+        Assert.Equal(PlanningStatus.ValidationFailed, result.Status);
+        Assert.Equal("REQUIREMENTS_INFEASIBLE", result.Code);
+        Assert.Equal(0, harness.Compute.Runs);
+    }
+
+    [Fact]
+    public void Staircases_and_balconies_need_more_than_one_floor()
+    {
+        Assert.Equal(["REQUIRES_UPPER_FLOOR", "REQUIRES_MULTIPLE_FLOORS"],
+            GenerationService.DependencyIssues(1, [("balcony", 1), ("staircase", 1), ("bedroom", 3)]).Select(d => d.Code).ToArray());
+        Assert.Empty(GenerationService.DependencyIssues(2, [("balcony", 1), ("staircase", 1)]));
+        Assert.Empty(GenerationService.DependencyIssues(1, [("balcony", 0)]));
+    }
+
+    [Fact]
+    public async Task Capacity_locks_what_no_longer_fits_and_keeps_what_does()
+    {
+        var harness = new Harness();
+        harness.Compute.BuildableArea = 30; // 2 bedrooms + kitchen = 24.25 m²: one more bedroom (9 m²) does not fit, one more kitchen (6.25 m²) does not either
+        var catalogue = new RequirementCatalogue(GenerationSchemas.RoomCatalogue, "requirements/1", new RequirementCountBounds(1, 1),
+            [new RoomCountPolicy("bedroom", new RequirementCountBounds(1, 4), true), new RoomCountPolicy("kitchen", new RequirementCountBounds(1, 2), true),
+             new RoomCountPolicy("bathroom", new RequirementCountBounds(0, 2), false), new RoomCountPolicy("garage", new RequirementCountBounds(0, 1), false)],
+            [], [], null, false);
+        var service = new GenerationService(harness.Access, harness.Lands, harness.Requirements, harness.Policies,
+            new PolicyRegulatoryEvidenceProvider(), harness.Jobs, harness.Compute, TimeProvider.System, null, null, null, null, new FakeCatalogue(catalogue));
+
+        var result = await service.CapacityAsync(Project, new CapacityCommand(1, GenerationSchemas.RoomCatalogue,
+            [new PreviewRoomCount("bedroom", 2), new PreviewRoomCount("kitchen", 1)], []), default);
+
+        Assert.Equal(PlanningStatus.Success, result.Status);
+        var capacity = result.Value!;
+        Assert.Equal("FEASIBLE", capacity.Status);
+        Assert.Equal(24.25, capacity.RequiredAreaM2!.Value, 2);
+        Assert.Equal(5.75, capacity.RemainingAreaM2!.Value, 2);
+        var bedroom = capacity.Rooms.Single(r => r.RoomType == "bedroom");
+        Assert.False(bedroom.CanAdd);
+        Assert.Equal("NO_SPACE_LEFT", bedroom.ReasonCode);
+        Assert.Equal(2, bedroom.MaxFeasible);
+        Assert.False(capacity.Rooms.Single(r => r.RoomType == "bathroom").Supported); // the test policy has no bathroom size: never invented
+        var garage = capacity.Rooms.Single(r => r.RoomType == "garage");
+        Assert.False(garage.Supported); // no area policy: never invented
+        Assert.Equal("UNSUPPORTED_ROOM_TYPE", garage.ReasonCode);
+    }
+
+    [Fact]
+    public async Task Capacity_offers_a_selection_that_fits_when_the_request_does_not()
+    {
+        var harness = new Harness();
+        harness.Compute.BuildableArea = 20;
+        var catalogue = new RequirementCatalogue(GenerationSchemas.RoomCatalogue, "requirements/1", new RequirementCountBounds(1, 1),
+            [new RoomCountPolicy("bedroom", new RequirementCountBounds(1, 4), true), new RoomCountPolicy("kitchen", new RequirementCountBounds(1, 2), true)],
+            [], [], null, false);
+        var service = new GenerationService(harness.Access, harness.Lands, harness.Requirements, harness.Policies,
+            new PolicyRegulatoryEvidenceProvider(), harness.Jobs, harness.Compute, TimeProvider.System, null, null, null, null, new FakeCatalogue(catalogue));
+
+        var result = await service.CapacityAsync(Project, new CapacityCommand(1, GenerationSchemas.RoomCatalogue,
+            [new PreviewRoomCount("bedroom", 3), new PreviewRoomCount("kitchen", 1)], []), default); // 33.25 m² > 20
+
+        Assert.Equal("INFEASIBLE", result.Value!.Status);
+        Assert.All(result.Value.Rooms, r => Assert.False(r.CanAdd));
+        var fits = Assert.Single(result.Value.Alternatives.Where(a => a.Kind == "ROOM"));
+        Assert.Equal(1, fits.Rooms.Single(r => r.RoomType == "bedroom").Count);
+    }
+
     private sealed class Harness
     {
         public FakeLands Lands { get; } = new();
@@ -562,6 +639,8 @@ public sealed class PlanningServiceTests
         public Exception? Failure { get; set; }
         public bool PlanValid { get; set; } = true;
         public LandFrameInput? LastLandFrameInput { get; private set; }
+        /// <summary>Buildable footprint reported by the fake feasibility engine; a program needing more is INFEASIBLE.</summary>
+        public double BuildableArea { get; set; } = 96;
 
         public Task<LandFrameResult> BuildLandFrameAsync(LandFrameInput input, CancellationToken cancellationToken)
         {
@@ -585,10 +664,10 @@ public sealed class PlanningServiceTests
                 ProjectId = input.ProjectId,
                 LandRevisionId = input.LandRevisionId,
                 RequirementsRevisionId = input.RequirementsRevisionId,
-                Status = FeasibilityStatuses.Feasible,
+                Status = requiredArea <= BuildableArea ? FeasibilityStatuses.Feasible : FeasibilityStatuses.Infeasible,
                 BuildableFootprint = input.Land,
                 LandAreaM2 = 120,
-                BuildableAreaM2 = 96,
+                BuildableAreaM2 = BuildableArea,
                 RequiredAreaM2 = requiredArea,
                 RegulatoryEvidenceStatus = input.RegulatoryEvidence.Status,
                 RuleSetVersion = input.RegulatoryEvidence.RuleSetVersion,

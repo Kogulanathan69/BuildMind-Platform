@@ -94,6 +94,8 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
         }).WithName("PreviewLandTransformation").Accepts<GeoreferenceHttpInput>("application/json").Produces(200);
         project.MapPost("/land/validate", ValidateLandAsync).WithName("ValidateProjectLand").Accepts<PutLandHttpRequest>("application/json").Produces(200);
         project.MapPost("/land/confirm", P.PutLandAsync).WithName("ConfirmProjectLand").Accepts<PutLandHttpRequest>("application/json").Produces(201);
+        project.MapPost("/feasibility/preview", PreviewFeasibilityAsync).WithName("PreviewProjectFeasibility").Accepts<PreviewFeasibilityHttpRequest>("application/json").Produces(200);
+        project.MapPost("/feasibility/capacity", CapacityAsync).WithName("ProjectRequirementCapacity").Accepts<PreviewFeasibilityHttpRequest>("application/json").Produces(200);
         project.MapPost("/feasibility", AssessFeasibilityAsync).WithName("AssessProjectFeasibility").Accepts<AssessFeasibilityHttpRequest>(true, "application/json").Produces(200);
         project.MapGet("/generation-jobs/{jobId}/alternatives", AlternativesAsync).WithName("GetGenerationAlternatives");
         project.MapGet("/generation-jobs/{jobId}/compare", CompareAlternativesAsync).WithName("CompareGenerationAlternatives").Produces(200);
@@ -148,6 +150,53 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
         var exterior = body.Value!.Exterior?.Select(p => p is null ? null! : new CoordinatePointDto { X = p.X, Y = p.Y }).ToArray();
         var result = await lands.ValidateAsync(project, exterior, token);
         return P.Map(result, check => new { check.Valid, check.Code, check.AreaM2, check.EdgeCount, persisted = false });
+    }
+
+    private static async Task<IResult> PreviewFeasibilityAsync(string projectId, HttpContext context, GenerationService generation,
+        CancellationToken token)
+    {
+        NoStore(context);
+        if (!P.TryId(projectId, out var project)) return P.Invalid("projectId");
+        var body = await P.ReadAsync<PreviewFeasibilityHttpRequest>(context, token);
+        if (body.Failure is not null) return body.Failure;
+        var request = body.Value!;
+        if (request.FloorCount is not > 0 || string.IsNullOrWhiteSpace(request.CatalogueVersion)) return P.Invalid("requirements");
+        var result = await generation.PreviewFeasibilityAsync(project, new PreviewFeasibilityCommand(request.FloorCount.Value,
+            request.CatalogueVersion!, request.Rooms?.Select(r => new PreviewRoomCount(r.RoomType ?? "", r.Count)).ToArray(),
+            request.AdditionalSpaces), token);
+        return P.Map(result, f => new
+        {
+            f.SchemaVersion, f.ProjectId, f.LandRevisionId, f.RequirementsRevisionId, f.Status,
+            f.LandAreaM2, f.BuildableAreaM2, f.RequiredAreaM2, f.BuildableFootprint,
+            f.RegulatoryEvidenceStatus, f.RuleSetVersion, f.FeasibilityPolicyVersion,
+            diagnostics = f.Diagnostics.Select(d => new { d.Code, d.Severity, d.Message }),
+            persisted = false,
+            notice = "What-if estimate of an unsaved selection: nothing was saved. Geometric area check only; not an architectural plan or legal approval.",
+        });
+    }
+
+    private static async Task<IResult> CapacityAsync(string projectId, HttpContext context, GenerationService generation,
+        CancellationToken token)
+    {
+        NoStore(context);
+        if (!P.TryId(projectId, out var project)) return P.Invalid("projectId");
+        var body = await P.ReadAsync<PreviewFeasibilityHttpRequest>(context, token);
+        if (body.Failure is not null) return body.Failure;
+        var request = body.Value!;
+        if (request.FloorCount is not > 0 || string.IsNullOrWhiteSpace(request.CatalogueVersion)) return P.Invalid("requirements");
+        var result = await generation.CapacityAsync(project, new CapacityCommand(request.FloorCount.Value, request.CatalogueVersion!,
+            request.Rooms?.Select(r => new PreviewRoomCount(r.RoomType ?? "", r.Count)).ToArray(), request.AdditionalSpaces), token);
+        return P.Map(result, c => new
+        {
+            c.Status, c.FloorCount, c.LandAreaM2, c.BuildableAreaM2, c.RequiredAreaM2, c.RequiredTotalM2, c.AvailableTotalM2,
+            c.RemainingAreaM2, c.LimitingFloor, c.RegulatoryEvidenceStatus, c.RuleSetVersion, c.SyntheticConstraints, c.PolicyLabel,
+            c.LandMeasurementBasis,
+            landMeasurementEstimated = LandMeasurementBasis.IsEstimated(c.LandMeasurementBasis),
+            c.Rooms, c.Spaces, c.Floors, c.Dependencies, c.UnsupportedRoomTypes, c.Alternatives,
+            persisted = false,
+            notice = "What-if capacity of an unsaved selection on your confirmed land. Preliminary planning estimate using synthetic development "
+                + "constraints, not official regulations, a verified measurement or an architectural plan.",
+        });
     }
 
     private static async Task<IResult> AssessFeasibilityAsync(string projectId, HttpContext context, GenerationService generation,
@@ -395,6 +444,12 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
 }
 
 public sealed record AssessFeasibilityHttpRequest(Guid? ExpectedLandRevisionId, Guid? ExpectedRequirementsRevisionId);
+public sealed record PreviewRoomHttp([property: JsonPropertyName("roomType")] string? RoomType, [property: JsonPropertyName("count")] int Count);
+public sealed record PreviewFeasibilityHttpRequest(
+    [property: JsonPropertyName("floorCount")] int? FloorCount,
+    [property: JsonPropertyName("catalogueVersion")] string? CatalogueVersion,
+    [property: JsonPropertyName("rooms")] IReadOnlyList<PreviewRoomHttp>? Rooms,
+    [property: JsonPropertyName("additionalSpaces")] IReadOnlyList<string>? AdditionalSpaces);
 public sealed record SelectAlternativeHttpRequest(Guid? JobId, Guid? AlternativeId, string? ChangeSummary);
 public sealed record CreateManualPlanHttpRequest(
     [property: JsonPropertyName("geometry")] PlanGeometryDto? Geometry,

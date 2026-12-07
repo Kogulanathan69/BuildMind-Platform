@@ -40,26 +40,9 @@ public sealed class V3GenerationContextProvider : IV3GenerationContextProvider
             .Where(r => r.LandRevisionId == input.LandRevisionId && r.ProjectId == input.ProjectId)
             .ToListAsync(token).ConfigureAwait(false);
 
-        string? crs = null;
-        var edges = new List<LandEdge>();
-        if (land?.FrameJson is { } frame)
-        {
-            using var document = JsonDocument.Parse(frame);
-            var root = document.RootElement;
-            if (root.TryGetProperty("frame", out var f) && f.TryGetProperty("crs", out var c) && c.ValueKind == JsonValueKind.String)
-                crs = c.GetString();
-            if (root.TryGetProperty("edges", out var list) && list.ValueKind == JsonValueKind.Array)
-            {
-                var roles = reviews.ToDictionary(r => r.EdgeId, r => r.Role);
-                foreach (var e in list.EnumerateArray())
-                {
-                    static double[] P(JsonElement v) => v.EnumerateArray().Select(x => x.GetDouble()).ToArray();
-                    var id = e.GetProperty("edgeId").GetGuid();
-                    edges.Add(new LandEdge(id, P(e.GetProperty("start")), P(e.GetProperty("end")), e.GetProperty("lengthM").GetDouble(),
-                        e.GetProperty("gridBearingDeg").GetDouble(), roles.GetValueOrDefault(id, "UNASSIGNED"), null));
-                }
-            }
-        }
+        var frameRead = SiteContextV3Mapper.ReadFrame(land?.FrameJson, reviews.ToDictionary(r => r.EdgeId, r => r.Role));
+        var crs = frameRead.Crs;
+        var edges = frameRead.Edges;
 
         var site = new SiteContextV3Dto(
             SiteContextV3Mapper.GridNorthBearing(crs),

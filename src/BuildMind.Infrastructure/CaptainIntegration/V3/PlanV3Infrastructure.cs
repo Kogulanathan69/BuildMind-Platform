@@ -567,10 +567,13 @@ internal sealed class EfV3ProjectContextPort(
         var land = await LatestLandAsync(ownerId, projectId, ct).ConfigureAwait(false);
         if (land is null)
             return null;
-        var roles = EdgeRoles(land.FrameJson, await db.Set<LandEdgeRoleRecord>().AsNoTracking()
-            .Where(r => r.LandRevisionId == land.Id && r.ProjectId == projectId).ToListAsync(ct).ConfigureAwait(false));
-        // Every edge must carry a role the customer confirmed; one UNASSIGNED edge makes the envelope unanswerable.
-        if (roles.Count == 0 || roles.Contains("UNASSIGNED"))
+        var reviewed = (await db.Set<LandEdgeRoleRecord>().AsNoTracking()
+            .Where(r => r.LandRevisionId == land.Id && r.ProjectId == projectId).ToListAsync(ct).ConfigureAwait(false))
+            .ToDictionary(r => r.EdgeId, r => r.Role);
+        var roles = SiteContextV3Mapper.EnvelopeEdgeRoles(land.LandJson, land.FrameJson, reviewed);
+        // Every ring edge must carry a role the customer confirmed; one UNKNOWN edge (unreviewed, unmatched or ambiguous)
+        // makes the envelope unanswerable. Roles are never inferred.
+        if (roles.Count == 0 || roles.Contains("UNKNOWN"))
             return null;
         var request = new JsonObject
         {
@@ -584,13 +587,13 @@ internal sealed class EfV3ProjectContextPort(
                 ["boundaryProvenance"] = "USER_ESTIMATED",
                 ["edgeRoles"] = new JsonArray([.. roles.Select(r => (JsonNode)r)]),
                 ["exclusions"] = new JsonArray(),
-                ["roadReservations"] = new JsonArray(),
+                ["roadCentrelines"] = new JsonArray(),
             },
             ["regulation"] = new JsonObject
             {
                 ["jurisdictionId"] = options.JurisdictionId,
                 ["onDate"] = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime).ToString("yyyy-MM-dd"),
-                ["buildingType"] = "RESIDENTIAL",
+                ["buildingUse"] = "RESIDENTIAL", // same context generation sends (V3GenerationContextProvider): building use, no building type
                 ["rules"] = JsonNode.Parse(JsonSerializer.Serialize(
                     await rules.PublishedPayloadsAsync(ct).ConfigureAwait(false))),
             },
@@ -621,19 +624,6 @@ internal sealed class EfV3ProjectContextPort(
         using var document = JsonDocument.Parse(frameJson);
         return document.RootElement.TryGetProperty("frame", out var f) && f.TryGetProperty("crs", out var c)
             && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
-    }
-
-    private static List<string> EdgeRoles(string? frameJson, List<LandEdgeRoleRecord> reviews)
-    {
-        var roles = new List<string>();
-        if (frameJson is null) return roles;
-        using var document = JsonDocument.Parse(frameJson);
-        if (!document.RootElement.TryGetProperty("edges", out var list) || list.ValueKind != JsonValueKind.Array)
-            return roles;
-        var byEdge = reviews.ToDictionary(r => r.EdgeId, r => r.Role);
-        foreach (var edge in list.EnumerateArray())
-            roles.Add(byEdge.GetValueOrDefault(edge.GetProperty("edgeId").GetGuid(), "UNASSIGNED"));
-        return roles;
     }
 }
 

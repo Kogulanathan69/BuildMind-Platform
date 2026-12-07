@@ -12,13 +12,13 @@ namespace BuildMind.API.Endpoints.Planning;
 /// <summary>
 /// Captain planning routes (land boundary, generation jobs, saving a candidate as a plan). Registered only by the
 /// Development-only Captain profile; production activation is NOT approved. Every response is <c>no-store</c>.
-/// Results are PRELIMINARY 2D layouts: rectangles without openings or connectivity checks, never construction-ready.
+/// Results are PRELIMINARY 2D concept layouts checked with the available geometry and planning checks; never construction-ready and never a regulatory approval.
 /// </summary>
 public sealed class PlanningEndpointModule : IApiEndpointModule
 {
     public const string PreliminaryNotice =
-        "Preliminary 2D layout for discussion only. Room rectangles without doors, windows or circulation checks; " +
-        "not construction-ready, not reviewed by an architect and not a regulatory approval.";
+        "Preliminary 2D concept layout for discussion only. Generated architectural layouts are evaluated using available geometry and planning checks. " +
+        "This output is not construction-ready, has not been independently reviewed by an architect, and does not establish regulatory compliance.";
 
     private static readonly JsonSerializerOptions StrictJson = new(JsonSerializerDefaults.Web)
     {

@@ -73,13 +73,10 @@ internal sealed class CaptainReportBoundary(
     : IReportGenerationBoundaryCandidate, IReportReadBoundaryCandidate
 {
     public const string SnapshotSchema = "captain-report-snapshot/1";
-    public const string DisclaimerVersion = "captain-preliminary-disclaimer/1";
+    public const string DisclaimerVersion = "captain-preliminary-disclaimer/2";
     public const string DisclaimerText =
-        "PRELIMINARY 2D LAYOUT FOR DISCUSSION ONLY. Generated from customer requirements, a customer-confirmed boundary in a local " +
-        "metric frame and DEVELOPMENT-ONLY synthetic room dimensions and setbacks. Rooms are rectangles without doors, windows, " +
-        "circulation, structural or services design. This is not a construction drawing, not an architectural or engineering " +
-        "design and not a planning, building or regulatory approval. The regulatory evidence status shown is not a compliance " +
-        "determination. Consult a qualified professional and the relevant local authority before any decision.";
+        "Preliminary 2D concept layout for discussion only. Generated architectural layouts are evaluated using available geometry and planning checks. " +
+        "This output is not construction-ready, has not been independently reviewed by an architect, and does not establish regulatory compliance.";
 
     private DateTimeOffset Now() => new MicrosecondTimeProvider(time).GetUtcNow();
 

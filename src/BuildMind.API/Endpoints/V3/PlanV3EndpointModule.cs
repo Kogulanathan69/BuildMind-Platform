@@ -27,6 +27,8 @@ public sealed class PlanV3EndpointModule : IApiEndpointModule
 
         var jobs = apiV1.MapGroup("/v3/artifact-jobs").WithTags("V3 artifacts").RequireAuthorization();
         jobs.MapGet("/{jobId:guid}", GetJob);
+        apiV1.MapGet("/v3/projects/{projectId:guid}/drawing-packages", ListDrawingPackages)
+            .WithTags("V3 artifacts").RequireAuthorization();
         jobs.MapPost("/{jobId:guid}/cancel", CancelJob);
         apiV1.MapGet("/v3/artifacts/{artifactId:guid}/download", Download).WithTags("V3 artifacts").RequireAuthorization();
 
@@ -242,6 +244,23 @@ public sealed class PlanV3EndpointModule : IApiEndpointModule
             downloadUrl = $"/api/v1/v3/artifacts/{f.Id}/download",
         }),
     };
+
+    private static async Task<IResult> ListDrawingPackages(Guid projectId, [FromServices] ICurrentUser user,
+        [FromServices] IV3ProjectOwnership ownership, [FromServices] IArtifactJobStore jobs,
+        [FromServices] IArtifactRecordStore records, [FromServices] TimeProvider time, CancellationToken ct)
+    {
+        if (User(user) is not Guid id) return Results.Unauthorized();
+        if (!await ownership.OwnsAsync(id, projectId, ct)) return Results.NotFound();
+        var now = time.GetUtcNow().UtcDateTime;
+        var packages = new List<object>();
+        foreach (var job in await jobs.ListCompletedAsync(id, projectId, ct))
+        {
+            var sheets = (await records.ListForJobAsync(id, job.Id, ct))
+                .Where(f => f.Kind == "SVG" && f.ExpiresAtUtc > now).ToArray();
+            if (sheets.Length > 0) packages.Add(JobView(job, sheets));
+        }
+        return Results.Ok(packages);
+    }
 
     private static async Task<IResult> GetJob(Guid jobId, [FromServices] ICurrentUser user, [FromServices] IArtifactJobStore jobs,
         [FromServices] IArtifactRecordStore records, CancellationToken ct)

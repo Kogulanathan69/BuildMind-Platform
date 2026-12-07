@@ -51,6 +51,7 @@ public interface IV3RefinementProposalStore
 
 public interface IArtifactJobStore
 {
+    Task<IReadOnlyList<ArtifactJob>> ListCompletedAsync(Guid ownerId, Guid projectId, CancellationToken cancellationToken);
     Task<ArtifactJob?> FindByIdempotencyKeyAsync(Guid ownerId, string idempotencyKey, CancellationToken cancellationToken);
     Task<ArtifactJob?> GetAsync(Guid ownerId, Guid jobId, CancellationToken cancellationToken);
     Task<bool> TryAddAsync(ArtifactJob job, CancellationToken cancellationToken);

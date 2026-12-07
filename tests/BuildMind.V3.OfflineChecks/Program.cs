@@ -527,6 +527,10 @@ sealed class Proposals : IV3RefinementProposalStore
 sealed class Jobs : IArtifactJobStore
 {
     public List<ArtifactJob> Items { get; } = [];
+    public Task<IReadOnlyList<ArtifactJob>> ListCompletedAsync(Guid ownerId, Guid projectId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<ArtifactJob>>(Items
+            .Where(j => j.OwnerId == ownerId && j.ProjectId == projectId && j.State == ArtifactJobStates.Succeeded)
+            .OrderByDescending(j => j.CompletedAtUtc).ThenByDescending(j => j.Id).Take(20).ToArray());
     public Task<ArtifactJob?> FindByIdempotencyKeyAsync(Guid o, string k, CancellationToken c) =>
         Task.FromResult(Items.FirstOrDefault(j => j.OwnerId == o && j.IdempotencyKey == k));
     public Task<ArtifactJob?> GetAsync(Guid o, Guid id, CancellationToken c) => Task.FromResult(Items.FirstOrDefault(j => j.OwnerId == o && j.Id == id));

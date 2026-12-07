@@ -113,6 +113,12 @@ internal sealed class EfRefinementProposalStore(BuildMindDbContext db) : IV3Refi
 
 internal sealed class EfArtifactJobStore(BuildMindDbContext db) : IArtifactJobStore
 {
+    public async Task<IReadOnlyList<ArtifactJob>> ListCompletedAsync(Guid ownerId, Guid projectId, CancellationToken ct) =>
+        (await db.Set<ArtifactJobV3Record>().AsNoTracking()
+            .Where(r => r.OwnerId == ownerId && r.ProjectId == projectId && r.State == ArtifactJobStates.Succeeded)
+            .OrderByDescending(r => r.CompletedAtUtc).ThenByDescending(r => r.Id)
+            .Take(20).ToListAsync(ct).ConfigureAwait(false)).Select(r => Map(r)!).ToArray();
+
     public async Task<ArtifactJob?> FindByIdempotencyKeyAsync(Guid ownerId, string key, CancellationToken ct) =>
         Map(await db.Set<ArtifactJobV3Record>().AsNoTracking().FirstOrDefaultAsync(r => r.OwnerId == ownerId && r.IdempotencyKey == key, ct)
             .ConfigureAwait(false));

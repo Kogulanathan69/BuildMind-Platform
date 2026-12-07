@@ -40,6 +40,7 @@ class Labels:
     def __init__(self, view: View):
         self.view = view
         self.boxes: list = []
+        self.dim_boxes: list = []  # dimension value boxes (both orientations): other dimensions and cut lines keep clear of them
 
     def box(self, x, y, text, size, anchor="middle", bold=False):
         from shapely.geometry import box
@@ -163,6 +164,8 @@ def dim_chain(view: View, labels: Labels, points: list[float], side: str, face: 
 
     side: S/N dimension x positions below/above (face = y of the face); W/E dimension y positions (face = x).
     """
+    from shapely.geometry import box
+
     raw = sorted({round(p, 4) for p in points})
     merge = 0.12 if tier == 0 else 0.24  # wall-thickness slivers are merged into the neighbouring dimension
     pts: list[float] = []
@@ -199,6 +202,18 @@ def dim_chain(view: View, labels: Labels, points: list[float], side: str, face: 
         tight = w > (b - a) - 0.6 * m
         v = off + sign * (1.0 + (size + 0.6 if tight and i % 2 else 0.0)) * m
         mid = (a + b) / 2
+
+        def label_box(v, mid=mid, w=w, size=size):
+            # conservative box covering the glyphs whichever way the text is anchored
+            half_l, half_t = w / 2, size * m
+            return (box(mid - half_l, v - half_t, mid + half_l, v + half_t) if horizontal
+                    else box(v - half_t, mid - half_l, v + half_t, mid + half_l))
+
+        for _ in range(4):  # step the value outward until it clears every earlier dimension value
+            if not any(label_box(v).intersects(other) for other in labels.dim_boxes):
+                break
+            v += sign * (size + 0.6) * m
+        labels.dim_boxes.append(label_box(v))
         if horizontal:
             view.add(Text((mid, v), value, size, "A-ANNO-DIMS", "middle", valign))
             labels.reserve(labels.box(mid, v + sign * size * m * 0.5, value, size))
@@ -411,7 +426,7 @@ def plan_view(doc: dict, level: int, scale: int) -> View:
     fx0, fy0, fx1, fy1 = face.bounds
     ext = (DIM_GAP + 3.4 * DIM_STEP) * view.mm
     for cut in doc.get("sectionCuts", []):
-        _section_marker(view, cut, (fx0 - ext, fy0 - ext, fx1 + ext, fy1 + ext))
+        _section_marker(view, cut, (fx0 - ext, fy0 - ext, fx1 + ext, fy1 + ext), labels)
     _elevation_markers(view, (fx0 - ext - 6 * view.mm, fy0 - ext - 6 * view.mm, fx1 + ext + 6 * view.mm, fy1 + ext + 6 * view.mm))
     return view
 
@@ -456,7 +471,9 @@ def _plan_dimensions(view: View, labels: Labels, floor, face):
     del walls
 
 
-def _section_marker(view: View, cut, box):
+def _section_marker(view: View, cut, box, labels: Labels | None = None):
+    from shapely.geometry import LineString
+
     x0, y0, x1, y1 = box
     m = view.mm
     if cut["axis"] == "X":
@@ -465,7 +482,14 @@ def _section_marker(view: View, cut, box):
     else:
         a, b = (cut["atM"], y0), (cut["atM"], y1)
         look = (1, 0)
-    view.add(Line(a, b, "A-SECT", weight=0.25, dash="center"))
+    # the cut line is interrupted where it would run through a dimension value, so no figure is struck through
+    pieces = [LineString([a, b])]
+    for blocked in (labels.dim_boxes if labels else []):
+        gap = blocked.buffer(0.4 * m)
+        pieces = [part for piece in pieces for part in getattr(piece.difference(gap), "geoms", [piece.difference(gap)])]
+    for piece in pieces:
+        if piece.geom_type == "LineString" and piece.length > 1e-6:
+            view.add(Line(tuple(piece.coords[0]), tuple(piece.coords[-1]), "A-SECT", weight=0.25, dash="center"))
     letter = cut["id"].split("-")[0]
     for p in (a, b):
         view.add(Circle(p, 3.2, "A-ANNO-SYMB", fill="white"))
@@ -643,7 +667,10 @@ def _north_arrow(view: View, site):
         view.add(Poly((tip, (tail[0] + side[0], tail[1] + side[1]), c), "A-ANNO-SYMB", fill="poche"))
         view.add(Poly((tip, (tail[0] - side[0], tail[1] - side[1]), c), "A-ANNO-SYMB", fill="white"))
         view.add(Text((tip[0] + ux * 3 * m, tip[1] + uy * 3 * m), "N", TXT, "A-ANNO-SYMB", bold=True))
-        view.add(Text((c[0], c[1] - 9.5 * m), f"{site['northReference'] or 'GRID'} NORTH {site['northBearingDeg']:.1f}°", SMALL, "A-ANNO-SYMB"))
+        reference = site.get("northReference") or "GRID"
+        view.add(Text((c[0], c[1] - 9.5 * m), f"{reference} NORTH {site['northBearingDeg']:.1f}°", SMALL, "A-ANNO-SYMB"))
+        if reference == "GRID":  # the bearing is that of the land coordinate frame; no declination or convergence is applied
+            view.add(Text((c[0], c[1] - 12.5 * m), "(NOT TRUE NORTH)", SMALL, "A-ANNO-SYMB"))
     else:
         view.add(Text(c, "NORTH NOT", SMALL, "A-ANNO-SYMB"))
         view.add(Text((c[0], c[1] - 3 * m), "ESTABLISHED", SMALL, "A-ANNO-SYMB"))
@@ -837,6 +864,16 @@ def _vdim(view: View, u, z0, z1, layer):
 
 
 # ------------------------------------------------------------------------------------------------ sections
+def _section_opening(view: View, o, ua, ub, z_sill, z_head) -> None:
+    """Opening cut by a section: head and sill lines across the wall; a window also shows its glazing at mid-thickness.
+
+    A door has no sill (its threshold is the floor) so only the head is drawn."""
+    view.add(Line((ua, z_head), (ub, z_head), "A-GLAZ", weight=0.35))
+    if o["kind"] == "window":
+        view.add(Line((ua, z_sill), (ub, z_sill), "A-GLAZ", weight=0.35))
+        view.add(Line(((ua + ub) / 2, z_sill), ((ua + ub) / 2, z_head), "A-GLAZ", weight=0.18))
+
+
 def section_views(doc: dict, scale: int) -> list[View]:
     from shapely.geometry import LineString, Polygon, box
     from shapely.ops import unary_union
@@ -876,6 +913,7 @@ def section_views(doc: dict, scale: int) -> list[View]:
                     a, b = along(w, o["offsetM"]), along(w, o["offsetM"] + o["widthM"])
                     if LineString([a, b]).buffer(w["thicknessM"]).intersects(cl):
                         gaps.append(box(ua - 0.01, z0 + o["sillM"], ub + 0.01, z0 + o["sillM"] + o["heightM"]))
+                        _section_opening(view, o, ua, ub, z0 + o["sillM"], z0 + o["sillM"] + o["heightM"])
                 solid = box(ua, zb, ub, zt).difference(unary_union(gaps)) if gaps else box(ua, zb, ub, zt)
                 for ring in _rings(solid):
                     view.add(Poly(ring, "A-SECT", fill="poche", weight=0.5))

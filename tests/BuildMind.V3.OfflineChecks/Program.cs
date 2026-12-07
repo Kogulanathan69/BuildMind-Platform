@@ -322,11 +322,16 @@ checks.Add(("architect review: consent, exact package binding, role-limited entr
     var (art, jobs, recs, blobs, py, rev) = Artifacts();
     var architect = Guid.NewGuid();
     var store = new Reviews();
-    var svc = new V3ArchitectReviewService(store, rev, jobs, recs, blobs, new Architects(architect), TimeProvider.System);
+    var recipient = Guid.NewGuid();
+    var svc = new V3ArchitectReviewService(store, rev, jobs, recs, blobs, new Architects(architect, recipient), TimeProvider.System);
     var job = (await art.CreateAsync(owner, project, plan, 1, ["PDF_A1"], "key-review-1", default)).Value!;
     Assert((await svc.SubmitAsync(owner, project, plan, 1, job.Id, architect, true, "p1", null, default)).Code == "PACKAGE_NOT_FOR_THIS_REVISION");
     py.Render = () => Rendered(H1, 1);
     await art.ProcessNextAsync("Test", default);
+    // A customer only sees directory recipient ids: an eligible one resolves to the architect account, anything else is refused.
+    Assert((await svc.SubmitAsync(owner, project, plan, 1, job.Id, Guid.NewGuid(), true, "p1", null, default)).Code == "ARCHITECT_NOT_AVAILABLE");
+    Assert((await svc.SubmitAsync(owner, project, plan, 1, job.Id, recipient, true, "p1", null, default)).Value?.ArchitectId == architect);
+    store.Items.Clear();
     Assert((await svc.SubmitAsync(owner, project, plan, 1, job.Id, architect, false, "p1", null, default)).Status == V3Status.Invalid);
     Assert((await svc.SubmitAsync(owner, project, plan, 1, job.Id, other, true, "p1", null, default)).Code == "ARCHITECT_NOT_AVAILABLE");
     var r = (await svc.SubmitAsync(owner, project, plan, 1, job.Id, architect, true, "p1", "Please check the kitchen", default)).Value!;
@@ -616,8 +621,10 @@ sealed class Reviews : IV3ArchitectReviewStore
     }
 }
 
-sealed class Architects(Guid architect) : IV3ArchitectDirectory
+sealed class Architects(Guid architect, Guid recipient = default) : IV3ArchitectDirectory
 {
+    public Task<Guid?> FindEligibleUserByRecipientAsync(Guid id, CancellationToken c) =>
+        Task.FromResult(recipient != default && id == recipient ? architect : (Guid?)null);
     public Task<bool> IsActiveArchitectAsync(Guid id, CancellationToken c) => Task.FromResult(id == architect);
 }
 

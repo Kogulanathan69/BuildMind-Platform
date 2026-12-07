@@ -508,8 +508,12 @@ internal sealed class EfArchitectReviewStore(BuildMindDbContext db) : IV3Archite
             r.PolicyVersion, JsonSerializer.Deserialize<List<V3ReviewEntry>>(r.EntriesJson) ?? [], r.CreatedAtUtc, r.UpdatedAtUtc, r.Version);
 }
 
-internal sealed class PrincipalArchitectDirectory(BuildMind.Application.Features.Administration.IPrincipalDirectory principals) : IV3ArchitectDirectory
+internal sealed class PrincipalArchitectDirectory(BuildMind.Application.Features.Administration.IPrincipalDirectory principals,
+    BuildMindDbContext context) : IV3ArchitectDirectory
 {
+    public Task<Guid?> FindEligibleUserByRecipientAsync(Guid recipientId, CancellationToken ct) =>
+        MySqlArchitectPortalStore.EligibleUserAsync(context, recipientId, ct);
+
     public async Task<bool> IsActiveArchitectAsync(Guid userId, CancellationToken ct) =>
         (await principals.GetAsync(userId, ct).ConfigureAwait(false))?.IsArchitect == true;
 }

@@ -34,6 +34,8 @@ public interface IV3ArchitectReviewStore
 /// <summary>Is the user an active architect account (role check against the identity store)?</summary>
 public interface IV3ArchitectDirectory
 {
+    /// <summary>Account behind a directory recipient that is listed, accepting, verified and active; otherwise null.</summary>
+    Task<Guid?> FindEligibleUserByRecipientAsync(Guid recipientId, CancellationToken ct);
     Task<bool> IsActiveArchitectAsync(Guid userId, CancellationToken cancellationToken);
 }
 
@@ -56,6 +58,8 @@ public sealed class V3ArchitectReviewService(
     {
         if (!explicitConsent || string.IsNullOrWhiteSpace(policyVersion) || policyVersion.Length > 128 || (note?.Length ?? 0) > MaxText)
             return V3Outcome<V3ArchitectReview>.Fail(V3Status.Invalid, "CONSENT_OR_INPUT_INVALID");
+        // Customers choose from the directory, which exposes recipient ids only; an account id is still accepted.
+        architectId = await architects.FindEligibleUserByRecipientAsync(architectId, ct).ConfigureAwait(false) ?? architectId;
         if (architectId == ownerId || !await architects.IsActiveArchitectAsync(architectId, ct).ConfigureAwait(false))
             return V3Outcome<V3ArchitectReview>.Fail(V3Status.Invalid, "ARCHITECT_NOT_AVAILABLE");
         var rev = await revisions.GetAsync(ownerId, projectId, planId, revision, ct).ConfigureAwait(false);

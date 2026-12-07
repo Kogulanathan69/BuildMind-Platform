@@ -4,6 +4,7 @@ using BuildMind.Application.Features.Planning;
 using BuildMind.Domain.Entities;
 using BuildMind.Infrastructure.CaptainIntegration;
 using BuildMind.Infrastructure.Persistence;
+using BuildMind.Infrastructure.Persistence.Repositories.Planning;
 using BuildMind.Infrastructure.Persistence.Records.Survey;
 using BuildMind.Infrastructure.Persistence.Repositories.Projects;
 using BuildMind.Infrastructure.Persistence.Repositories.Survey;
@@ -140,6 +141,71 @@ public sealed class SurveyExtractionLiveTests : IDisposable
         Assert.Equal("COMPLETED", await Processor(context, client).ProcessAsync(survey.Id, Options(), default));
     }
 
+    [Fact]
+    public async Task P04_evidence_identifies_the_survey_the_customer_uploaded_not_its_storage_object()
+    {
+        await using var db = await SchemaAsync();
+        var survey = await QueuedAsync(db, [0x25, 0x50, 0x44, 0x46, 8]);
+        var client = new FakeExtraction();
+        await using var context = Context(db);
+
+        Assert.Equal("COMPLETED", await Processor(context, client).ProcessAsync(survey.Id, Options(), default));
+        Assert.NotEqual(survey.Id, survey.StorageId);
+        Assert.Equal(survey.Id, client.FileId);
+    }
+
+    [Fact]
+    public async Task I01_the_location_pin_is_durable_without_any_boundary_versioned_and_owner_protected()
+    {
+        await using var db = await SchemaAsync();
+        var (owner, project) = await SeedAsync(db);
+        var (intruder, otherProject) = await SeedAsync(db);
+        var pin = new ProjectLocationPin(project, 9.6685, 80.0212, "synthetic locality", 1, owner, Now);
+        await using var context = Context(db);
+        var store = new MySqlProjectLocationPinStore(context, Transactions(context));
+
+        Assert.Null(await store.GetAsync(project, default));
+        Assert.Equal(ProtectedWriteStatus.Written, await store.SaveAsync(pin, 1, default));
+        Assert.Equal(ProtectedWriteStatus.Conflict, await store.SaveAsync(pin, 1, default)); // stale version
+        Assert.Equal(ProtectedWriteStatus.Written, await store.SaveAsync(pin with { Latitude = 9.67, Version = 2 }, 1, default));
+        Assert.NotEqual(ProtectedWriteStatus.Written, await store.SaveAsync(pin with { UpdatedBy = intruder, Version = 3 }, 1, default));
+
+        await using var fresh = Context(db); // as after signing out and in again
+        var saved = await new MySqlProjectLocationPinStore(fresh, Transactions(fresh)).GetAsync(project, default);
+        Assert.Equal((9.67, 80.0212, "synthetic locality", 2, owner),
+            (saved!.Latitude, saved.Longitude, saved.LocalityName, saved.Version, saved.UpdatedBy));
+        Assert.Null(await new MySqlProjectLocationPinStore(fresh, Transactions(fresh)).GetAsync(otherProject, default));
+    }
+
+    [Fact]
+    public async Task I02_field_reviews_are_immutable_revisions_scoped_to_their_project()
+    {
+        await using var db = await SchemaAsync();
+        var survey = await QueuedAsync(db, [0x25, 0x50, 0x44, 0x46, 11]);
+        await using var context = Context(db);
+        Assert.Equal("COMPLETED", await Processor(context, new FakeExtraction()).ProcessAsync(survey.Id, Options(), default));
+        var extraction = (await new MySqlSurveyExtractionReader(context).GetAsync(survey.ProjectId, survey.Id, default))!;
+        var owner = (await context.Database.SqlQuery<Guid>($"SELECT owner_id AS Value FROM projects WHERE id = {survey.ProjectId}").ToListAsync()).Single();
+        var store = new MySqlSurveyFieldReviewStore(context, Transactions(context));
+        var first = new SurveyFieldReview(Guid.NewGuid(), extraction.ExtractionId, survey.Id, 1, owner, Now,
+            [new ReviewedField("lot_number", 0, "CORRECT", "1", "2", null, null, "CUSTOMER_CORRECTED", "RELIABLE")],
+            new LocationAcknowledgement("POSSIBLE_MISMATCH", "synthetic explanation"), "synthetic note");
+
+        Assert.Equal(ProtectedWriteStatus.Written, await store.AppendAsync(first, survey.ProjectId, 1, default));
+        Assert.Equal(ProtectedWriteStatus.Conflict, await store.AppendAsync(first with { ReviewId = Guid.NewGuid() }, survey.ProjectId, 1, default));
+        Assert.Equal(ProtectedWriteStatus.Written,
+            await store.AppendAsync(first with { ReviewId = Guid.NewGuid(), Version = 2, LocationAcknowledgement = null }, survey.ProjectId, 1, default));
+        Assert.NotEqual(ProtectedWriteStatus.Written, await store.AppendAsync(
+            first with { ReviewId = Guid.NewGuid(), Version = 3, ReviewedBy = await NewUserAsync(db) }, survey.ProjectId, 1, default));
+
+        var history = await store.ListAsync(survey.ProjectId, survey.Id, default);
+        Assert.Equal([2, 1], history.Select(r => r.Version));
+        Assert.Equal(("1", "2", "CUSTOMER_CORRECTED"), (history[1].Fields[0].ExtractedValue, history[1].Fields[0].Value, history[1].Fields[0].Basis));
+        Assert.Equal("synthetic explanation", history[1].LocationAcknowledgement!.Explanation);
+        Assert.Null(history[0].LocationAcknowledgement);
+        Assert.Empty(await store.ListAsync(Guid.NewGuid(), survey.Id, default));
+    }
+
     private static SurveyWorkerOptions Options() => new(TimeSpan.FromSeconds(1), 1, Lease, 3, TimeSpan.FromSeconds(30));
 
     private static SurveyWorkQueue Queue(BuildMindDbContext context) =>
@@ -177,6 +243,7 @@ public sealed class SurveyExtractionLiveTests : IDisposable
     private sealed class FakeExtraction : ISurveyExtractionClient
     {
         public int Calls { get; private set; }
+        public Guid FileId { get; private set; }
         public string Outcome { get; init; } = "COMPLETED";
         public Exception? Failure { get; set; }
         public TimeSpan Delay { get; init; }
@@ -184,6 +251,7 @@ public sealed class SurveyExtractionLiveTests : IDisposable
         public async Task<SurveyExtractionOutput> ExtractAsync(SurveyExtractionInput input, CancellationToken token)
         {
             Calls++;
+            FileId = input.FileId;
             if (Delay > TimeSpan.Zero) await Task.Delay(Delay, token);
             if (Failure is not null) throw Failure;
             return new SurveyExtractionOutput(Outcome, "OCR",

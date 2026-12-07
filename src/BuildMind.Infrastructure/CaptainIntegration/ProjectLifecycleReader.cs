@@ -25,7 +25,9 @@ internal sealed class MySqlProjectLifecycleReader(BuildMindDbContext context) : 
             .Select(r => (Guid?)r.CurrentRevisionId).SingleOrDefaultAsync(token).ConfigureAwait(false);
         var surveys = await context.Set<SurveyRecord>().AsNoTracking().CountAsync(s => s.ProjectId == projectId, token).ConfigureAwait(false);
         var reviewed = await context.Set<SurveyExtractionReviewRecord>().AsNoTracking().AnyAsync(r => r.ProjectId == projectId, token)
-            .ConfigureAwait(false);
+            .ConfigureAwait(false)
+            || await context.Set<SurveyFieldReviewRecord>().AsNoTracking().AnyAsync(r => r.ProjectId == projectId, token)
+                .ConfigureAwait(false);
 
         var jobs = await context.Set<GenerationJobRecord>().AsNoTracking().Where(j => j.ProjectId == projectId && j.Status == "Succeeded")
             .Select(j => new { j.LandRevisionId, j.RequirementsRevisionId }).ToListAsync(token).ConfigureAwait(false);

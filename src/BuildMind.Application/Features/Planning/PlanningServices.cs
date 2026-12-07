@@ -82,7 +82,7 @@ public sealed record SubmitLandCommand(IReadOnlyList<CoordinatePointDto>? Exteri
 
 public sealed class LandService(
     PlanningAccess access, ILandRevisionStore store, IPlanningComputeClient compute, ISurveyRepository surveys,
-    TimeProvider time, ISurveyReviewStore? surveyReviews = null)
+    TimeProvider time, ISurveyReviewStore? surveyReviews = null, ISurveyFieldReviewStore? fieldReviews = null)
 {
     public const int MaxVertices = 129;
     public const double MaxCoordinateM = 1_000_000;
@@ -280,7 +280,14 @@ public sealed class LandService(
                     ? []
                     : await surveyReviews.ListAsync(projectId, sourceFileId, token).ConfigureAwait(false);
                 if (reviews.Count == 0)
-                    return (null, "REPORTED_AREA_REVIEW_EVIDENCE_REQUIRED");
+                {
+                    // A field-by-field review counts only when it covers exactly the area being saved.
+                    var fields = fieldReviews is null
+                        ? []
+                        : await fieldReviews.ListAsync(projectId, sourceFileId, token).ConfigureAwait(false);
+                    if (!SurveyFieldReviewService.ConfirmsArea(fields, originalValue, unit.ToString().ToUpperInvariant()))
+                        return (null, "REPORTED_AREA_REVIEW_EVIDENCE_REQUIRED");
+                }
             }
         }
 

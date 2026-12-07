@@ -102,8 +102,13 @@ public static class CaptainIntegrationInfrastructure
         services.TryAddScoped<ISurveyExtractionWork, SurveyExtractionWork>();
         services.TryAddScoped<SurveyStorageReconciler>();
         services.TryAddScoped<ISurveyReviewStore, MySqlSurveyReviewStore>();
+        services.TryAddScoped<ISurveyFieldReviewStore, MySqlSurveyFieldReviewStore>();
+        services.TryAddScoped<IProjectLocationPinStore, MySqlProjectLocationPinStore>();
+        services.TryAddScoped<ISurveyBoundaryDraftStore, MySqlSurveyBoundaryDraftStore>();
         services.TryAddScoped<IProjectLifecycleReader, MySqlProjectLifecycleReader>();
         services.TryAddTransient<ISurveyExtractionClient, SurveyExtractionClient>();
+        services.TryAddTransient<ILocationComparisonClient, LocationComparisonClient>();
+        services.TryAddTransient<ISurveyPageRenderer, SurveyPageRenderer>();
         services.TryAddScoped<ISurveyExtractionReader, MySqlSurveyExtractionReader>();
         services.TryAddScoped<IPlanVersionAppendStore, MySqlPlanVersionAppendStore>();
         services.TryAddScoped<IReportCatalog, MySqlReportCatalog>();

@@ -150,6 +150,11 @@ public static class CaptainLocalIntegration
         // validation (no persistence), server-validated version save, confirm alias, AI proposals (no provider), reports list.
         services.AddScoped<PlanVersionService>();
         services.AddScoped<SurveyReviewService>();
+        services.AddScoped<SurveyFieldReviewService>();
+        services.AddScoped<ProjectLocationService>();
+        services.AddScoped<SurveyBoundaryDraftService>();
+        services.AddScoped<SurveyLocationService>();
+        services.AddSingleton<IApiEndpointModule, SurveyIntelligenceEndpointModule>();
         services.AddScoped<AiEditOrchestrationService>();
         services.AddSingleton<IApiEndpointModule, V3RouteCompletionEndpointModule>();
         services.AddSingleton<IApiEndpointModule, CaptainCompletionEndpointModule>();

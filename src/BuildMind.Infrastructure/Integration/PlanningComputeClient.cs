@@ -431,3 +431,83 @@ internal sealed class SurveyExtractionClient(PythonServiceClient python) : ISurv
         }
     }
 }
+
+/// <summary>
+/// Offline location comparison (<c>POST /internal/v1/survey/location-check</c>). Only the selected location and the
+/// survey's place names are sent to the private service; no document and no external provider.
+/// </summary>
+internal sealed class LocationComparisonClient(PythonServiceClient python) : ILocationComparisonClient
+{
+    private const string Schema = "captain-survey-location/1";
+
+    public async Task<LocationComparison> CompareAsync(SelectedProjectLocation? selected, IReadOnlyDictionary<string, string> survey,
+        CancellationToken token)
+    {
+        var raw = await python.PostJsonVerifiedAsync<object, JsonElement>("internal/v1/survey/location-check", new
+        {
+            schemaVersion = Schema,
+            selected = selected is null ? null : new { localityName = selected.LocalityName, latitude = selected.Latitude, longitude = selected.Longitude },
+            survey,
+        }, (_, _) => true, token).ConfigureAwait(false);
+        try
+        {
+            var outcome = raw.GetProperty("outcome").GetString();
+            if (raw.GetProperty("schemaVersion").GetString() != Schema || raw.GetProperty("exactParcel").GetString() != "NOT_VERIFIED"
+                || outcome is not ("CONSISTENT" or "POSSIBLE_MATCH" or "POSSIBLE_MISMATCH" or "CLEAR_MISMATCH"
+                    or "INSUFFICIENT_INFORMATION" or "VALIDATION_UNAVAILABLE" or "APPROXIMATE_CONSISTENT" or "GEOCODING_UNAVAILABLE"))
+                throw new FormatException();
+            var distance = raw.GetProperty("distanceMetres");
+            return new LocationComparison(outcome, "NOT_VERIFIED", Strings(raw.GetProperty("reasons")),
+                raw.GetProperty("evidence").EnumerateArray().Take(20).Select(e => new LocationEvidence(
+                    e.GetProperty("source").GetString() ?? "", e.GetProperty("field").GetString() ?? "",
+                    e.GetProperty("value").GetString() ?? "")).ToArray(),
+                distance.ValueKind == JsonValueKind.Number ? distance.GetDouble() : null,
+                // Derived here, so a faulty answer can never switch the acknowledgement off.
+                outcome is "POSSIBLE_MISMATCH" or "CLEAR_MISMATCH", Strings(raw.GetProperty("uncertainty")));
+        }
+        catch (Exception exception) when (exception is FormatException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new DependencyFailureException(PythonServiceClient.DependencyName, DependencyFailureKind.MalformedResponse);
+        }
+    }
+
+    private static string[] Strings(JsonElement list) => list.EnumerateArray().Take(20).Select(e => e.GetString() ?? "").ToArray();
+}
+
+/// <summary>Draws one page of a stored survey PDF (<c>POST /internal/v1/survey/page-image</c>) for the viewer.</summary>
+internal sealed class SurveyPageRenderer(PythonServiceClient python) : ISurveyPageRenderer
+{
+    private const string Schema = "captain-survey-page/1";
+
+    public async Task<SurveyPageImage?> RenderAsync(byte[] pdf, string sha256, int pageNumber, CancellationToken token)
+    {
+        JsonElement raw;
+        try
+        {
+            raw = await python.PostJsonVerifiedAsync<object, JsonElement>("internal/v1/survey/page-image", new
+            {
+                schemaVersion = Schema, mediaType = "application/pdf", pageNumber, byteLength = pdf.Length, sha256,
+                contentBase64 = Convert.ToBase64String(pdf),
+            }, (_, _) => true, token).ConfigureAwait(false);
+        }
+        catch (DependencyFailureException failure) when (failure is { Kind: DependencyFailureKind.UnexpectedResponse, StatusCode: 422 })
+        {
+            return null; // no such page, or a document that cannot be drawn
+        }
+        try
+        {
+            if (raw.GetProperty("schemaVersion").GetString() != Schema || raw.GetProperty("mediaType").GetString() != "image/png")
+                throw new FormatException();
+            var png = Convert.FromBase64String(raw.GetProperty("contentBase64").GetString() ?? "");
+            if (png.Length is 0 or > 3_000_000 || png.Length < 8 || png[0] != 0x89 || png[1] != 0x50)
+                throw new FormatException();
+            var (number, count) = (raw.GetProperty("pageNumber").GetInt32(), raw.GetProperty("pageCount").GetInt32());
+            if (number != pageNumber || count is < 1 or > 500) throw new FormatException();
+            return new SurveyPageImage(number, count, raw.GetProperty("width").GetInt32(), raw.GetProperty("height").GetInt32(), png);
+        }
+        catch (Exception exception) when (exception is FormatException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new DependencyFailureException(PythonServiceClient.DependencyName, DependencyFailureKind.MalformedResponse);
+        }
+    }
+}

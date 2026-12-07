@@ -187,7 +187,7 @@ internal sealed class PlanningComputeClient(PythonServiceClient python, CaptainI
         if (v3Capture is not null)
         {
             v3Capture.LastV3Block = raw.TryGetProperty("v3", out var v3Block) ? v3Block.Clone() : null;
-            v3Capture.LastV3Outcome = V3.V3RunOutcome.From(v3Capture.LastV3Block);
+            v3Capture.LastV3Outcome = CaptainIntegration.V3.V3RunOutcome.From(v3Capture.LastV3Block);
             // A V3 request that comes back without the V3 contract, or reporting another engine, is a dependency
             // failure: V2 output is never passed off as a V3 result (WP08).
             if (v3Capture.LastV3Outcome is not { EngineVersion: "v3" })

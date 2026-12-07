@@ -23,7 +23,10 @@ internal sealed class MySqlAccountSecurityStore(BuildMindDbContext context, Tran
     public async Task<AccountSecurityStatus> GetStatusAsync(Guid userId, CancellationToken token)
     {
         var row = await context.Set<AccountSecurityRecord>().AsNoTracking().SingleOrDefaultAsync(a => a.UserId == userId, token).ConfigureAwait(false);
-        return new AccountSecurityStatus(row?.EmailVerifiedAtUtc is not null, row?.EmailVerifiedAtUtc, row?.VerificationCodeHash is not null);
+        // The sign-up code is recorded on the user, the later profile code on account_security; either one verifies the address.
+        var verifiedAtUtc = row?.EmailVerifiedAtUtc ?? await context.Set<UserRecord>().AsNoTracking().Where(u => u.Id == userId)
+            .Select(u => u.EmailVerifiedAtUtc).SingleOrDefaultAsync(token).ConfigureAwait(false);
+        return new AccountSecurityStatus(verifiedAtUtc is not null, verifiedAtUtc, verifiedAtUtc is null && row?.VerificationCodeHash is not null);
     }
 
     private async Task<T> InTransactionAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken token)

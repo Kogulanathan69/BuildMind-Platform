@@ -14,6 +14,7 @@ All clearances are concept-design defaults, not ergonomic or legal certification
 """
 from __future__ import annotations
 
+from app.geometry.opening_span import axis_interval
 from app.architecture.furniture import ITEMS, FurnitureItem, _overlap, furnish
 from app.architecture.planner import Rect
 
@@ -145,8 +146,7 @@ def _door_zones(floor: dict, walls: dict, space: dict):
         w = walls[o["wallId"]]
         sx, sy, ex, ey = w["start"]["x"], w["start"]["y"], w["end"]["x"], w["end"]["y"]
         horizontal = abs(sy - ey) < 1e-9
-        lo = (min(sx, ex) if horizontal else min(sy, ey)) + o["offsetM"]
-        hi = lo + o["widthM"]
+        lo, hi = axis_interval((sx, sy), (ex, ey), o["offsetM"], o["widthM"])  # offset runs from wall.start
         swings_here = bool(o["swing"]) and o["swing"]["intoSpaceId"] == space["id"]
         depth = o["widthM"] if swings_here else PASSAGE_M
         if horizontal:

@@ -26,6 +26,8 @@ document is kept unchanged as ``sourceGeometryHash``, so existing exact-byte bin
 
 from __future__ import annotations
 
+from app.geometry.opening_span import axis_interval
+
 import hashlib
 import json
 from typing import Literal
@@ -343,13 +345,12 @@ def _swing_target(wall_rooms: list[dict]) -> dict:
 
 def _swing_square(wall: dict, offset: float, width: float, room_rect) -> tuple[float, float, float, float]:
     (sx, sy), (ex, ey) = (wall["start"]["x"], wall["start"]["y"]), (wall["end"]["x"], wall["end"]["y"])
+    lo, hi = axis_interval((sx, sy), (ex, ey), offset, width)  # offset runs from wall.start, whichever end is lower
     if abs(sy - ey) < 1e-9:  # horizontal wall
-        lo = min(sx, ex) + offset
         up = room_rect[1] >= sy - 1e-6
-        return (lo, sy, lo + width, sy + width) if up else (lo, sy - width, lo + width, sy)
-    lo = min(sy, ey) + offset
+        return (lo, sy, hi, sy + width) if up else (lo, sy - width, hi, sy)
     right = room_rect[0] >= sx - 1e-6
-    return (sx, lo, sx + width, lo + width) if right else (sx - width, lo, sx, lo + width)
+    return (sx, lo, sx + width, hi) if right else (sx - width, lo, sx, hi)
 
 
 # ------------------------------------------------------------------------------------------------ upgrade
@@ -479,12 +480,11 @@ def upgrade_v01(
                     if o["type"] == "window" and o["wallId"] in room["wallIds"]:
                         w = walls[o["wallId"]]
                         (sx, sy), (ex, ey) = (w["start"]["x"], w["start"]["y"]), (w["end"]["x"], w["end"]["y"])
+                        lo, hi = axis_interval((sx, sy), (ex, ey), o["offset"], o["width"])
                         if abs(sy - ey) < 1e-9:
-                            lo = min(sx, ex) + o["offset"]
-                            spans.append((Rect(lo, sy, lo + o["width"], sy), o["id"]))
+                            spans.append((Rect(lo, sy, hi, sy), o["id"]))
                         else:
-                            lo = min(sy, ey) + o["offset"]
-                            spans.append((Rect(sx, lo, sx, lo + o["width"]), o["id"]))
+                            spans.append((Rect(sx, lo, sx, hi), o["id"]))
                 # Per-side wall faces (exterior walls are thicker): furniture never enters a wall.
                 from types import SimpleNamespace
 

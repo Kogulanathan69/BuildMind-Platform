@@ -11,6 +11,7 @@ from app.architecture.assessment import circulation_problems
 from app.architecture.planner import FloorLayout, PlacedSpace, Rect
 from app.architecture.program import DesignDefaults
 from app.architecture.walls import build_walls
+from app.geometry.opening_span import axis_interval
 
 _NS = UUID("3c1f6d2a-8e47-4b0a-9a65-2f0d7c9e1b34")
 EPS = 1e-6
@@ -65,10 +66,10 @@ def normalize_floor(floor: dict, defaults: DesignDefaults = DesignDefaults()) ->
         if not w:
             problems.append("OPENING_WALL_MISSING")
             continue
-        length = abs(w["end"]["x"] - w["start"]["x"]) + abs(w["end"]["y"] - w["start"]["y"])
-        t0 = o["offset"] / length if length else 0
-        a = (w["start"]["x"] + (w["end"]["x"] - w["start"]["x"]) * t0, w["start"]["y"] + (w["end"]["y"] - w["start"]["y"]) * t0)
         horizontal = abs(w["start"]["y"] - w["end"]["y"]) < EPS
+        # offset runs from wall.start; on a wall stored end-to-start the opening's low coordinate is start - offset - width
+        lo, hi = axis_interval((w["start"]["x"], w["start"]["y"]), (w["end"]["x"], w["end"]["y"]), o["offset"], o["width"])
+        a = (lo, w["start"]["y"]) if horizontal else (w["start"]["x"], lo)
         host = next((n for n in walls if (abs(n["start"]["y"] - n["end"]["y"]) < EPS) == horizontal
                      and (abs(n["start"]["y"] - a[1]) < EPS if horizontal else abs(n["start"]["x"] - a[0]) < EPS)
                      and (n["start"]["x"] - EPS <= a[0] and a[0] + o["width"] <= n["end"]["x"] + EPS if horizontal
@@ -92,7 +93,10 @@ def normalize_floor(floor: dict, defaults: DesignDefaults = DesignDefaults()) ->
             offset = min(max(along - o["width"] / 2, 0.15), n_len - o["width"] - 0.15)
             openings.append({**o, "wallId": host["id"], "offset": round(offset, 6)})
             continue
-        offset = (a[0] - host["start"]["x"]) if horizontal else (a[1] - host["start"]["y"])
+        s0 = host["start"]["x"] if horizontal else host["start"]["y"]
+        e0 = host["end"]["x"] if horizontal else host["end"]["y"]
+        low = a[0] if horizontal else a[1]
+        offset = (low - s0) if e0 >= s0 else (s0 - (low + o["width"]))  # measured from the host's own start
         openings.append({**o, "wallId": host["id"], "offset": round(offset, 6)})
     rooms = [{**r, "wallIds": [w["id"] for w in walls if r["id"] in w["_rooms"]]} for r in floor["rooms"]]
     for w in walls:

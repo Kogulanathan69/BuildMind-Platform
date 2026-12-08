@@ -27,7 +27,7 @@ import numpy as np
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import polygonize, unary_union
 
-from app.survey import ocr, ocr_image
+from app.survey import features, ocr, ocr_image
 from app.survey.layout import PageLayout, poppler_layouts
 
 TOTAL_SECONDS = 20
@@ -81,6 +81,7 @@ class Segment:
     a: tuple[float, float]
     b: tuple[float, float]
     dashed: bool = False
+    stroke: str | None = None
 
     @property
     def length(self) -> float:
@@ -124,6 +125,7 @@ def analyse_drawing(pdf_bytes: bytes, page_number: int = 1, stated_scale: str | 
             result["scale"] = _scale(result["dimensions"], linework, stated_scale)
             result["outline"] = _outline(linework, lines, layout)
             result["north"] = _north(linework, used, layout)
+            result["features"] = features.detect(layout, linework, result["outline"]) if layout else []
     except (ocr.OcrUnavailable, ocr.OcrFailed, OSError, ValueError, ElementTree.ParseError, TimeoutError):
         result["notes"].append("Drawing analysis did not finish; the page was not analysed.")
     except Exception:  # untrusted input: fail closed with a fixed message and no document content
@@ -138,7 +140,7 @@ def _empty(page_number: int) -> dict:
             "outline": _no_outline("The drawing was not analysed."),
             "north": {"status": "UNAVAILABLE", "reference": "DOCUMENT_RELATIVE", "angle_deg": None, "axis_deg": None,
                   "region": None},
-            "notes": []}
+            "notes": [], "features": []}
 
 
 # ---------------------------------------------------------------- vector linework
@@ -216,7 +218,7 @@ def _path(element, m, segments: list, arrows: list) -> None:
         if arrow:
             arrows.append(arrow)
         elif stroke and stroke != "none":
-            segments.extend(Segment(p, q, dashed) for p, q in zip(points, points[1:]) if p != q)
+            segments.extend(Segment(p, q, dashed, stroke) for p, q in zip(points, points[1:]) if p != q)
 
 
 def _arrow(points) -> Arrow | None:

@@ -247,6 +247,24 @@ public sealed class RegulationRetrievalEndpointTests
         Assert.Single(root.GetProperty("citations").EnumerateArray());
     }
 
+    [Fact]
+    public async Task Assistant_without_a_language_model_lists_sources_and_never_dumps_extracted_text()
+    {
+        const string raw = "ශ්‍රී 12.4.1 .... ,xld m%cd Rear space shall be 2.3m";
+        var passage = new RegulationPassage("p-1", new string('a', 64), "UDA Planning Regulations", null, 41, 0, 60, raw, 0.8,
+            PassageEvidenceStatus.EvidenceCandidate, []);
+        await using var app = await Host(new StubSource { Result = new RegulationEvidence(RegulationEvidenceStatus.EvidenceFound, [passage, passage with { PassageId = "p-2" }], []) });
+        var response = await Client(app).PostAsync("/api/v1/regulations/assistant", Json("""{"question":"What is the rear space setback?"}"""));
+
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var answer = body.RootElement.GetProperty("answer").GetString()!;
+        Assert.DoesNotContain("12.4.1", answer, StringComparison.Ordinal);
+        Assert.DoesNotContain("ශ", answer, StringComparison.Ordinal);
+        Assert.Contains("\n• [UDA Planning Regulations, p.41]", answer, StringComparison.Ordinal);
+        Assert.Equal(answer.IndexOf("p.41]", StringComparison.Ordinal), answer.LastIndexOf("p.41]", StringComparison.Ordinal));
+        Assert.Equal(2, body.RootElement.GetProperty("citations").GetArrayLength());
+    }
+
     [Theory]
     [InlineData("Hello!")]
     [InlineData("Hi there")]

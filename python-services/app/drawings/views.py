@@ -64,11 +64,12 @@ class Labels:
         passes = [avoid, None] if avoid is not None else [None]
         for av in passes:
             for size in sizes:
-                if self._try(candidates, lines, inside, size, av):
+                # a label that has to lie over furniture gets a white backing, so it stays readable
+                if self._try(candidates, lines, inside, size, av, backing=avoid if av is None else None):
                     return True
         return False
 
-    def _try(self, candidates, lines, inside, size, avoid) -> bool:
+    def _try(self, candidates, lines, inside, size, avoid, backing=None) -> bool:
         if True:
             for cx, cy in candidates:
                 step = size * 1.35 * self.view.mm
@@ -76,6 +77,9 @@ class Labels:
                 boxes = [self.box(cx, top - i * step, t, size if not b else size * 1.05, bold=b) for i, (t, b) in enumerate(lines)]
                 if all(self.free(b) for b in boxes) and (inside is None or all(inside.contains(b) for b in boxes)) and (
                         avoid is None or not any(b.intersects(avoid) for b in boxes)):
+                    for b in boxes:
+                        if backing is not None and b.intersects(backing):
+                            self.view.add(Poly(tuple(b.exterior.coords)[:-1], "A-AREA-IDEN", fill="white", stroke=False))
                     for i, (t, b) in enumerate(lines):
                         self.view.add(Text((cx, top - i * step), t, size * (1.05 if b else 1.0), "A-AREA-IDEN", bold=b))
                     for b in boxes:
@@ -286,36 +290,102 @@ def _mark(view: View, labels: Labels, pos, mark: str, box: bool = False):
 FIXTURES = {"toilet", "washbasin", "shower", "sink", "stove", "kitchenCounter", "refrigerator", "washingMachine"}
 
 
-def _furniture(view: View, it):
+def _furniture(view: View, it, room=None):
+    """Plan symbol for one placed item. The item's footprint comes from the document; the detail drawn inside it
+    faces away from the nearest wall of its room (pillows, sofa back, cistern)."""
     x0, y0, x1, y1 = it["x0"], it["y0"], it["x1"], it["y1"]
     layer = "A-FIXT" if it["item"] in FIXTURES else "A-FURN"
     box = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
     kind = it["item"]
-    if kind in ("sink", "stove"):
-        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-        r = min(x1 - x0, y1 - y0) * 0.3
-        if kind == "sink":
-            view.add(Poly(box, layer, fill=None, weight=0.13))
-            view.add(Arc((cx, cy), r, 0, 360, layer))
-        else:
-            for dx in (-0.25, 0.25):
-                view.add(Arc((cx + dx * (x1 - x0), cy), r * 0.6, 0, 360, layer))
+    w, d = x1 - x0, y1 - y0
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    rx0, ry0, rx1, ry1 = room if room else (x0, y0, x1, y1)
+    gaps = {"left": x0 - rx0, "right": rx1 - x1, "bottom": y0 - ry0, "top": ry1 - y1}
+
+    def back(sides):
+        return min(sides, key=lambda k: gaps[k])
+
+    def strip(side, a, b, inset=0.0):
+        """Rectangle between depths a and b measured from one side of the item."""
+        if side == "left":
+            return x0 + a, y0 + inset, x0 + b, y1 - inset
+        if side == "right":
+            return x1 - b, y0 + inset, x1 - a, y1 - inset
+        if side == "bottom":
+            return x0 + inset, y0 + a, x1 - inset, y0 + b
+        return x0 + inset, y1 - b, x1 - inset, y1 - a
+
+    def rect(r, weight=0.13):
+        view.add(Poly(((r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])), layer, fill=None, weight=weight))
+
+    def circle(x, y, radius):
+        view.add(Arc((x, y), radius, 0, 360, layer))
+
+    if kind == "sink":
+        rect((x0, y0, x1, y1))
+        rect((x0 + w * 0.12, y0 + d * 0.15, x1 - w * 0.12, y1 - d * 0.15))
+        circle(cx, cy, min(w, d) * 0.08)
+        return
+    if kind == "stove":
+        rect((x0, y0, x1, y1))
+        for dx in (-0.22, 0.22):
+            for dy in (-0.22, 0.22):
+                circle(cx + dx * w, cy + dy * d, min(w, d) * 0.13)
         return
     view.add(Poly(box, layer, fill=None))
     if kind in ("doubleBed", "singleBed"):
-        long_y = (y1 - y0) >= (x1 - x0)
-        if long_y:
-            view.add(Line((x0, y1 - 0.35), (x1, y1 - 0.35), layer))
-        else:
-            view.add(Line((x1 - 0.35, y0), (x1 - 0.35, y1), layer))
+        head = back(("bottom", "top") if d >= w else ("left", "right"))
+        across = w if head in ("bottom", "top") else d
+        count = 2 if kind == "doubleBed" else 1
+        px0, py0, px1, py1 = strip(head, 0.12, 0.45, 0.1)
+        for i in range(count):
+            if head in ("bottom", "top"):
+                step = (across - 0.2) / count
+                rect((px0 + i * step + 0.03, py0, px0 + (i + 1) * step - 0.03, py1))
+            else:
+                step = (across - 0.2) / count
+                rect((px0, py0 + i * step + 0.03, px1, py0 + (i + 1) * step - 0.03))
+        fold = strip(head, 0.62, 0.74)
+        rect(fold)
+    elif kind == "sofa":
+        side = back(("bottom", "top") if w >= d else ("left", "right"))
+        rect(strip(side, 0.0, 0.2))
+        along_x = side in ("bottom", "top")
+        for edge in (("left", "right") if along_x else ("bottom", "top")):
+            rect(strip(edge, 0.0, 0.18))
+        for k in (1, 2):
+            if along_x:
+                x = x0 + 0.18 + (w - 0.36) * k / 3
+                view.add(Line((x, y0 + 0.2 if side == "bottom" else y0), (x, y1 if side == "bottom" else y1 - 0.2), layer))
+            else:
+                y = y0 + 0.18 + (d - 0.36) * k / 3
+                view.add(Line((x0 + 0.2 if side == "left" else x0, y), (x1 if side == "left" else x1 - 0.2, y), layer))
+    elif kind == "toilet":
+        side = back(("bottom", "top") if d >= w else ("left", "right"))
+        rect(strip(side, 0.0, 0.2))
+        bx0, by0, bx1, by1 = strip(side, 0.2, max(w, d))
+        mx, my = (bx0 + bx1) / 2, (by0 + by1) / 2
+        radius = min(bx1 - bx0, by1 - by0) * 0.42
+        circle(mx, my, radius)
+        circle(mx, my, radius * 0.6)
+    elif kind == "washbasin":
+        circle(cx, cy, min(w, d) * 0.36)
+        circle(cx, cy, min(w, d) * 0.07)
     elif kind == "shower":
         view.add(Line((x0, y0), (x1, y1), layer))
         view.add(Line((x0, y1), (x1, y0), layer))
-    elif kind == "toilet":
-        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-        view.add(Arc((cx, cy), min(x1 - x0, y1 - y0) * 0.38, 0, 360, layer))
+        circle(cx, cy, min(w, d) * 0.08)
     elif kind == "wardrobe":
         view.add(Line((x0, y0), (x1, y1), layer, dash="hidden"))
+        view.add(Line((x0, y1), (x1, y0), layer, dash="hidden"))
+    elif kind == "refrigerator":
+        view.add(Line((x0, y0), (x1, y1), layer))
+    elif kind == "washingMachine":
+        circle(cx, cy, min(w, d) * 0.34)
+        circle(cx, cy, min(w, d) * 0.2)
+    elif kind == "tvUnit":
+        side = back(("bottom", "top") if w >= d else ("left", "right"))
+        rect(strip(side, 0.08, 0.14, 0.2))
     elif kind == "car":
         view.add(Poly(((x0 + 0.15, y0 + 0.4), (x1 - 0.15, y0 + 0.4), (x1 - 0.15, y1 - 0.4), (x0 + 0.15, y1 - 0.4)), layer, fill=None))
 
@@ -372,7 +442,8 @@ def plan_view(doc: dict, level: int, scale: int) -> View:
 
     # furniture and fixtures
     for it in floor.get("furniture", []):
-        _furniture(view, it)
+        owner = spaces.get(it.get("spaceId"))
+        _furniture(view, it, _shapely_poly(owner["polygon"]).bounds if owner else None)
 
     # openings
     for o in floor["openings"]:

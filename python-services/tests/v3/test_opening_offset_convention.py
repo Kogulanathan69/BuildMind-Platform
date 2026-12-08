@@ -164,8 +164,6 @@ def test_irregular_package_really_contains_reversed_door_walls():
     assert reversed_walls > 0
 
 
-@pytest.mark.xfail(strict=True, reason="Open finding, needs separate approval: the furniture generator reserves only the swing square of the room the door "
-                   "opens into; the 0.6 m approach strip on the other side is not reserved, so a counter can stand at the door mouth.")
 @pytest.mark.parametrize("parcel", [RECTANGULAR, IRREGULAR], ids=["rectangular", "irregular"])
 def test_generated_furniture_leaves_the_door_approach_strip_free(parcel):
     result = run(prog=HOUSE, floors=1, parcel=parcel)

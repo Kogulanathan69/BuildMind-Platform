@@ -20,6 +20,22 @@ WINDOW_WIDTH_M = {
 }
 END_CLEAR_M = 0.15
 CIRCULATION = frozenset({"hallway"})
+# Zoned layouts: what each room may be entered from, in order of preference. Nobody enters a bedroom or a
+# bathroom from the kitchen, and no room is entered through a bedroom or a bathroom (except its own en-suite).
+ZONED_ACCESS = {
+    "bedroom": ("hallway", "livingRoom", "diningRoom"),
+    "study": ("hallway", "livingRoom", "diningRoom"),
+    "bathroom": ("hallway", "livingRoom", "diningRoom"),
+    "staircase": ("hallway", "livingRoom", "diningRoom"),
+    "balcony": ("hallway", "livingRoom"),
+    "hallway": ("livingRoom", "diningRoom"),
+    "diningRoom": ("livingRoom", "hallway"),
+    "kitchen": ("diningRoom", "livingRoom", "hallway"),
+    "utility": ("kitchen", "hallway", "diningRoom", "livingRoom"),
+    "storeRoom": ("kitchen", "hallway", "diningRoom", "livingRoom"),
+    "garage": ("livingRoom", "kitchen", "utility", "hallway"),
+    "veranda": ("livingRoom", "diningRoom"),
+}
 
 
 @dataclass(frozen=True)
@@ -86,8 +102,11 @@ def plan_openings(layout: FloorLayout, walls: list[WallSegment], ground: bool,
     if ground:
         public = [s for s in layout.spaces if s.band == "south" and s.room_type in ("livingRoom", "veranda", "diningRoom")]
         placed_entrance = False
-        if public:
-            entrance_room = public[0]
+        if layout.access == "zoned":  # through the veranda when there is one in front
+            public = sorted(public, key=lambda s: (s.room_type != "veranda", s.room_type != "livingRoom"))
+        for entrance_room in public if layout.access == "zoned" else public[:1]:
+            if placed_entrance:
+                break
             entrance_walls = [i for i, w in enumerate(walls) if w.exterior and w.rooms == {entrance_room.key}
                               and w.horizontal and abs(w.start[1] - layout.envelope.y0) < 1e-6]
             placed_entrance = bool(entrance_walls) and add(
@@ -106,9 +125,35 @@ def plan_openings(layout: FloorLayout, walls: list[WallSegment], ground: bool,
                    for i in sorted(shared, key=lambda i: -walls[i].length)):
             problems.append("ATTACHED_BATHROOM_NOT_ACHIEVED")
             ensuite_of.pop(bath_key, None)
+    zoned = layout.access == "zoned"
+    if zoned:
+        for space in layout.spaces:
+            if space.key in ensuite_of or (space.room_type == "hallway" and not ground):
+                continue
+            targets = ZONED_ACCESS.get(space.room_type, ())
+            if not targets:
+                continue
+            width = DEFAULT_DOOR_M if space.room_type == "garage" else DOOR_WIDTH_M.get(space.room_type, DEFAULT_DOOR_M)
+            if space.room_type == "hallway":
+                width = 1.0
+            placed = False
+            for target in targets:
+                shared = [i for i, w in enumerate(walls) if space.key in w.rooms and len(w.rooms) == 2
+                          and any(spaces[k].room_type == target for k in w.rooms - {space.key})]
+                serves = space.key
+                for i in sorted(shared, key=lambda i: -walls[i].length):
+                    if space.room_type == "hallway":
+                        serves = swing_target(walls[i], spaces)
+                    if add("door", i, width, ("end", "start", "middle"), serves):
+                        placed = True
+                        break
+                if placed:
+                    break
+            if not placed:
+                problems.append("ROOM_NOT_CONNECTED_TO_CIRCULATION")
     # Every other room opens onto the corridor directly (no pass-through rooms).
     for space in layout.spaces:
-        if space.key in corridor_keys or space.key in ensuite_of:
+        if zoned or space.key in corridor_keys or space.key in ensuite_of:
             continue
         shared = [i for i, w in enumerate(walls) if space.key in w.rooms and w.rooms & corridor_keys]
         width = DOOR_WIDTH_M.get(space.room_type, DEFAULT_DOOR_M)
@@ -121,7 +166,8 @@ def plan_openings(layout: FloorLayout, walls: list[WallSegment], ground: bool,
     # Open connections that support the kitchen/dining/living relationship when the rooms share a wall.
     pairs = {frozenset(("kitchen", "diningRoom")), frozenset(("livingRoom", "diningRoom"))}
     for i, wall in enumerate(walls):
-        if len(wall.rooms) == 2 and frozenset(spaces[k].room_type for k in wall.rooms) in pairs:
+        if len(wall.rooms) == 2 and frozenset(spaces[k].room_type for k in wall.rooms) in pairs \
+                and not any(o.kind == "door" and o.connects == tuple(sorted(wall.rooms)) for o in openings):
             add("door", i, 1.2 if "livingRoom" in {spaces[k].room_type for k in wall.rooms} else DEFAULT_DOOR_M,
                 ("middle", "start"), swing_target(wall, spaces))
     # Courtyard: one door from the circulation, glazing on circulation walls, rooms lit from the courtyard first.

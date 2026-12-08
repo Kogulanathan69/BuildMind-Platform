@@ -1,6 +1,6 @@
 """Explainable architectural quality scoring V3 (Work Package 02 §2.5).
 
-Ten criteria, each scored 0..1 with a plain-language explanation, from the concept geometry alone (plus the
+Twelve criteria, each scored 0..1 with a plain-language explanation, from the concept geometry alone (plus the
 requirement outcomes and the site facts passed in). This is DESIGN quality: it is kept apart from regulatory
 compliance, which is the per-rule validator's job (app.regulations.v3.validation). Weights are transparent
 concept-design defaults.
@@ -9,13 +9,15 @@ from __future__ import annotations
 
 from collections import Counter
 
+from shapely.ops import unary_union
+
 from app.architecture.assessment import CIRCULATION_TYPES, HABITABLE, NON_ROOM_TYPES, WET, _poly, plan_metrics
 
-QUALITY_V3_VERSION = "bm-quality/3"
+QUALITY_V3_VERSION = "bm-quality/4"
 WEIGHTS = {
-    "functionalArrangement": 0.14, "roomProportions": 0.08, "circulationEfficiency": 0.10, "privacy": 0.10,
-    "furnitureUsability": 0.10, "naturalLight": 0.12, "accessibility": 0.06, "entrancePlacement": 0.08,
-    "siteUtilization": 0.06, "requirementsSatisfaction": 0.16,
+    "functionalArrangement": 0.11, "roomProportions": 0.07, "circulationEfficiency": 0.07, "privacy": 0.08,
+    "furnitureUsability": 0.07, "naturalLight": 0.09, "accessibility": 0.04, "entrancePlacement": 0.05,
+    "siteUtilization": 0.04, "requirementsSatisfaction": 0.13, "buildingProportions": 0.15, "corridorLength": 0.10,
 }
 COVERAGE_COMFORT = (0.25, 0.65)  # design-default band of footprint / envelope area (not a regulation)
 
@@ -76,8 +78,7 @@ def score(floors: list[dict], *, furniture_missing: int, furniture_required: int
     s["furnitureUsability"] = 1.0 - (furniture_missing / furniture_required if furniture_required else 0.0)
     notes["furnitureUsability"] = f"{furniture_required - furniture_missing} of {furniture_required} required furniture items fit with clearances."
     light = lit / habitable if habitable else 1.0
-    bonus = 0.1 if footprint in ("COURTYARD", "U_SHAPED", "L_SHAPED") else 0.0
-    s["naturalLight"] = min(1.0, 0.8 * light + 0.2 * (dual / habitable if habitable else 0.0) + bonus)
+    s["naturalLight"] = min(1.0, 0.8 * light + 0.2 * (dual / habitable if habitable else 0.0))
     notes["naturalLight"] = f"{lit}/{habitable} habitable rooms have a window; {dual} have windows on two walls."
     ground = next((f for f in floors if f["level"] == 0), floors[0])
     gtypes = {r["type"] for r in ground["rooms"]}
@@ -98,6 +99,22 @@ def score(floors: list[dict], *, furniture_missing: int, furniture_required: int
     else:
         s["siteUtilization"] = 0.5
         notes["siteUtilization"] = "Buildable envelope area unknown."
+    x0, y0, x1, y1 = unary_union([_poly(r["polygon"]) for r in ground["rooms"]]).bounds
+    short, long_ = sorted((x1 - x0, y1 - y0))
+    ratio = long_ / short if short > 0 else 1.0
+    s["buildingProportions"] = max(0.0, min(1.0, 1.0 - (ratio - 1.5) / 1.2))
+    notes["buildingProportions"] = f"The building is {long_:.1f} m by {short:.1f} m ({ratio:.1f} to 1)."
+    longest = 0.0
+    for room in ground["rooms"]:
+        if room["type"] in CIRCULATION_TYPES:
+            # walking length of the strip (also right for L and U corridors): solve area = w*L, perimeter = 2(w+L)
+            shape = _poly(room["polygon"])
+            half = shape.length / 2
+            longest = max(longest, (half + max(0.0, half * half - 4 * shape.area) ** 0.5) / 2)
+    run = longest / long_ if long_ > 0 else 0.0
+    s["corridorLength"] = max(0.0, min(1.0, 1.0 - (run - 0.6) / 0.4))
+    notes["corridorLength"] = (f"The longest corridor runs {longest:.1f} m, {run:.0%} of the building length."
+                               if longest else "There is no corridor.")
     s["requirementsSatisfaction"] = requirements_score
     notes["requirementsSatisfaction"] = f"Weighted requirement satisfaction {requirements_score:.0%}."
     total = sum(WEIGHTS[k] * v for k, v in s.items())
@@ -105,5 +122,3 @@ def score(floors: list[dict], *, furniture_missing: int, furniture_required: int
             "criteria": [{"criterion": k, "score": round(v, 4), "weight": WEIGHTS[k], "explanation": notes[k]} for k, v in s.items()],
             "separateFromRegulatoryCompliance": True}
 
-
-del CIRCULATION_TYPES

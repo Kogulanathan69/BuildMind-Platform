@@ -96,13 +96,23 @@ def _bbox(polygon: list[dict]) -> tuple[float, float, float, float]:
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def _outline(doc: dict) -> list[tuple[float, float]]:
-    """Ground-floor outer-face rectangle (concept buildings are orthogonal)."""
+def _outline(doc: dict):
+    """Ground-floor outer wall face: the union of the ground-floor spaces grown by half the exterior wall (mitred).
+
+    This is the same shape the generation engine fits inside the buildable region, so a setback is measured to the
+    walls that exist. A bounding rectangle is not used: for an L, U, stepped or courtyard plan it would put walls where
+    there are none and fail setbacks the building does not breach.
+    """
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+
     ground = min(doc["floors"], key=lambda f: f["level"])
-    pts = [p for s in ground["spaces"] for p in s["polygon"]]
-    x0, y0, x1, y1 = _bbox(pts)
     t = max((w["thicknessM"] for w in ground["walls"] if w["kind"] == "EXTERIOR"), default=0.0) / 2
-    return [(x0 - t, y0 - t), (x1 + t, y0 - t), (x1 + t, y1 + t), (x0 - t, y1 + t)]
+    shapes = [Polygon([(p["x"], p["y"]) for p in s["polygon"]]) for s in ground["spaces"] if len(s["polygon"]) >= 3]
+    footprint = unary_union([g if g.is_valid else g.buffer(0) for g in shapes])
+    if footprint.is_empty:
+        return Polygon()
+    return footprint.buffer(t, join_style="mitre") if t > 0 else footprint
 
 
 def validate_geometry(doc: dict, applicability: ApplicabilityResult, *, parking_spaces: int | None = None) -> ValidationReport:
@@ -143,7 +153,7 @@ def validate_geometry(doc: dict, applicability: ApplicabilityResult, *, parking_
 
     # Setbacks: distance from the building outline to each parcel edge of the matching role.
     if site:
-        outline = Polygon(_outline(doc))
+        outline = _outline(doc)
         ring = [(p["x"], p["y"]) for p in site["parcel"]]
         for edge in site["edges"]:
             role = edge["role"]

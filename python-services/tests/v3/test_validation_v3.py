@@ -100,3 +100,75 @@ def test_validate_route_requires_intact_v3_document(doc):
     tampered = json.loads(json.dumps(doc))
     tampered["areas"]["coveragePercent"] = 1.0
     assert _post(c, "/internal/v3/regulations/validate", {**body, "geometry": tampered}).status_code == 422
+
+
+# ---- setback measurement uses the real building outline, not its bounding rectangle -------------------------------
+def _space(points):
+    return {"polygon": [{"x": x, "y": y} for x, y in points]}
+
+
+def _ground(spaces, wall=0.23):
+    return {"floors": [{"level": 0, "spaces": spaces, "walls": [{"kind": "EXTERIOR", "thicknessM": wall}]}]}
+
+
+L_SHAPE = _ground([_space([(0, 0), (10, 0), (10, 4), (0, 4)]), _space([(0, 4), (4, 4), (4, 10), (0, 10)])])
+
+
+def test_building_outline_is_the_outer_wall_face_of_the_real_footprint_not_its_bounding_box():
+    from shapely.geometry import Point
+
+    from app.regulations.v3.validation import _outline
+
+    outline = _outline(L_SHAPE)
+    # The empty notch of an L-shaped plan is outside the building, even though it is inside the bounding rectangle.
+    assert not outline.intersects(Point(8, 8))
+    # A rectangle is unchanged: its outer face is the bounding rectangle grown by half the wall.
+    rect = _outline(_ground([_space([(0, 0), (6, 0), (6, 5), (0, 5)])]))
+    assert rect.bounds == pytest.approx((-0.115, -0.115, 6.115, 5.115))
+    assert rect.area == pytest.approx(6.23 * 5.23)
+
+
+def test_setback_to_an_edge_is_measured_to_the_nearest_real_wall():
+    from shapely.geometry import LineString
+
+    from app.regulations.v3.validation import _outline
+
+    outline = _outline(L_SHAPE)
+    # An edge close to the notch corner of the bounding box is far from the real building...
+    near_notch = LineString([(9, 9), (11, 7)])
+    assert near_notch.distance(outline) > 3.0
+    # ...while an edge close to a real wall still measures the small true distance, so a genuine intrusion still fails.
+    near_wall = LineString([(10.5, -2), (10.5, 6)])
+    assert near_wall.distance(outline) == pytest.approx(0.385, abs=1e-6)
+
+
+def test_corner_lot_with_two_road_frontages_gets_valid_alternatives_that_pass_the_setbacks():
+    """The recorded failing request: 546.36 m² four-sided corner plot, two FRONT edges, 1 floor, 9 rooms, synthetic rules.
+
+    Before the fix every concept but one was rejected after validation for SETBACK_SIDE / SETBACK_FRONT because the
+    building was measured by its bounding rectangle, so the run ended as INSUFFICIENT_DIVERSITY (HTTP 422).
+    """
+    from pathlib import Path
+
+    from shapely.geometry import LineString, Polygon
+    from shapely.ops import unary_union
+
+    from app.internal.generation_v3 import GenerationRunRequestV3, run_generation_v3
+
+    request = GenerationRunRequestV3.model_validate_json((Path(__file__).parent / "corner_lot_request.json").read_text())
+    document = run_generation_v3(request)
+    v3 = document["v3"]
+    assert v3["status"] == "SUCCESS", (v3["status"], v3.get("reasonCode"), v3.get("rejectedAfterValidation"))
+    assert len(document["alternatives"]) == 3
+    assert v3["rejectedAfterValidation"] == []
+
+    # Independent check, not through the validator: every alternative really keeps its distance from each edge.
+    ring = [(p.x, p.y) for p in request.input.land.boundary.exterior][:4]
+    limits = {"FRONT": 3.0, "SIDE": 1.0, "REAR": 2.0}
+    for alternative in document["alternatives"]:
+        ground = alternative["geometry"]["floors"][0]
+        footprint = unary_union([Polygon([(p["x"], p["y"]) for p in r["polygon"]]) for r in ground["rooms"]])
+        outer_face = footprint.buffer(max(w["thickness"] for w in ground["walls"]) / 2, join_style="mitre")
+        for i, role in enumerate(request.site.edgeRoles):
+            distance = LineString([ring[i], ring[(i + 1) % len(ring)]]).distance(outer_face)
+            assert distance >= limits[role] - 1e-6, (i, role, distance)

@@ -193,16 +193,17 @@ def test_two_storey_l_shape_stacks_the_stair_and_supports_the_upper_floor():
     assert alt["footprint"] == "L_SHAPED" and alt["geometryV3"]["stairs"] and alt["geometryV3"]["stairs"][0]["toLevel"] == 1
 
 
-def test_v3_success_alternatives_have_distinct_footprints_and_requirement_outcomes():
+def test_v3_success_alternatives_are_three_different_arrangements_with_requirement_outcomes():
     doc = run()
     assert doc["outcome"] == "SUCCESS" and doc["v3"]["engine"]["engineVersion"] == "v3"
     alts = doc["v3"]["alternatives"]
-    assert len({a["footprint"] for a in alts}) == 3
+    # Different arrangement and circulation, not merely a different outline.
+    assert [a["strategy"] for a in alts] == ["compact", "balanced", "spacious"]
     for a in alts:
         g = a["geometryV3"]
         assert g["schemaVersion"] == "bm-geometry/3.1" and verify(g) and g["footprint"] == a["footprint"]
         q = a["quality"]
-        assert len(q["criteria"]) == 10 and q["separateFromRegulatoryCompliance"] is True
+        assert len(q["criteria"]) == 12 and q["separateFromRegulatoryCompliance"] is True
         assert all(0.0 <= c["score"] <= 1.0 and c["explanation"] for c in q["criteria"])
 
 

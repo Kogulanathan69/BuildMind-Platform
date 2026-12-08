@@ -1,0 +1,555 @@
+{
+ "schemaVersion": "captain-generation-run/3",
+ "input": {
+  "schemaVersion": "m6-generation-input/0.1-draft",
+  "projectId": "00000000-0000-4000-8000-000000000001",
+  "landRevisionId": "00000000-0000-4000-8000-000000000002",
+  "requirementsRevisionId": "00000000-0000-4000-8000-000000000003",
+  "land": {
+   "schemaVersion": "metric-land/0.1-draft",
+   "coordinateSystem": {
+    "type": "localCartesian",
+    "unit": "m",
+    "origin": {
+     "x": 0,
+     "y": 0
+    },
+    "xDirection": "right",
+    "yDirection": "up"
+   },
+   "boundary": {
+    "exterior": [
+     {
+      "x": 5.8038,
+      "y": 26.9711
+     },
+     {
+      "x": 0,
+      "y": 7.0101
+     },
+     {
+      "x": 24.1388,
+      "y": 0
+     },
+     {
+      "x": 31.8213,
+      "y": 19.7976
+     },
+     {
+      "x": 5.8038,
+      "y": 26.9711
+     }
+    ],
+    "holes": []
+   }
+  },
+  "floorCount": 1,
+  "roomProgram": {
+   "level": 0,
+   "catalogueVersion": "residential-v2",
+   "rooms": [
+    {
+     "slotId": "e8b5cecd-519d-8361-8835-efbaf922be9b",
+     "roomType": "bathroom",
+     "dimensions": {
+      "minWidthM": 2,
+      "minDepthM": 2,
+      "maxWidthM": null,
+      "maxDepthM": null
+     },
+     "floorLevel": 0
+    },
+    {
+     "slotId": "5399c295-8bfa-8d9e-9372-e30978ce8244",
+     "roomType": "bathroom",
+     "dimensions": {
+      "minWidthM": 2,
+      "minDepthM": 2,
+      "maxWidthM": null,
+      "maxDepthM": null
+     },
+     "floorLevel": 0
+    },
+    {
+     "slotId": "1ce6627a-aa2f-8ac9-81f9-d8504e235fcf",
+     "roomType": "bathroom",
+     "dimensions": {
+      "minWidthM": 2,
+      "minDepthM": 2,
+      "maxWidthM": null,
+      "maxDepthM": null
+     },
+     "floorLevel": 0
+    },
+    {
+     "slotId": "2a941bcc-bc20-8e9d-b97c-8c6f5138ab78",
+     "roomType": "bedroom",
+     "dimensions": {
+      "minWidthM": 3,
+      "minDepthM": 3,
+      "maxWidthM": null,
+      "maxDepthM": null
+     },
+     "floorLevel": 0
+    },
+    {
+     "slotId": "d88fabc4-4939-8df6-b2d6-1934160a32aa",
+     "roomType": "bedroom",
+     "dimensions": {
+      "minWidthM": 3,
+      "minDepthM": 3,
+      "maxWidthM": null,
+      "maxDepthM": null
+     },
+     "floorLevel": 0
+    },
+    {
+     "slotId": "4b01fdd7-7b7a-8b10-a3dd-12e80bb6ab94",
+     "roomType": "bedroom",
+     "dimensions": {
+      "minWidthM": 3,
+      "minDepthM": 3,
+      "maxWidthM": null,
+      "maxDepthM": null
+     },
+     "floorLevel": 0
+    },
+    {
+     "slotId": "631922fa-b271-8bef-bce2-62a19224602a",
+     "roomType": "diningRoom",
+     "dimensions": {
+      "minWidthM": 3,
+      "minDepthM": 2.8,
+      "maxWidthM": null,
+      "maxDepthM": null
+     },
+     "floorLevel": 0
+    },
+    {
+     "slotId": "6daff309-e218-8832-9e57-eb6ac3549700",
+     "roomType": "kitchen",
+     "dimensions": {
+      "minWidthM": 2.5,
+      "minDepthM": 2.5,
+      "maxWidthM": null,
+      "maxDepthM": null
+     },
+     "floorLevel": 0
+    },
+    {
+     "slotId": "13f91e66-68de-81a1-91ce-7df1f62ef09d",
+     "roomType": "livingRoom",
+     "dimensions": {
+      "minWidthM": 4,
+      "minDepthM": 3,
+      "maxWidthM": null,
+      "maxDepthM": null
+     },
+     "floorLevel": 0
+    }
+   ]
+  },
+  "adjacencyPreferences": [],
+  "regulatoryEvidence": {
+   "status": "REVIEWED",
+   "ruleSetVersion": "synthetic-captain-v1",
+   "constraints": [
+    {
+     "ruleId": "synthetic-setback-edge-0",
+     "type": "setback",
+     "source": {
+      "sourceVersion": "synthetic-generation-policy-v2",
+      "sourceLocator": "captain-synthetic-fixture/edge/0",
+      "jurisdiction": "Synthetic fixture only - not a real jurisdiction"
+     },
+     "parcelEdgeIndex": 0,
+     "distanceM": 1,
+     "applicability": {
+      "status": "APPLICABLE",
+      "basis": "Synthetic development fixture"
+     },
+     "reviewedBy": "00000000-0000-4000-8000-00000000c0de",
+     "reviewReference": "synthetic-fixture-not-reviewed"
+    },
+    {
+     "ruleId": "synthetic-setback-edge-1",
+     "type": "setback",
+     "source": {
+      "sourceVersion": "synthetic-generation-policy-v2",
+      "sourceLocator": "captain-synthetic-fixture/edge/1",
+      "jurisdiction": "Synthetic fixture only - not a real jurisdiction"
+     },
+     "parcelEdgeIndex": 1,
+     "distanceM": 1,
+     "applicability": {
+      "status": "APPLICABLE",
+      "basis": "Synthetic development fixture"
+     },
+     "reviewedBy": "00000000-0000-4000-8000-00000000c0de",
+     "reviewReference": "synthetic-fixture-not-reviewed"
+    },
+    {
+     "ruleId": "synthetic-setback-edge-2",
+     "type": "setback",
+     "source": {
+      "sourceVersion": "synthetic-generation-policy-v2",
+      "sourceLocator": "captain-synthetic-fixture/edge/2",
+      "jurisdiction": "Synthetic fixture only - not a real jurisdiction"
+     },
+     "parcelEdgeIndex": 2,
+     "distanceM": 1,
+     "applicability": {
+      "status": "APPLICABLE",
+      "basis": "Synthetic development fixture"
+     },
+     "reviewedBy": "00000000-0000-4000-8000-00000000c0de",
+     "reviewReference": "synthetic-fixture-not-reviewed"
+    },
+    {
+     "ruleId": "synthetic-setback-edge-3",
+     "type": "setback",
+     "source": {
+      "sourceVersion": "synthetic-generation-policy-v2",
+      "sourceLocator": "captain-synthetic-fixture/edge/3",
+      "jurisdiction": "Synthetic fixture only - not a real jurisdiction"
+     },
+     "parcelEdgeIndex": 3,
+     "distanceM": 1,
+     "applicability": {
+      "status": "APPLICABLE",
+      "basis": "Synthetic development fixture"
+     },
+     "reviewedBy": "00000000-0000-4000-8000-00000000c0de",
+     "reviewReference": "synthetic-fixture-not-reviewed"
+    }
+   ],
+   "gaps": []
+  },
+  "seed": 837267
+ },
+ "site": {
+  "northBearingDeg": 0,
+  "boundaryProvenance": "USER_ESTIMATED",
+  "edgeRoles": [
+   "FRONT",
+   "FRONT",
+   "SIDE",
+   "SIDE"
+  ],
+  "roadCentrelines": [],
+  "exclusions": []
+ },
+ "regulation": {
+  "jurisdictionId": "SYNTH-AUTHORITY-1",
+  "onDate": "2026-12-07",
+  "zone": null,
+  "buildingUse": "RESIDENTIAL",
+  "buildingType": null,
+  "roadClass": null,
+  "rules": [
+   {
+    "schemaVersion": "bm-rule/3.0",
+    "ruleId": "SYN-BUILDING_HEIGHT_MAX",
+    "version": 1,
+    "category": "BUILDING_HEIGHT_MAX",
+    "operator": "<=",
+    "value": 10,
+    "unit": "m",
+    "applicability": {
+     "jurisdictionIds": [
+      "SYNTH-AUTHORITY-1"
+     ],
+     "zones": null,
+     "buildingUses": null,
+     "buildingTypes": null,
+     "roadClasses": null,
+     "roomTypes": null,
+     "minFloors": null,
+     "maxFloors": null,
+     "minPlotAreaM2": null,
+     "maxPlotAreaM2": null
+    },
+    "exceptions": [],
+    "source": {
+     "documentId": "SYNTHETIC-FIXTURE",
+     "documentVersion": "test",
+     "issuingAuthority": "Synthetic test authority (not real)",
+     "pdfPage": 1,
+     "clause": "T.1",
+     "originalText": "Synthetic test clause. Not a real regulation."
+    },
+    "effectiveFrom": "2020-01-01",
+    "effectiveTo": null,
+    "review": {
+     "status": "APPROVED",
+     "reviewerId": "synthetic-reviewer",
+     "reviewedOn": "2026-01-01",
+     "evidenceNote": "Synthetic fixture for automated tests."
+    },
+    "synthetic": true,
+    "publication": "PUBLISHED"
+   },
+   {
+    "schemaVersion": "bm-rule/3.0",
+    "ruleId": "SYN-FLOOR_AREA_RATIO_MAX",
+    "version": 1,
+    "category": "FLOOR_AREA_RATIO_MAX",
+    "operator": "<=",
+    "value": 1.5,
+    "unit": "ratio",
+    "applicability": {
+     "jurisdictionIds": [
+      "SYNTH-AUTHORITY-1"
+     ],
+     "zones": null,
+     "buildingUses": null,
+     "buildingTypes": null,
+     "roadClasses": null,
+     "roomTypes": null,
+     "minFloors": null,
+     "maxFloors": null,
+     "minPlotAreaM2": null,
+     "maxPlotAreaM2": null
+    },
+    "exceptions": [],
+    "source": {
+     "documentId": "SYNTHETIC-FIXTURE",
+     "documentVersion": "test",
+     "issuingAuthority": "Synthetic test authority (not real)",
+     "pdfPage": 1,
+     "clause": "T.1",
+     "originalText": "Synthetic test clause. Not a real regulation."
+    },
+    "effectiveFrom": "2020-01-01",
+    "effectiveTo": null,
+    "review": {
+     "status": "APPROVED",
+     "reviewerId": "synthetic-reviewer",
+     "reviewedOn": "2026-01-01",
+     "evidenceNote": "Synthetic fixture for automated tests."
+    },
+    "synthetic": true,
+    "publication": "PUBLISHED"
+   },
+   {
+    "schemaVersion": "bm-rule/3.0",
+    "ruleId": "SYN-FLOOR_COUNT_MAX",
+    "version": 1,
+    "category": "FLOOR_COUNT_MAX",
+    "operator": "<=",
+    "value": 3,
+    "unit": "count",
+    "applicability": {
+     "jurisdictionIds": [
+      "SYNTH-AUTHORITY-1"
+     ],
+     "zones": null,
+     "buildingUses": null,
+     "buildingTypes": null,
+     "roadClasses": null,
+     "roomTypes": null,
+     "minFloors": null,
+     "maxFloors": null,
+     "minPlotAreaM2": null,
+     "maxPlotAreaM2": null
+    },
+    "exceptions": [],
+    "source": {
+     "documentId": "SYNTHETIC-FIXTURE",
+     "documentVersion": "test",
+     "issuingAuthority": "Synthetic test authority (not real)",
+     "pdfPage": 1,
+     "clause": "T.1",
+     "originalText": "Synthetic test clause. Not a real regulation."
+    },
+    "effectiveFrom": "2020-01-01",
+    "effectiveTo": null,
+    "review": {
+     "status": "APPROVED",
+     "reviewerId": "synthetic-reviewer",
+     "reviewedOn": "2026-01-01",
+     "evidenceNote": "Synthetic fixture for automated tests."
+    },
+    "synthetic": true,
+    "publication": "PUBLISHED"
+   },
+   {
+    "schemaVersion": "bm-rule/3.0",
+    "ruleId": "SYN-PLOT_COVERAGE_MAX",
+    "version": 1,
+    "category": "PLOT_COVERAGE_MAX",
+    "operator": "<=",
+    "value": 60,
+    "unit": "percent",
+    "applicability": {
+     "jurisdictionIds": [
+      "SYNTH-AUTHORITY-1"
+     ],
+     "zones": null,
+     "buildingUses": null,
+     "buildingTypes": null,
+     "roadClasses": null,
+     "roomTypes": null,
+     "minFloors": null,
+     "maxFloors": null,
+     "minPlotAreaM2": null,
+     "maxPlotAreaM2": null
+    },
+    "exceptions": [],
+    "source": {
+     "documentId": "SYNTHETIC-FIXTURE",
+     "documentVersion": "test",
+     "issuingAuthority": "Synthetic test authority (not real)",
+     "pdfPage": 1,
+     "clause": "T.1",
+     "originalText": "Synthetic test clause. Not a real regulation."
+    },
+    "effectiveFrom": "2020-01-01",
+    "effectiveTo": null,
+    "review": {
+     "status": "APPROVED",
+     "reviewerId": "synthetic-reviewer",
+     "reviewedOn": "2026-01-01",
+     "evidenceNote": "Synthetic fixture for automated tests."
+    },
+    "synthetic": true,
+    "publication": "PUBLISHED"
+   },
+   {
+    "schemaVersion": "bm-rule/3.0",
+    "ruleId": "SYN-SETBACK_FRONT",
+    "version": 1,
+    "category": "SETBACK_FRONT",
+    "operator": ">=",
+    "value": 3,
+    "unit": "m",
+    "applicability": {
+     "jurisdictionIds": [
+      "SYNTH-AUTHORITY-1"
+     ],
+     "zones": null,
+     "buildingUses": null,
+     "buildingTypes": null,
+     "roadClasses": null,
+     "roomTypes": null,
+     "minFloors": null,
+     "maxFloors": null,
+     "minPlotAreaM2": null,
+     "maxPlotAreaM2": null
+    },
+    "exceptions": [],
+    "source": {
+     "documentId": "SYNTHETIC-FIXTURE",
+     "documentVersion": "test",
+     "issuingAuthority": "Synthetic test authority (not real)",
+     "pdfPage": 1,
+     "clause": "T.1",
+     "originalText": "Synthetic test clause. Not a real regulation."
+    },
+    "effectiveFrom": "2020-01-01",
+    "effectiveTo": null,
+    "review": {
+     "status": "APPROVED",
+     "reviewerId": "synthetic-reviewer",
+     "reviewedOn": "2026-01-01",
+     "evidenceNote": "Synthetic fixture for automated tests."
+    },
+    "synthetic": true,
+    "publication": "PUBLISHED"
+   },
+   {
+    "schemaVersion": "bm-rule/3.0",
+    "ruleId": "SYN-SETBACK_REAR",
+    "version": 1,
+    "category": "SETBACK_REAR",
+    "operator": ">=",
+    "value": 2,
+    "unit": "m",
+    "applicability": {
+     "jurisdictionIds": [
+      "SYNTH-AUTHORITY-1"
+     ],
+     "zones": null,
+     "buildingUses": null,
+     "buildingTypes": null,
+     "roadClasses": null,
+     "roomTypes": null,
+     "minFloors": null,
+     "maxFloors": null,
+     "minPlotAreaM2": null,
+     "maxPlotAreaM2": null
+    },
+    "exceptions": [],
+    "source": {
+     "documentId": "SYNTHETIC-FIXTURE",
+     "documentVersion": "test",
+     "issuingAuthority": "Synthetic test authority (not real)",
+     "pdfPage": 1,
+     "clause": "T.1",
+     "originalText": "Synthetic test clause. Not a real regulation."
+    },
+    "effectiveFrom": "2020-01-01",
+    "effectiveTo": null,
+    "review": {
+     "status": "APPROVED",
+     "reviewerId": "synthetic-reviewer",
+     "reviewedOn": "2026-01-01",
+     "evidenceNote": "Synthetic fixture for automated tests."
+    },
+    "synthetic": true,
+    "publication": "PUBLISHED"
+   },
+   {
+    "schemaVersion": "bm-rule/3.0",
+    "ruleId": "SYN-SETBACK_SIDE",
+    "version": 1,
+    "category": "SETBACK_SIDE",
+    "operator": ">=",
+    "value": 1,
+    "unit": "m",
+    "applicability": {
+     "jurisdictionIds": [
+      "SYNTH-AUTHORITY-1"
+     ],
+     "zones": null,
+     "buildingUses": null,
+     "buildingTypes": null,
+     "roadClasses": null,
+     "roomTypes": null,
+     "minFloors": null,
+     "maxFloors": null,
+     "minPlotAreaM2": null,
+     "maxPlotAreaM2": null
+    },
+    "exceptions": [],
+    "source": {
+     "documentId": "SYNTHETIC-FIXTURE",
+     "documentVersion": "test",
+     "issuingAuthority": "Synthetic test authority (not real)",
+     "pdfPage": 1,
+     "clause": "T.1",
+     "originalText": "Synthetic test clause. Not a real regulation."
+    },
+    "effectiveFrom": "2020-01-01",
+    "effectiveTo": null,
+    "review": {
+     "status": "APPROVED",
+     "reviewerId": "synthetic-reviewer",
+     "reviewedOn": "2026-01-01",
+     "evidenceNote": "Synthetic fixture for automated tests."
+    },
+    "synthetic": true,
+    "publication": "PUBLISHED"
+   }
+  ],
+  "realRuleActivationAuthorised": false
+ },
+ "design": {
+  "floorToFloorM": null,
+  "plinthM": null,
+  "parapetM": null
+ },
+ "requirements": null,
+ "correlationId": "corner-lot-regression",
+ "timeLimitSeconds": null
+}

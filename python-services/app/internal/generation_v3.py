@@ -671,17 +671,11 @@ def _furniture_adjusted(quality: dict, furniture: dict) -> dict:
 
 
 def select_v3(accepted, preferred: tuple[str, ...]):
-    """Up to three concepts: preferred footprints first, then by V3 quality; distinct footprints before repeats."""
+    """Up to three concepts: the preferred footprint first, then compact / balanced / spacious, then by quality."""
+    from app.architecture.engine import choose_three
+
     ranked = sorted(accepted, key=lambda ce: (ce[0].footprint not in preferred, -ce[1]["quality"]["total"], ce[0].strategy))
-    chosen, seen = [], set()
-    for ce in ranked:
-        if ce[0].footprint not in seen and len(chosen) < 3:
-            chosen.append(ce)
-            seen.add(ce[0].footprint)
-    for ce in ranked:
-        if ce not in chosen and len(chosen) < 3:
-            chosen.append(ce)
-    return sorted(chosen, key=lambda ce: ranked.index(ce))
+    return choose_three(ranked, preferred, lambda ce: (ce[0].strategy, ce[0].footprint, ce[1]["quality"]["total"]))
 
 
 def _apply_role_names(concepts, req) -> None:

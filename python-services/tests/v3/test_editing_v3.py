@@ -29,7 +29,10 @@ def E(geo, ops, base=None, **kw):
 def corridor_wall(g, towards_bedrooms=True):
     f = g["floors"][0]
     names = {s["id"]: s for s in f["spaces"]}
-    for w in f["walls"]:
+    hall = next(s for s in f["spaces"] if s["type"] == "hallway")["polygon"]
+    xs, ys = [p["x"] for p in hall], [p["y"] for p in hall]
+    axis = "x" if max(ys) - min(ys) > max(xs) - min(xs) else "y"  # a side wall of the corridor, not an end
+    for w in (w for w in f["walls"] if w["start"][axis] == w["end"][axis]):
         owners = [names[s["id"]]["type"] for s in f["spaces"] if w["id"] in s["wallIds"]]
         if "hallway" in owners and ("bedroom" in owners) == towards_bedrooms and w["kind"] == "INTERIOR":
             return w

@@ -73,6 +73,7 @@ class FloorLayout:
     courtyards: tuple[Rect, ...] = ()  # declared open voids enclosed or embraced by the building (not floor area)
     ensuites: tuple[tuple[str, str], ...] = ()  # (bathroom key, bedroom key): door from the bedroom only
     footprint: str = "RECTANGULAR"  # RECTANGULAR | L_SHAPED | COURTYARD | U_SHAPED | LINEAR (classification)
+    access: str = "corridor"  # corridor: every room off the corridor; zoned: off the hall or the living hub
 
 
 class PlanningError(Exception):

@@ -17,7 +17,8 @@ MM = 72 / 25.4
 
 @pytest.fixture(scope="module")
 def docs():
-    single = run()
+    # An L-shaped plan is offered when the customer asks for that style.
+    single = run(requirements={"schemaVersion": "bm-requirements/3.0", "storeys": 1, "style": "L_SHAPED"})
     two = run(prog=TWO_STOREY, floors=2, parcel=[(0, 0), (20, 0), (20, 30), (0, 30)])
     assert single["outcome"] == two["outcome"] == "SUCCESS"
     return {"L": next(a["geometryV3"] for a in single["v3"]["alternatives"] if a["footprint"] == "L_SHAPED"),

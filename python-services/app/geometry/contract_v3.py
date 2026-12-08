@@ -343,6 +343,19 @@ def _swing_target(wall_rooms: list[dict]) -> dict:
     return max(wall_rooms, key=lambda r: (Polygon([(p["x"], p["y"]) for p in r["polygon"]]).area, r["id"]))
 
 
+def _approach(square, wall: dict, depth: float = 0.6):
+    """The passage-deep strip of a door square that lies against its wall."""
+    from app.architecture.planner import Rect
+
+    if abs(wall["start"]["y"] - wall["end"]["y"]) < 1e-9:
+        y = wall["start"]["y"]
+        low, high = (y, y + depth) if square.y0 >= y - 1e-6 else (y - depth, y)
+        return Rect(square.x0, low, square.x1, high)
+    x = wall["start"]["x"]
+    left, right = (x, x + depth) if square.x0 >= x - 1e-6 else (x - depth, x)
+    return Rect(left, square.y0, right, square.y1)
+
+
 def _swing_square(wall: dict, offset: float, width: float, room_rect) -> tuple[float, float, float, float]:
     (sx, sy), (ex, ey) = (wall["start"]["x"], wall["start"]["y"]), (wall["end"]["x"], wall["end"]["y"])
     lo, hi = axis_interval((sx, sy), (ex, ey), offset, width)  # offset runs from wall.start, whichever end is lower
@@ -469,9 +482,12 @@ def upgrade_v01(
             for o in floor["openings"]:
                 if o["type"] != "door" or o["wallId"] not in room["wallIds"]:
                     continue
+                square = Rect(*_swing_square(walls[o["wallId"]], o["offset"], o["width"], rect))
                 if _swing_target(owners.get(o["wallId"], [room]))["id"] != room["id"]:
-                    continue
-                blocked.append(Rect(*_swing_square(walls[o["wallId"]], o["offset"], o["width"], rect)))
+                    if furniture_set != "v3":
+                        continue
+                    square = _approach(square, walls[o["wallId"]])  # the door swings away; keep the way in clear
+                blocked.append(square)
             if furniture_set == "v3":
                 from app.geometry.furniture_v3 import furnish_v3
 

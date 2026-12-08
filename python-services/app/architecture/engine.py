@@ -18,8 +18,9 @@ from app.architecture.planner import STRATEGIES, FloorLayout, PlanningError, Rec
 from app.architecture.program import SIZING_LEVELS, DesignDefaults, build_programme, scaled
 from app.architecture.walls import build_walls, check_wall_network
 from app.architecture.wings import FOOTPRINT_OF, WING_STRATEGIES, plan_wings
+from app.architecture.zoned import ZONED_STRATEGIES, plan_zoned
 
-ALL_STRATEGIES = STRATEGIES + WING_STRATEGIES
+ALL_STRATEGIES = ZONED_STRATEGIES + STRATEGIES + WING_STRATEGIES
 
 ENGINE_VERSION = "bm-architectural-engine/2"
 ROOM_LABELS = {
@@ -65,10 +66,13 @@ class EnginePreferences:
     economy: bool = False  # budget preference: smallest sizing that satisfies the programme
 
 
-def _plan(strategy: str, floors, defaults: DesignDefaults, ensuites: dict[str, str]):
+def _plan(strategy: str, floors, defaults: DesignDefaults, ensuites: dict[str, str], region=None) -> list:
+    """Candidate layouts for one strategy, best first. The corridor strategies have exactly one."""
+    if strategy in ZONED_STRATEGIES:
+        return plan_zoned(strategy, floors, defaults, ensuites, region)
     if strategy in WING_STRATEGIES:
-        return plan_wings(strategy, floors, defaults, ensuites)
-    return plan_floors(strategy, floors, defaults, ensuites)
+        return [plan_wings(strategy, floors, defaults, ensuites)]
+    return [plan_floors(strategy, floors, defaults, ensuites)]
 
 
 def _gross(layouts, exterior_wall: float) -> float:
@@ -181,15 +185,26 @@ def _choose_sizing(strategy, programme, buildable, defaults, ensuites, prefs: En
     """Largest sizing that fits (V2). With a target area or economy budget, the fitting sizing closest to the
     target (economy: the smallest) is chosen instead. Returns (layouts, placement, sizing) or raises."""
     options = []
+    minx, miny, maxx, maxy = buildable.bounds
+    region = (maxx - minx, maxy - miny)
+    failure = None
+    layouts = None
     for sizing in SIZING_LEVELS:
-        layouts = _plan(strategy, scaled(programme, sizing).floors, defaults, ensuites)
-        ground = next(l for l in layouts if l.level == 0)
-        placement = fit_envelope(buildable, ground, defaults.exteriorWallM)
-        if placement is None:
+        try:
+            candidates = _plan(strategy, scaled(programme, sizing).floors, defaults, ensuites, region)
+        except PlanningError as error:
+            failure = error
             continue
-        options.append((layouts, placement, sizing))
-        if prefs.targetGrossM2 is None and not prefs.economy:
+        for layouts in candidates:
+            ground = next(l for l in layouts if l.level == 0)
+            placement = fit_envelope(buildable, ground, defaults.exteriorWallM)
+            if placement is not None:
+                options.append((layouts, placement, sizing))
+                break
+        if options and prefs.targetGrossM2 is None and not prefs.economy:
             break
+    if layouts is None:
+        raise failure
     if not options:
         return layouts, None, SIZING_LEVELS[-1]
     if prefs.economy:
@@ -197,6 +212,25 @@ def _choose_sizing(strategy, programme, buildable, defaults, ensuites, prefs: En
     if prefs.targetGrossM2 is not None:
         return min(options, key=lambda o: (abs(_gross(o[0], defaults.exteriorWallM) - prefs.targetGrossM2), -o[2]))
     return options[0]
+
+
+def choose_three(ranked: list, preferred: tuple[str, ...], facts) -> list:
+    """Offer three: the customer's preferred footprint first, then the zoned layouts (compact, balanced,
+    spacious), then the best remaining ones, a different footprint before a second of the same kind."""
+    wanted = [c for c in ranked if facts(c)[1] in preferred][:1 if len(preferred) else 0]
+    zoned = sorted((c for c in ranked if facts(c)[0] in ZONED_STRATEGIES and c not in wanted),
+                   key=lambda c: ZONED_STRATEGIES.index(facts(c)[0]))
+    kept = (wanted + zoned)[:3]
+    seen = {facts(c)[1] for c in kept}
+    rest = sorted((c for c in ranked if c not in kept), key=lambda c: -facts(c)[2])
+    for concept in rest:
+        if len(kept) < 3 and facts(concept)[1] not in seen:
+            kept.append(concept)
+            seen.add(facts(concept)[1])
+    for concept in rest:
+        if len(kept) < 3 and concept not in kept:
+            kept.append(concept)
+    return kept
 
 
 def generate_concepts(*, slots, buildable, defaults: DesignDefaults = DesignDefaults(),
@@ -224,7 +258,7 @@ def generate_concepts(*, slots, buildable, defaults: DesignDefaults = DesignDefa
             rejected[strategy] = "BUILDABLE_AREA_INSUFFICIENT"
             if len(programme.floors) > 1:  # does the ground floor fit on its own? then the upper floors are the problem
                 try:
-                    ground_only = _plan(strategy, {0: scaled(programme, 0.0).floors[0]}, defaults, ensuites)[0]
+                    ground_only = _plan(strategy, {0: scaled(programme, 0.0).floors[0]}, defaults, ensuites)[0][0]
                     if fit_envelope(buildable, ground_only, defaults.exteriorWallM) is not None:
                         rejected[strategy] = "UPPER_FLOOR_LAYOUT_UNSATISFIABLE"
                 except PlanningError:
@@ -274,14 +308,8 @@ def generate_concepts(*, slots, buildable, defaults: DesignDefaults = DesignDefa
     if preferences.strategies == STRATEGIES:  # V2: unchanged selection
         kept = distinct[:3]
     else:
-        seen: set[str] = set()
-        for concept in distinct:
-            if concept.footprint not in seen and len(kept) < 3:
-                kept.append(concept)
-                seen.add(concept.footprint)
-        for concept in distinct:
-            if concept not in kept and len(kept) < 3:
-                kept.append(concept)
+        kept = choose_three(distinct, preferences.preferredFootprints,
+                            lambda c: (c.strategy, c.footprint, c.quality.total))
     ranked = kept + [c for c in distinct if c not in kept]
     failure = None
     if len(kept) < 3:

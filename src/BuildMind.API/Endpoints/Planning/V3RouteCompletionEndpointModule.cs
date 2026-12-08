@@ -11,6 +11,7 @@ using BuildMind.Application.Features.Planning;
 using BuildMind.Application.Features.Projects.Services;
 using BuildMind.Application.Features.Survey.Services;
 using BuildMind.Infrastructure.CaptainIntegration;
+using BuildMind.Infrastructure.CaptainIntegration.Assistant;
 using P = BuildMind.API.Endpoints.Planning.PlanningEndpointModule;
 
 namespace BuildMind.API.Endpoints.Planning;
@@ -104,6 +105,8 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
         project.MapPost("/plans/manual", CreateManualPlanAsync).WithName("CreateManualPlan").Accepts<CreateManualPlanHttpRequest>("application/json").Produces(201);
         project.MapPost("/plans/{planId}/edits/validate", ValidateEditAsync).WithName("ValidatePlanEdit").Accepts<PlanEditRequestDto>("application/json").Produces(200);
         project.MapPost("/plans/{planId}/ai-edit/proposals", AiProposalAsync).WithName("ProposeAiPlanEdit").RequireExpensiveOperationLimit().Accepts<AiProposalHttpRequest>("application/json").Produces(201);
+        apiV1.MapGet("/assistant/status", AssistantStatusAsync).WithName("AssistantStatus").RequireAuthorization().Produces(200);
+        project.MapPost("/plans/{planId}/assistant/turn", AssistantTurnAsync).WithName("AssistantTurn").RequireExpensiveOperationLimit().Accepts<AssistantTurnHttpRequest>("application/json").Produces(200);
         project.MapPost("/plans/{planId}/versions", SaveVersionAsync).WithName("SavePlanVersion").Accepts<SaveVersionHttpRequest>("application/json").Produces(201);
         project.MapPost("/plans/{planId}/confirm", PlanLifecycleEndpointModule.ConfirmAsync).WithName("ConfirmPlanV3").Accepts<ConfirmPlanHttpRequest>("application/json").Produces(201);
         project.MapGet("/reports", ListReportsAsync).WithName("ListReports");
@@ -342,6 +345,11 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
             return P.Invalid("request");
         var result = await orchestration.PreviewAsync(new AiEditPreviewCommand(project, plan, baseRevision, request.Instruction,
             context.TraceIdentifier), actor, token);
+        return MapAiResult(result, source, rejection);
+    }
+
+    private static IResult MapAiResult(AiEditOrchestrationResult result, string source, AiProposalRejectionContext rejection, string? explanation = null)
+    {
         return result.Status switch
         {
             AiEditOrchestrationStatus.ProposalUnavailable => Problem(503, source == "NONE" ? "AI_PROVIDER_NOT_CONFIGURED" : "AI_PROVIDER_UNAVAILABLE"),
@@ -361,18 +369,111 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
             }, statusCode: 201),
             // The Captain port's specific reason (recorded in the request scope); M3 reports every rejection generically.
             AiEditOrchestrationStatus.ProposalRejected when rejection.Code == "STALE_BASE_REVISION" => Problem(409, "STALE_BASE_REVISION"),
-            AiEditOrchestrationStatus.ProposalRejected => Problem(422, rejection.Code ?? result.Diagnostic?.Code ?? "INSTRUCTION_NOT_SUPPORTED"),
+            AiEditOrchestrationStatus.ProposalRejected => ReasonedProblem(rejection.Code ?? result.Diagnostic?.Code ?? "INSTRUCTION_NOT_SUPPORTED",
+                rejection.Reasons, null, source, explanation),
             // The proposal was turned into a command but the server rejected the resulting geometry: report what was
             // proposed (type/target/bounded payload) so the caller can explain it; nothing was stored.
-            _ when rejection.Proposed is { } proposed => Results.Problem(statusCode: 422,
-                type: ProblemDetailsDefaults.GetTypeForCode(result.Diagnostic?.Code ?? PlanEditorErrorCodes.InvalidEditCommand),
-                extensions: new Dictionary<string, object?>
-                {
-                    [ProblemDetailsDefaults.CodeExtension] = result.Diagnostic?.Code ?? PlanEditorErrorCodes.InvalidEditCommand,
-                    ["proposedCommand"] = proposed, ["proposalSource"] = source,
-                }),
+            // The planner's own reason (for example OPENING_NO_LONGER_FITS_WALL) replaces the generic dependency code.
+            _ when rejection.Proposed is { } proposed => ReasonedProblem(
+                ReasonFilter.Safe((result.EditDiagnostics ?? []).Select(d => (d.Code, d.Message))) is { Count: > 0 } planner
+                    ? planner[0].Code : result.Diagnostic?.Code ?? PlanEditorErrorCodes.InvalidEditCommand,
+                ReasonFilter.Safe((result.EditDiagnostics ?? []).Select(d => (d.Code, d.Message))), proposed, source, explanation),
             _ => Problem(422, result.Diagnostic?.Code ?? PlanEditorErrorCodes.InvalidEditCommand),
         };
+    }
+
+    /// <summary>
+    /// One turn of the conversational Design Assistant. The language model only interprets the message; a proposal still goes through
+    /// the existing orchestration (rule engine, geometry validation, stored UNAPPLIED candidate). Provider trouble answers with
+    /// kind "fallback" so the client can say so and use the rule-based parser.
+    /// </summary>
+    private static async Task<IResult> AssistantTurnAsync(string projectId, string planId, HttpContext context, ICurrentUser user,
+        AssistantTurnService assistant, AiEditOrchestrationService orchestration, AiProposalRejectionContext rejection, CancellationToken token)
+    {
+        NoStore(context);
+        if (!P.TryId(projectId, out var project) || !P.TryId(planId, out var plan)) return P.Invalid("id");
+        if (user.UserId is not { } actor) return Problem(401, "UNAUTHENTICATED");
+        var body = await P.ReadAsync<AssistantTurnHttpRequest>(context, token);
+        if (body.Failure is not null) return body.Failure;
+        var request = body.Value!;
+        var history = (request.History ?? []).Where(h => h?.Text is not null && (h.Role == "user" || h.Role == "assistant")).TakeLast(12)
+            .Select(h => new AssistantTurnMessage(h.Role!, h.Text!)).ToArray();
+        var turnRequest = new AssistantTurnRequest(request.ExpectedBaseRevisionId, request.Message, request.SelectedRoomId, history, request.CandidateId, request.Language, request.ReadOnly);
+        var turn = await assistant.TurnAsync(project, plan, actor,
+            turnRequest, token);
+        switch (turn.Kind)
+        {
+            case AssistantTurnKind.Invalid: return P.Invalid("request");
+            case AssistantTurnKind.NotFound: return Problem(404, "NOT_FOUND");
+            case AssistantTurnKind.Stale: return Problem(409, "STALE_BASE_REVISION");
+            case AssistantTurnKind.Fallback:
+                return Results.Json(new
+                {
+                    kind = "fallback", mode = "rule-based", reason = turn.FallbackReason,
+                    notice = "The AI language service is not available, so the local rule-based parser is being used.",
+                });
+        }
+
+        var outcome = turn.Outcome!;
+        var source = "LLM:" + turn.Model;
+        if (turn.Kind == AssistantTurnKind.Reply)
+            return Results.Json(new
+            {
+                kind = "reply", intent = outcome.Kind.ToString().ToLowerInvariant(), reply = outcome.Reply,
+                options = outcome.Options.Select(o => new { label = o.Label, send = o.Send }), mode = "llm", model = turn.Model, tokens = turn.Tokens,
+            });
+
+        var result = await orchestration.PreviewAsync(new AiEditPreviewCommand(project, plan, request.ExpectedBaseRevisionId!.Value,
+            outcome.Instruction!, context.TraceIdentifier), actor, token);
+        if (result.Status != AiEditOrchestrationStatus.CandidateCreated)
+        {
+            // The planner is the authority: its refusal is reported as it is, and the model only explains it in the customer's language.
+            string? explanation = null;
+            if (RefusalOf(result, rejection) is { } refusal)
+                explanation = await assistant.ExplainRefusalAsync(project, plan, actor, turnRequest, refusal.Code, refusal.Reasons, token);
+            return MapAiResult(result, source, rejection, explanation);
+        }
+        return Results.Json(new
+        {
+            kind = "proposal", reply = outcome.Reply, roomName = outcome.RoomName, candidate = result.Candidate, proposalSource = source,
+            applied = false, proposedCommand = rejection.Proposed, canonicalInstruction = outcome.Instruction, mode = "llm", model = turn.Model,
+            tokens = turn.Tokens,
+            notice = "Understood by a language model; the change itself was produced and checked by the BuildMind planner. Review, then apply or reject it.",
+        }, statusCode: 201);
+    }
+
+    private static (string Code, IReadOnlyList<(string Code, string Message)> Reasons)? RefusalOf(AiEditOrchestrationResult result,
+        AiProposalRejectionContext rejection)
+    {
+        if (result.Status == AiEditOrchestrationStatus.ProposalRejected && rejection.Code != "STALE_BASE_REVISION")
+            return (rejection.Code ?? result.Diagnostic?.Code ?? "INSTRUCTION_NOT_SUPPORTED", rejection.Reasons);
+        if (rejection.Proposed is not null && result.Status is not (AiEditOrchestrationStatus.ProposalUnavailable or AiEditOrchestrationStatus.Unauthorized
+            or AiEditOrchestrationStatus.RevisionNotFound or AiEditOrchestrationStatus.StaleBaseRevision or AiEditOrchestrationStatus.StaleInputs
+            or AiEditOrchestrationStatus.InvalidRequest or AiEditOrchestrationStatus.DependencyTimeout or AiEditOrchestrationStatus.DependencyUnavailable
+            or AiEditOrchestrationStatus.ValidationUnavailable or AiEditOrchestrationStatus.CandidateCreated or AiEditOrchestrationStatus.ProposalRejected))
+        {
+            var planner = ReasonFilter.Safe((result.EditDiagnostics ?? []).Select(d => (d.Code, d.Message)));
+            return (planner.Count > 0 ? planner[0].Code : result.Diagnostic?.Code ?? PlanEditorErrorCodes.InvalidEditCommand, planner);
+        }
+        return null;
+    }
+
+    /// <summary>Is the language model usable right now? Codes only: never configuration values or the key.</summary>
+    private static async Task<IResult> AssistantStatusAsync(HttpContext context, ICurrentUser user, AssistantLlmClient llm, CancellationToken token)
+    {
+        NoStore(context);
+        if (user.UserId is null) return Problem(401, "UNAUTHENTICATED");
+        var status = await llm.CheckAsync(token);
+        var ready = status == AssistantLlmStatus.Ok;
+        return Results.Json(new
+        {
+            available = ready, mode = ready ? "llm" : "rule-based", model = ready ? llm.Model : null,
+            reason = ready ? null : status switch
+            {
+                AssistantLlmStatus.NotConfigured => "AI_NOT_CONFIGURED", AssistantLlmStatus.RateLimited => "AI_RATE_LIMITED",
+                AssistantLlmStatus.Timeout => "AI_TIMEOUT", AssistantLlmStatus.AuthFailed => "AI_AUTH_FAILED", _ => "AI_UNAVAILABLE",
+            },
+        });
     }
 
     private static async Task<IResult> ListReportsAsync(string projectId, HttpContext context, PlanningAccess access, IReportCatalog reports,
@@ -438,6 +539,21 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
 
     private static void NoStore(HttpContext context) => context.Response.Headers.CacheControl = "no-store";
 
+    /// <summary>422 with the stable code plus the plain-language reasons the parser or planner gave, so the UI can explain them.</summary>
+    private static IResult ReasonedProblem(string code, IReadOnlyList<(string Code, string Message)> reasons, ProposedCommandSummary? proposed, string source,
+        string? explanation = null)
+    {
+        var extensions = new Dictionary<string, object?>
+        {
+            [ProblemDetailsDefaults.CodeExtension] = code,
+            ["reasons"] = reasons.Select(r => new { code = r.Code, message = r.Message }).ToArray(),
+            ["proposalSource"] = source,
+        };
+        if (proposed is not null) extensions["proposedCommand"] = proposed;
+        if (!string.IsNullOrWhiteSpace(explanation)) extensions["explanation"] = explanation;
+        return Results.Problem(statusCode: 422, type: ProblemDetailsDefaults.GetTypeForCode(code), extensions: extensions);
+    }
+
     private static IResult Problem(int status, string code) => Results.Problem(statusCode: status,
         type: ProblemDetailsDefaults.GetTypeForCode(code),
         extensions: new Dictionary<string, object?> { [ProblemDetailsDefaults.CodeExtension] = code });
@@ -460,6 +576,12 @@ public sealed record SaveVersionHttpRequest(
     [property: JsonPropertyName("geometry")] PlanGeometryDto? Geometry,
     [property: JsonPropertyName("changeSummary")] string? ChangeSummary);
 public sealed record AiProposalHttpRequest(Guid? ExpectedBaseRevisionId, string? Instruction);
+
+public sealed record AssistantTurnHttpRequest(Guid? ExpectedBaseRevisionId, string? Message, Guid? SelectedRoomId,
+    List<AssistantHistoryHttpItem>? History, Guid? CandidateId = null,
+    string? Language = null, bool ReadOnly = false);
+
+public sealed record AssistantHistoryHttpItem(string? Role, string? Text);
 public sealed record SurveyReviewHttpRequest(Guid? ExtractionId, int? ExpectedVersion, MeasurementDecisionHttp?[]? Decisions, string? Note);
 public sealed record MeasurementDecisionHttp(int? MeasurementIndex, string? Action, double? CorrectedValue, string? CorrectedUnit);
 public sealed record ProjectLifecycleRevisionHttpRequest(long? Revision);

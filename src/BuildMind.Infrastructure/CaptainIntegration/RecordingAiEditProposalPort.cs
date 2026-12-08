@@ -12,6 +12,12 @@ public sealed partial class AiProposalRejectionContext
 {
     public string? Code { get; private set; }
 
+    /// <summary>The port's own plain-language reasons (code + message) for rejecting the instruction.</summary>
+    public IReadOnlyList<(string Code, string Message)> Reasons { get; private set; } = [];
+
+    public void RecordReasons(IEnumerable<BuildMind.Application.Features.PlanEditor.Contracts.PlanEditDiagnosticDto> diagnostics) =>
+        Reasons = ReasonFilter.Safe(diagnostics.Select(d => (d.Code, d.Message)));
+
     /// <summary>The single command the provider proposed (before server validation), for transparency in responses.</summary>
     public ProposedCommandSummary? Proposed { get; private set; }
 
@@ -37,7 +43,10 @@ public sealed class RecordingAiEditProposalPort(IAiEditProposalPort inner, AiPro
         var proposal = await inner.ProposeAsync(projectId, planId, baseRevisionId, customerInstruction, correlationId, cancellationToken)
             .ConfigureAwait(false);
         if (proposal is { Status: AiEditProposalStatus.Rejected, Diagnostics: { Count: > 0 } diagnostics })
+        {
             rejections.Record(diagnostics[0]?.Code);
+            rejections.RecordReasons(diagnostics.Where(d => d is not null));
+        }
         if (proposal is { Status: AiEditProposalStatus.Proposed, Commands: [{ } command] })
             rejections.RecordProposal(command);
         return proposal;
@@ -46,3 +55,15 @@ public sealed class RecordingAiEditProposalPort(IAiEditProposalPort inner, AiPro
 
 /// <summary>What the AI provider proposed: command type, target id and the server-computed bounded payload.</summary>
 public sealed record ProposedCommandSummary(string CommandType, Guid? TargetId, System.Text.Json.JsonElement Payload);
+
+/// <summary>Keeps only well-formed reason codes and bounded plain-text messages before they are echoed to a client.</summary>
+public static partial class ReasonFilter
+{
+    public static IReadOnlyList<(string Code, string Message)> Safe(IEnumerable<(string Code, string Message)> reasons) =>
+        reasons.Where(r => r.Code is not null && Code().IsMatch(r.Code))
+            .Select(r => (r.Code, (r.Message ?? "").Length > 300 ? r.Message![..300] : r.Message ?? ""))
+            .DistinctBy(r => r.Code).Take(6).ToArray();
+
+    [GeneratedRegex("^[A-Z][A-Z_]{2,63}$")]
+    private static partial Regex Code();
+}

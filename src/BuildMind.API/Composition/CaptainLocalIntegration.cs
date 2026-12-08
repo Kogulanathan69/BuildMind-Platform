@@ -156,6 +156,20 @@ public static class CaptainLocalIntegration
         services.AddScoped<SurveyLocationService>();
         services.AddSingleton<IApiEndpointModule, SurveyIntelligenceEndpointModule>();
         services.AddScoped<AiEditOrchestrationService>();
+        // Conversational Design Assistant: the LLM only interprets the message (Assistant:Enabled), reusing the AiEdit provider
+        // settings and key file; every proposal still goes through the existing rule engine and validation.
+        services.AddScoped(provider => new BuildMind.Infrastructure.CaptainIntegration.Assistant.AssistantLlmClient(
+            provider.GetRequiredService<IHttpClientFactory>().CreateClient(OpenAiCompatibleEditProposalPort.ClientName),
+            provider.GetRequiredService<IConfiguration>(),
+            provider.GetRequiredService<ILogger<BuildMind.Infrastructure.CaptainIntegration.Assistant.AssistantLlmClient>>()));
+        services.AddScoped<BuildMind.Infrastructure.CaptainIntegration.Assistant.AssistantTurnService>();
+        services.AddScoped<BuildMind.Infrastructure.CaptainIntegration.Assistant.AssistantGuideService>();
+        services.AddScoped(provider => new BuildMind.Infrastructure.CaptainIntegration.Assistant.AssistantVoiceClient(
+            provider.GetRequiredService<IHttpClientFactory>().CreateClient(OpenAiCompatibleEditProposalPort.ClientName),
+            provider.GetRequiredService<IConfiguration>(),
+            provider.GetRequiredService<ILogger<BuildMind.Infrastructure.CaptainIntegration.Assistant.AssistantVoiceClient>>()));
+        services.AddSingleton<BuildMind.Infrastructure.CaptainIntegration.Assistant.AssistantVoiceUsage>();
+        services.AddSingleton<IApiEndpointModule, AssistantVoiceEndpointModule>();
         services.AddSingleton<IApiEndpointModule, V3RouteCompletionEndpointModule>();
         services.AddSingleton<IApiEndpointModule, CaptainCompletionEndpointModule>();
 

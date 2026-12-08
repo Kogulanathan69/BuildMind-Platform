@@ -1,3 +1,4 @@
+using BuildMind.Application.Features.PlanEditor.Contracts;
 using BuildMind.Application.Features.PlanEditor.Diagnostics;
 
 namespace BuildMind.Application.Features.PlanEditor.Editing;
@@ -33,4 +34,6 @@ public enum AiEditOrchestrationStatus
 public sealed record AiEditOrchestrationResult(
     AiEditOrchestrationStatus Status,
     CandidatePreviewSnapshot? Candidate = null,
-    PlanEditorDiagnostic? Diagnostic = null);
+    PlanEditorDiagnostic? Diagnostic = null,
+    // The planner's own reasons when it refused to build a candidate (code + plain message), carried so the caller can explain them.
+    IReadOnlyList<PlanEditDiagnosticDto>? EditDiagnostics = null);

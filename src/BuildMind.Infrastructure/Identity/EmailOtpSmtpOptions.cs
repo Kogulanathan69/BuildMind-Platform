@@ -12,10 +12,31 @@ public sealed class EmailOtpSmtpOptions
     public string PasswordFile { get; init; } = string.Empty;
     public string FromAddress { get; init; } = string.Empty;
 
+    /// <summary>Display name shown as the sender of every verification and recovery email.</summary>
+    public string FromDisplayName { get; init; } = "BuildMind";
+
     public string AllowedRecipient { get; init; } = string.Empty;
+
+    /// <summary>
+    /// "Restricted" (default): only <see cref="AllowedRecipient"/> may receive mail (mandatory on smtp.gmail.com).
+    /// "Customer": any single, well-formed customer address may receive mail; the sender account is unchanged.
+    /// </summary>
+    public string RecipientMode { get; init; } = RestrictedMode;
+
+    public const string RestrictedMode = "Restricted";
+    public const string CustomerMode = "Customer";
+
+    public bool IsCustomerMode =>
+        string.Equals(RecipientMode, CustomerMode, StringComparison.OrdinalIgnoreCase);
 
     public bool IsRecipientAllowed(string recipient)
     {
+        if (IsCustomerMode)
+            return recipient is { Length: <= 254 }
+                && MailAddress.TryCreate(recipient, out var customer)
+                && string.Equals(recipient, customer.Address,
+                    StringComparison.OrdinalIgnoreCase);
+
         if (string.IsNullOrWhiteSpace(AllowedRecipient))
             return !string.Equals(Host, "smtp.gmail.com",
                 StringComparison.OrdinalIgnoreCase);
@@ -34,7 +55,13 @@ public sealed class EmailOtpSmtpOptions
         if (string.IsNullOrWhiteSpace(Host) || Port < 1 || Port > 65535 || string.IsNullOrWhiteSpace(Username) || !MailAddress.TryCreate(FromAddress, out _))
             throw new InvalidOperationException("Email OTP SMTP configuration is invalid.");
 
-        if ((!string.IsNullOrWhiteSpace(AllowedRecipient) ||
+        if (!IsCustomerMode && !string.Equals(RecipientMode, RestrictedMode,
+                StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                "SMTP recipient mode is invalid.");
+
+        if (!IsCustomerMode &&
+            (!string.IsNullOrWhiteSpace(AllowedRecipient) ||
              string.Equals(Host, "smtp.gmail.com", StringComparison.OrdinalIgnoreCase))
             && (!MailAddress.TryCreate(AllowedRecipient, out var allowed)
                 || !string.Equals(AllowedRecipient, allowed.Address,

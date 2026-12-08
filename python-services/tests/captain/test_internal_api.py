@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from app.internal.openings import validate_openings
 from app.internal.auth import AUTH_HEADER, InternalAuth
 from app.main import create_app
+from app.architecture.assessment import plan_metrics
 from app.plans.generation.contracts import GenerationResult
 
 TOKEN = "synthetic-python-internal-token-0123456789abcdef"
@@ -153,7 +154,10 @@ def test_success_returns_three_distinct_contract_valid_alternatives():
     assert len({a["diversitySignature"]["value"] for a in result["alternatives"]}) == 3
     for alternative in result["alternatives"]:
         floor = alternative["geometry"]["floors"][0]
-        assert sorted(r["type"] for r in floor["rooms"]) == ["bathroom", "bedroom", "kitchen", "livingRoom"]
+        # Every requested room exactly once, plus explicit circulation (no residual space).
+        assert sorted(r["type"] for r in floor["rooms"] if r["type"] != "hallway") == ["bathroom", "bedroom", "kitchen", "livingRoom"]
+        assert [r["type"] for r in floor["rooms"]].count("hallway") == 1
+        assert plan_metrics(alternative["geometry"]).unassignedM2 < 1e-6
         doors = [o for o in floor["openings"] if o["type"] == "door"]
         windows = [o for o in floor["openings"] if o["type"] == "window"]
         assert len(doors) >= len(floor["rooms"]) and windows  # entrance + one door per other room; windows present
@@ -243,12 +247,22 @@ def _edit_body(geometry, command_type, target, payload):
 
 def test_edit_preview_moves_a_room_and_reports_changed_entities():
     geometry = _generated_geometry()
-    room = geometry["floors"][0]["rooms"][0]
+    room = next(r for r in geometry["floors"][0]["rooms"] if r["type"] == "bedroom")
+    # Generated rooms share canonical walls: moving one without the approved neighbour policy is refused.
+    refused = post(client(), "/internal/v1/plans/edit-preview",
+                   _edit_body(geometry, "moveRoom", room["id"], {"deltaX": 0.3, "deltaY": 0})).json()
+    assert refused["status"] == "rejected" and refused["diagnostics"][0]["code"] == "UNSUPPORTED_TOPOLOGY"
+    # Moving into the hallway would leave it narrower than 0.9 m clear: refused after re-normalisation.
+    narrowing = post(client(), "/internal/v1/plans/edit-preview",
+                     _edit_body(geometry, "moveRoom", room["id"],
+                                {"deltaX": 0.5, "deltaY": 0, "neighborPolicy": "adjustAdjacent"})).json()
+    assert narrowing["status"] == "rejected" and narrowing["diagnostics"][0]["code"] == "CORRIDOR_TOO_NARROW"
     result = post(client(), "/internal/v1/plans/edit-preview",
-                  _edit_body(geometry, "moveRoom", room["id"], {"deltaX": 0.5, "deltaY": 0})).json()
+                  _edit_body(geometry, "moveRoom", room["id"],
+                             {"deltaX": -0.5, "deltaY": 0, "neighborPolicy": "adjustAdjacent"})).json()
     assert result["status"] == "accepted" and result["validation"] is None
     moved = next(r for r in result["candidateGeometry"]["floors"][0]["rooms"] if r["id"] == room["id"])
-    assert moved["polygon"][0]["x"] == room["polygon"][0]["x"] + 0.5
+    assert min(p["x"] for p in moved["polygon"]) == pytest.approx(min(p["x"] for p in room["polygon"]) - 0.5)
     assert room["id"] in result["changedEntityIds"]
 
 

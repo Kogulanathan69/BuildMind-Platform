@@ -51,7 +51,28 @@ public sealed record LandRevision(
     Guid? SurveyId, Guid CreatedBy, DateTimeOffset CreatedAtUtc, string? FrameJson = null, string? GeometryDigest = null,
     double? PerimeterM = null,
     BuildMind.Domain.ValueObjects.Land.LandLocation? Location = null,
-    BuildMind.Domain.ValueObjects.ReportedLandArea? ReportedArea = null);
+    BuildMind.Domain.ValueObjects.ReportedLandArea? ReportedArea = null,
+    string? MeasurementBasis = null);
+
+/// <summary>
+/// How the metric scale of a confirmed boundary was established. Null means not stated (earlier revisions and
+/// sources that carry no scale step). ESTIMATED_* bases are preliminary planning estimates, never verified measurements.
+/// </summary>
+public static class LandMeasurementBasis
+{
+    public const string VerifiedDistances = "VERIFIED_DISTANCES";
+    public const string EstimatedFromReportedArea = "ESTIMATED_FROM_REPORTED_AREA";
+    public const string EstimatedFromStatedScale = "ESTIMATED_FROM_STATED_SCALE";
+
+    public static bool IsKnown(string? value) =>
+        value is VerifiedDistances or EstimatedFromReportedArea or EstimatedFromStatedScale;
+
+    public static bool IsEstimated(string? value) => value is EstimatedFromReportedArea or EstimatedFromStatedScale;
+
+    public const string EstimatedNotice =
+        "Preliminary planning estimate: the scale of this boundary was estimated, not independently verified. " +
+        "It must not be used for regulatory compliance or construction.";
+}
 
 public enum GenerationJobStatus { Running, Succeeded, Failed, Queued }
 
@@ -218,6 +239,20 @@ public interface IPlanningComputeClient
     Task<GenerationResultDto> RunGenerationAsync(GenerationInputDto input, bool syntheticReviewedSetbacks,
         ApplicableRegulatoryConstraintsDto? applicableConstraints, CancellationToken cancellationToken) =>
         RunGenerationAsync(input, syntheticReviewedSetbacks, cancellationToken);
+    /// <summary>
+    /// V3 regulation-driven generation (<c>captain-generation-run/3</c>): site context, approved rules, design inputs.
+    /// Default implementation refuses so existing fakes and clients keep compiling; the Python client implements it.
+    /// </summary>
+    Task<GenerationResultDto> RunGenerationV3Async(GenerationInputDto input, SiteContextV3Dto site,
+        RegulationContextV3Dto regulation, DesignInputsV3Dto design, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("V3 generation is not available on this compute client.");
+    /// <summary>V3 generation with the stored advanced requirements (<c>bm-requirements/3.0</c>, WP01).</summary>
+    Task<GenerationResultDto> RunGenerationV3Async(GenerationInputDto input, SiteContextV3Dto site,
+        RegulationContextV3Dto regulation, DesignInputsV3Dto design, System.Text.Json.JsonElement? requirements,
+        CancellationToken cancellationToken) =>
+        requirements is null
+            ? RunGenerationV3Async(input, site, regulation, design, cancellationToken)
+            : throw new NotSupportedException("V3 generation with requirements is not available on this compute client.");
     Task<PlanCheckResult> ValidatePlanAsync(PlanCheckRequest request, CancellationToken cancellationToken);
     Task<PlanComparisonResultDto> CompareAlternativesAsync(Guid projectId, Guid jobId, Guid landRevisionId,
         Guid requirementsRevisionId, IReadOnlyList<GenerationCandidate> candidates, CancellationToken cancellationToken) =>

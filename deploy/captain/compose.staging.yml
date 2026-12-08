@@ -44,6 +44,7 @@ services:
       BUILDMIND_PY_ENVIRONMENT: staging
       BUILDMIND_PY_INTERNAL_TOKENS_FILE: /run/secrets/python_internal_token
     secrets: [python_internal_token]
+    group_add: ["${BM_SECRETS_GID:-10900}"]  # secret file 0440, group-owned (no ACL)
     restart: unless-stopped
     deploy: { resources: { limits: { cpus: "2", memory: 2G, pids: 128 } } }
 

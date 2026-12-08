@@ -48,25 +48,12 @@ internal sealed class PublishedRegulatoryConstraintResolver(
                 var edges = await edgeRoles.GetAsync(projectId, cancellationToken).ConfigureAwait(false);
                 if (edges is { ReviewComplete: true } && edges.Edges.Count == land.EdgeCount)
                 {
-                    var distances = new double[edges.Edges.Count];
-                    var complete = true;
-                    for (var i = 0; i < edges.Edges.Count; i++)
-                    {
-                        var val = edges.Edges[i].Role switch
-                        {
-                            "ROAD_FRONTAGE" => sb.FrontM ?? sb.DefaultM,
-                            "REAR" => sb.RearM ?? sb.DefaultM,
-                            "SIDE" => sb.SideM ?? sb.DefaultM,
-                            _ => null,
-                        };
-                        if (val is null || !double.IsFinite(val.Value) || val.Value < 0)
-                        {
-                            complete = false;
-                            break;
-                        }
-                        distances[i] = val.Value;
-                    }
-                    if (complete)
+                    // Reviewed edges are in calculation-frame order; constraints are indexed by the boundary ring. Match by geometry.
+                    var distances = BuildMind.Application.Features.Generation.Contracts.SiteContextV3Mapper.RingOrderedSetbacks(
+                        land.Land.Boundary.Exterior,
+                        edges.Edges.Select(e => new LandEdge(e.EdgeId, e.Start, e.End, e.LengthM, e.GridBearingDeg, e.Role, e.ParentEdgeId)).ToArray(),
+                        sb.FrontM, sb.RearM, sb.SideM, sb.DefaultM);
+                    if (distances is not null && distances.Length == land.EdgeCount)
                         mappedSetbacks = distances;
                     else
                         unresolved.Add("EDGE-ROLE");

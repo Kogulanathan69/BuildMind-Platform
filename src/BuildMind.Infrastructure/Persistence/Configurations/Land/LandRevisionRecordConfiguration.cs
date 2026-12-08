@@ -220,6 +220,10 @@ internal sealed class LandRevisionRecordConfiguration
             .HasColumnName("reported_area_review_status")
             .HasMaxLength(LandRevisionRecord.ReviewStatusMaxLength);
 
+        builder.Property(r => r.MeasurementBasis)
+            .HasColumnName("measurement_basis")
+            .HasMaxLength(40);
+
         builder.Property(r => r.LocationLocalityId)
             .HasColumnName("location_locality_id")
             .HasMaxLength(LandRevisionRecord.LocationLocalityIdMaxLength);

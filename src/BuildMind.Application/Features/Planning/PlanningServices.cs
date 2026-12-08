@@ -77,11 +77,12 @@ public sealed record ReportedLandAreaInput(
     string? ReviewStatus = null);
 
 public sealed record SubmitLandCommand(IReadOnlyList<CoordinatePointDto>? Exterior, Guid? ExpectedCurrentLandRevisionId, Guid? SurveyId,
-    GeoreferenceInput? Georeference = null, LandLocationInput? Location = null, ReportedLandAreaInput? ReportedArea = null);
+    GeoreferenceInput? Georeference = null, LandLocationInput? Location = null, ReportedLandAreaInput? ReportedArea = null,
+    string? MeasurementBasis = null);
 
 public sealed class LandService(
     PlanningAccess access, ILandRevisionStore store, IPlanningComputeClient compute, ISurveyRepository surveys,
-    TimeProvider time, ISurveyReviewStore? surveyReviews = null)
+    TimeProvider time, ISurveyReviewStore? surveyReviews = null, ISurveyFieldReviewStore? fieldReviews = null)
 {
     public const int MaxVertices = 129;
     public const double MaxCoordinateM = 1_000_000;
@@ -133,6 +134,8 @@ public sealed class LandService(
         var (reportedArea, areaError) = await ValidateReportedAreaAsync(projectId, command.ReportedArea, token).ConfigureAwait(false);
         if (areaError is not null)
             return new(PlanningStatus.ValidationFailed, Code: areaError);
+        if (command.MeasurementBasis is not null && !LandMeasurementBasis.IsKnown(command.MeasurementBasis))
+            return new(PlanningStatus.ValidationFailed, Code: "MEASUREMENT_BASIS_INVALID");
 
         var current = await store.GetCurrentAsync(projectId, token).ConfigureAwait(false);
         if (current?.Id != command.ExpectedCurrentLandRevisionId)
@@ -202,7 +205,7 @@ public sealed class LandService(
 
         var revision = new LandRevision(id, projectId, (current?.RevisionNumber ?? 0) + 1, land, area, edges,
             command.SurveyId, actor, PlanningClock.Now(time), frameJson, frame.GeometryDigest,
-            PerimeterM: perimeter, Location: location, ReportedArea: reportedArea);
+            PerimeterM: perimeter, Location: location, ReportedArea: reportedArea, MeasurementBasis: command.MeasurementBasis);
         return await store.TryAppendAsync(revision, command.ExpectedCurrentLandRevisionId, version, token).ConfigureAwait(false) switch
         {
             ProtectedWriteStatus.Written => PlanningResult<LandRevision>.Ok(revision),
@@ -277,7 +280,14 @@ public sealed class LandService(
                     ? []
                     : await surveyReviews.ListAsync(projectId, sourceFileId, token).ConfigureAwait(false);
                 if (reviews.Count == 0)
-                    return (null, "REPORTED_AREA_REVIEW_EVIDENCE_REQUIRED");
+                {
+                    // A field-by-field review counts only when it covers exactly the area being saved.
+                    var fields = fieldReviews is null
+                        ? []
+                        : await fieldReviews.ListAsync(projectId, sourceFileId, token).ConfigureAwait(false);
+                    if (!SurveyFieldReviewService.ConfirmsArea(fields, originalValue, unit.ToString().ToUpperInvariant()))
+                        return (null, "REPORTED_AREA_REVIEW_EVIDENCE_REQUIRED");
+                }
             }
         }
 
@@ -356,6 +366,11 @@ public sealed class LandService(
 
 public sealed record AssessFeasibilityCommand(Guid? ExpectedLandRevisionId = null, Guid? ExpectedRequirementsRevisionId = null);
 
+/// <summary>An unsaved requirements selection for a read-only feasibility what-if.</summary>
+public sealed record PreviewRoomCount(string RoomType, int Count);
+public sealed record PreviewFeasibilityCommand(int FloorCount, string CatalogueVersion, IReadOnlyList<PreviewRoomCount>? Rooms,
+    IReadOnlyList<string>? AdditionalSpaces);
+
 public sealed record StartGenerationCommand(
     string? IdempotencyKey, Guid ExpectedLandRevisionId, Guid ExpectedRequirementsRevisionId, int? Seed, bool Async = false);
 
@@ -373,6 +388,9 @@ public sealed partial class GenerationService
     private readonly TimeProvider time;
     private readonly IGenerationJobQueue? queue;
     private readonly IApplicableRegulatoryConstraintResolver? constraintResolver;
+    private readonly IV3GenerationContextProvider? v3Context;
+    private readonly BuildMind.Application.Features.V3.IV3GenerationResultSink? v3Sink;
+    private readonly IRequirementCatalogueProvider? catalogues;
 
     public GenerationService(
         PlanningAccess access, ILandRevisionStore lands, IRequirementRevisionRepository requirements,
@@ -386,8 +404,14 @@ public sealed partial class GenerationService
         PlanningAccess access, ILandRevisionStore lands, IRequirementRevisionRepository requirements,
         IGenerationPolicyProvider policies, IRegulatoryEvidenceProvider evidence, IGenerationJobStore jobs,
         IPlanningComputeClient compute, TimeProvider time, IGenerationJobQueue? queue,
-        IApplicableRegulatoryConstraintResolver? constraintResolver = null)
+        IApplicableRegulatoryConstraintResolver? constraintResolver = null,
+        IV3GenerationContextProvider? v3Context = null,
+        BuildMind.Application.Features.V3.IV3GenerationResultSink? v3Sink = null,
+        IRequirementCatalogueProvider? catalogues = null)
     {
+        this.catalogues = catalogues;
+        this.v3Context = v3Context;
+        this.v3Sink = v3Sink;
         this.access = access;
         this.lands = lands;
         this.requirements = requirements;
@@ -428,6 +452,37 @@ public sealed partial class GenerationService
             && ((command.ExpectedLandRevisionId is { } expectedLand && expectedLand != land.Id)
                 || (command.ExpectedRequirementsRevisionId is { } expectedReq && expectedReq != requirement.Id)))
             return new(PlanningStatus.StaleInputs, Code: "STALE_INPUT_REVISIONS");
+        return await AssessCoreAsync(projectId, land, requirement, token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Read-only what-if: the same feasibility engine and the same sizing policy, run on a requirements selection that
+    /// has NOT been saved. Nothing is persisted and no revision is created. It needs only a confirmed land, so it also
+    /// answers before the first requirements revision exists.
+    /// </summary>
+    public async Task<PlanningResult<FeasibilityResultDto>> PreviewFeasibilityAsync(Guid projectId,
+        PreviewFeasibilityCommand command, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        var (status, _, _) = await access.AuthorizeAsync(projectId, token).ConfigureAwait(false);
+        if (status != PlanningStatus.Success) return new(status);
+        var land = await lands.GetCurrentAsync(projectId, token).ConfigureAwait(false);
+        if (land is null) return new(PlanningStatus.InputsMissing, Code: "LAND_REVISION_MISSING");
+        RequirementRevision transient;
+        try
+        {
+            var content = new RequirementContent(command.FloorCount,
+                (command.Rooms ?? []).Select(r => new RoomCount(r.RoomType, r.Count)),
+                (command.AdditionalSpaces ?? []).Select(o => new AdditionalSpaceSelection(o, null)));
+            transient = new RequirementRevision(Guid.NewGuid(), projectId, 1, "requirements/1", command.CatalogueVersion, content, time.GetUtcNow());
+        }
+        catch (ArgumentException) { return new(PlanningStatus.ValidationFailed, Code: "PREVIEW_REQUIREMENTS_INVALID"); }
+        return await AssessCoreAsync(projectId, land, transient, token).ConfigureAwait(false);
+    }
+
+    private async Task<PlanningResult<FeasibilityResultDto>> AssessCoreAsync(Guid projectId, LandRevision land,
+        RequirementRevision requirement, CancellationToken token)
+    {
         if (policies.Get() is not { } policy)
             return new(PlanningStatus.PolicyUnavailable, Code: "GENERATION_POLICY_UNAVAILABLE");
 
@@ -452,8 +507,8 @@ public sealed partial class GenerationService
         var mode = evidence.Mode(policy);
         try
         {
-            var result = await compute.AssessFeasibilityAsync(input, mode == PlanningSchemas.EvidenceModeSynthetic, resolved?.Constraints, token)
-                .ConfigureAwait(false);
+            var result = (await AssessFloorsAsync(input, mode == PlanningSchemas.EvidenceModeSynthetic, resolved?.Constraints, token)
+                .ConfigureAwait(false)).Result;
             if (result.ProjectId != projectId || result.LandRevisionId != land.Id || result.RequirementsRevisionId != requirement.Id)
                 throw new DependencyFailureException("python", DependencyFailureKind.UnexpectedResponse);
             return PlanningResult<FeasibilityResultDto>.Ok(result);
@@ -506,6 +561,24 @@ public sealed partial class GenerationService
         };
 
         var mode = evidence.Mode(policy);
+
+        // Layouts are generated only for requirements that fit the confirmed land. Saving a draft is never blocked;
+        // this guard is the server-side authority (the client disables the action, but is not trusted).
+        var floorDependencies = DependencyIssues(requirement.Content.FloorCount,
+            requirement.Content.GroundFloorRooms.Select(r => (r.RoomType, r.Count)));
+        if (floorDependencies.Count > 0)
+            return new(PlanningStatus.ValidationFailed, Code: "REQUIREMENTS_DEPENDENCY_UNMET");
+        FloorAssessment gateAssessment;
+        try
+        {
+            gateAssessment = await AssessFloorsAsync(input, mode == PlanningSchemas.EvidenceModeSynthetic, resolved?.Constraints, token)
+                .ConfigureAwait(false);
+        }
+        catch (DependencyFailureException failure) { return LandService.DependencyFailure<GenerationJobView>(failure); }
+        if (gateAssessment.Result.Status == "INFEASIBLE")
+            return new(PlanningStatus.ValidationFailed, Code: "REQUIREMENTS_INFEASIBLE",
+                Diagnostics: gateAssessment.Result.Diagnostics);
+
         var initialStatus = command.Async && queue is not null ? GenerationJobStatus.Queued : GenerationJobStatus.Running;
         var jobId = Guid.NewGuid();
         var workItem = initialStatus == GenerationJobStatus.Queued
@@ -626,9 +699,15 @@ public sealed partial class GenerationService
         ApplicableRegulatoryConstraintsDto? applicableConstraints, CancellationToken token)
     {
         GenerationResultDto result;
+        var usedV3 = false;
         try
         {
-            result = await compute.RunGenerationAsync(input, syntheticReviewedSetbacks, applicableConstraints, token).ConfigureAwait(false);
+            // V3 routing: only when the provider supplies a context (BuildMind:V3:GenerationEngine = v3). Rollback = v2.
+            var v3 = v3Context is null ? null : await v3Context.GetAsync(input, token).ConfigureAwait(false);
+            usedV3 = v3 is not null;
+            result = v3 is null
+                ? await compute.RunGenerationAsync(input, syntheticReviewedSetbacks, applicableConstraints, token).ConfigureAwait(false)
+                : await compute.RunGenerationV3Async(input, v3.Site, v3.Regulation, v3.Design, v3.Requirements, token).ConfigureAwait(false);
             if (result.ProjectId != running.ProjectId || result.LandRevisionId != running.LandRevisionId
                 || result.RequirementsRevisionId != running.RequirementsRevisionId || result.Seed != running.Seed
                 || result.Alternatives.Any(a => a.Geometry.ProjectId != running.ProjectId
@@ -692,6 +771,11 @@ public sealed partial class GenerationService
             return new(PlanningStatus.NotFound); // authorization or applicable inputs changed; no candidates published
         }
 
+        // WP08: the V3 outcome is recorded for every V3 run, successful or not, so the customer is told what
+        // happened and why. Alternatives are recorded when there are any.
+        if (usedV3 && v3Sink is not null)
+            await v3Sink.StoreAsync(running.RequestedBy, running.ProjectId, running.Id,
+                candidates.Select(c => c.Geometry.PlanId).ToList(), token).ConfigureAwait(false);
         var view = new GenerationJobView(completed, candidates);
         return success
             ? PlanningResult<GenerationJobView>.Ok(view)

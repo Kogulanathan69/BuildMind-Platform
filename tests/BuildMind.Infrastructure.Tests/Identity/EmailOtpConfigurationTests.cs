@@ -315,4 +315,79 @@ public sealed class EmailOtpConfigurationTests
         Assert.DoesNotContain(options.PasswordFile, ex.Message);
     }
 
+
+    private static EmailOtpSmtpOptions CustomerSmtp(string mode = "Customer") => new()
+    {
+        Host = "smtp.gmail.com",
+        Port = 587,
+        Username = "synthetic",
+        Password = "synthetic-test-only",
+        FromAddress = "owner@example.invalid",
+        RecipientMode = mode
+    };
+
+    [Theory]
+    [InlineData("customer.one@example.invalid", true)]
+    [InlineData("Other.Customer+tag@example.invalid", true)]
+    [InlineData("owner@example.invalid", true)]
+    [InlineData("Customer <customer@example.invalid>", false)]
+    [InlineData("a@example.invalid,b@example.invalid", false)]
+    [InlineData("a@example.invalid;b@example.invalid", false)]
+    [InlineData("invalid-address", false)]
+    [InlineData("", false)]
+    public void CustomerModeAllowsOnlySingleWellFormedAddresses(
+        string recipient, bool expected)
+    {
+        var options = CustomerSmtp();
+
+        options.Validate();
+
+        Assert.Equal(expected, options.IsRecipientAllowed(recipient));
+    }
+
+    [Fact]
+    public void CustomerModeOnGmailNeedsNoAllowedRecipient()
+    {
+        CustomerSmtp("customer").Validate();
+    }
+
+    [Fact]
+    public void RestrictedModeIsTheDefaultAndStillBlocksOtherCustomers()
+    {
+        var options = RestrictedSmtp("owner@example.invalid");
+
+        options.Validate();
+
+        Assert.Equal("Restricted", options.RecipientMode);
+        Assert.False(options.IsRecipientAllowed("customer@example.invalid"));
+    }
+
+    [Fact]
+    public void UnknownRecipientModeRejected()
+    {
+        Assert.Throws<InvalidOperationException>(
+            () => CustomerSmtp("everyone").Validate());
+    }
+
+    [Theory]
+    [InlineData("customer@example.invalid", "c***@example.invalid")]
+    [InlineData("x", "***")]
+    [InlineData("", "(none)")]
+    public void DeliveryLogMasksRecipient(string input, string expected)
+    {
+        Assert.Equal(expected, SmtpDeliveryLog.MaskRecipient(input));
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task PasswordResetSenderRefusesDisallowedRecipientWithoutThrowing()
+    {
+        var options = RestrictedSmtp("owner@example.invalid");
+        var sender = new SmtpPasswordResetEmailSender(
+            options,
+            new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+
+        Assert.False(await sender.SendAsync(
+            "customer@example.invalid", "token", DateTimeOffset.UtcNow,
+            System.Threading.CancellationToken.None));
+    }
 }

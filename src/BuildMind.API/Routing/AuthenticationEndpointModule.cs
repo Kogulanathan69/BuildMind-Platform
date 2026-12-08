@@ -18,9 +18,11 @@ public sealed class AuthenticationEndpointModule
             .AllowAnonymous()
             .RequireRateLimiting(RateLimitingConfiguration.AuthStrictPolicy).Produces(201);
 
-        auth.MapPost("/login", LoginAsync)
+        var login = auth.MapPost("/login", LoginAsync)
             .AllowAnonymous()
             .RequireRateLimiting(RateLimitingConfiguration.AuthStrictPolicy);
+
+        CorsConfiguration.AllowSessionCookie(apiV1, login);
     }
 
     private static async Task<IResult> RegisterAsync(
@@ -52,7 +54,7 @@ public sealed class AuthenticationEndpointModule
 
         return result is null
             ? CreateProblem(401, "Authentication failed.")
-            : Results.Ok(result);
+            : Results.Ok(SessionCookie.Issue(context, result));
     }
 
     private static IResult CreateProblem(

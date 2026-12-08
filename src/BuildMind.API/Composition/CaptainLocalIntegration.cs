@@ -68,6 +68,8 @@ public static class CaptainLocalIntegration
         services.AddScoped<IRequirementsApplicationService>(sp => ActivatorUtilities.CreateInstance<RequirementsApplicationService>(
             sp, sp.GetRequiredService<IProjectAuthorizationPort>()));
         services.AddScoped<IRequirementsSectionApplicationService, RequirementsSectionApplicationService>();
+        services.AddScoped<RequirementsCatalogueReadService>();
+        services.AddSingleton<IApiEndpointModule, RequirementsCatalogueEndpointModule>();
         services.AddSingleton<IApiEndpointModule, RequirementsEndpointModule>();
         services.AddSingleton<IApiEndpointModule, RequirementsSectionsEndpointModule>();
 
@@ -81,6 +83,30 @@ public static class CaptainLocalIntegration
         services.AddScoped<GenerationService>();
         services.AddScoped<PlanSaveService>();
         services.AddHostedService<GenerationJobHostedService>();
+        // V3 plans, edits, refinement and server-side artifacts (WP09-WP13); STATUS: IMPLEMENTED_UNVERIFIED.
+        services.AddSingleton<IApiEndpointModule, BuildMind.API.Endpoints.V3.PlanV3EndpointModule>();
+        services.AddSingleton<IApiEndpointModule, BuildMind.API.Endpoints.V3.RuleReviewV3EndpointModule>();
+        services.AddSingleton<IApiEndpointModule, BuildMind.API.Endpoints.V3.CustomerV3EndpointModule>();
+        services.AddHostedService<ArtifactJobHostedService>();
+        // V3 AI refinement: the existing authorized OpenAI-compatible client and keys; inactive unless
+        // CaptainIntegration:AiEdit:BaseUrl is configured (the rule interpreter is then the labelled fallback).
+        // WP17: the AI refinement provider. "deterministic-test" is the local, credential-free provider used for
+        // development and integration testing; any other setting uses the configured OpenAI-compatible endpoint,
+        // which stays inactive until BaseUrl is set. Both are time-bounded: a provider that does not answer in its
+        // budget is unavailable, and refinement falls back to the labelled rule-based interpreter.
+        services.AddScoped<BuildMind.Application.Features.V3.IV3AiProposalProvider>(provider =>
+        {
+            var configuration = provider.GetRequiredService<IConfiguration>();
+            var seconds = configuration.GetValue<double?>("CaptainIntegration:AiEdit:TimeoutSeconds") ?? 20d;
+            BuildMind.Application.Features.V3.IV3AiProposalProvider inner =
+                string.Equals(configuration["CaptainIntegration:AiEdit:Provider"], "deterministic-test", StringComparison.OrdinalIgnoreCase)
+                    ? new BuildMind.Application.Features.V3.DeterministicV3ProposalProvider()
+                    : new BuildMind.Infrastructure.CaptainIntegration.V3.OpenAiCompatibleV3ProposalProvider(
+                        provider.GetRequiredService<IHttpClientFactory>().CreateClient(OpenAiCompatibleEditProposalPort.ClientName),
+                        configuration);
+            return new BuildMind.Application.Features.V3.TimeBoundedV3ProposalProvider(inner,
+                TimeSpan.FromSeconds(Math.Clamp(seconds, 1d, 120d)));
+        });
         // Evidence modes: none / synthetic-fixture (policy) / rag-constraints (existing M7 contract, fail closed).
         services.AddSingleton<PolicyRegulatoryEvidenceProvider>();
         services.AddScoped<IRegulatoryEvidenceProvider, RagRegulatoryEvidenceProvider>();
@@ -124,7 +150,26 @@ public static class CaptainLocalIntegration
         // validation (no persistence), server-validated version save, confirm alias, AI proposals (no provider), reports list.
         services.AddScoped<PlanVersionService>();
         services.AddScoped<SurveyReviewService>();
+        services.AddScoped<SurveyFieldReviewService>();
+        services.AddScoped<ProjectLocationService>();
+        services.AddScoped<SurveyBoundaryDraftService>();
+        services.AddScoped<SurveyLocationService>();
+        services.AddSingleton<IApiEndpointModule, SurveyIntelligenceEndpointModule>();
         services.AddScoped<AiEditOrchestrationService>();
+        // Conversational Design Assistant: the LLM only interprets the message (Assistant:Enabled), reusing the AiEdit provider
+        // settings and key file; every proposal still goes through the existing rule engine and validation.
+        services.AddScoped(provider => new BuildMind.Infrastructure.CaptainIntegration.Assistant.AssistantLlmClient(
+            provider.GetRequiredService<IHttpClientFactory>().CreateClient(OpenAiCompatibleEditProposalPort.ClientName),
+            provider.GetRequiredService<IConfiguration>(),
+            provider.GetRequiredService<ILogger<BuildMind.Infrastructure.CaptainIntegration.Assistant.AssistantLlmClient>>()));
+        services.AddScoped<BuildMind.Infrastructure.CaptainIntegration.Assistant.AssistantTurnService>();
+        services.AddScoped<BuildMind.Infrastructure.CaptainIntegration.Assistant.AssistantGuideService>();
+        services.AddScoped(provider => new BuildMind.Infrastructure.CaptainIntegration.Assistant.AssistantVoiceClient(
+            provider.GetRequiredService<IHttpClientFactory>().CreateClient(OpenAiCompatibleEditProposalPort.ClientName),
+            provider.GetRequiredService<IConfiguration>(),
+            provider.GetRequiredService<ILogger<BuildMind.Infrastructure.CaptainIntegration.Assistant.AssistantVoiceClient>>()));
+        services.AddSingleton<BuildMind.Infrastructure.CaptainIntegration.Assistant.AssistantVoiceUsage>();
+        services.AddSingleton<IApiEndpointModule, AssistantVoiceEndpointModule>();
         services.AddSingleton<IApiEndpointModule, V3RouteCompletionEndpointModule>();
         services.AddSingleton<IApiEndpointModule, CaptainCompletionEndpointModule>();
 

@@ -7,7 +7,10 @@ environment is explicitly `development`. The services are deployed separately, s
 copy rather than a shared import.
 """
 import hmac
+import errno
+import logging
 import os
+import stat
 from dataclasses import dataclass
 
 AUTH_HEADER = "X-BuildMind-Internal-Token"
@@ -17,6 +20,31 @@ ENVIRONMENT_VARIABLE = "BUILDMIND_PY_ENVIRONMENT"
 MIN_TOKEN_LENGTH = 32
 MAX_TOKEN_LENGTH = 256
 MAX_TOKENS = 2
+
+
+def secret_file_diagnostic(path: str, code: str, error: OSError | None = None) -> dict:
+    """Why a secret file cannot be used, without ever reading or exposing its contents.
+
+    The permanent deployment model (docs/v3/15-security-and-deployment.md): the file is mode 0440, group-owned by a
+    dedicated secrets group, and the non-root service joins that group (compose ``group_add``). No ACL is required.
+    """
+    info: dict = {"code": code, "path": path, "uid": os.geteuid(), "gid": os.getegid(), "groups": sorted(os.getgroups())}
+    if error is not None:
+        info["errno"] = errno.errorcode.get(error.errno or 0, str(error.errno))
+    try:
+        st = os.stat(path)
+        info |= {"fileUid": st.st_uid, "fileGid": st.st_gid, "fileMode": oct(stat.S_IMODE(st.st_mode))}
+        if st.st_gid not in info["groups"] and st.st_gid != info["gid"] and st.st_uid != info["uid"]:
+            info["hint"] = "service is not in the secret file's group; add it with compose group_add"
+        elif not st.st_mode & stat.S_IRGRP and st.st_uid != info["uid"]:
+            info["hint"] = "secret file is not group-readable; provision it with mode 0440"
+    except OSError:
+        info["hint"] = "secret file path is missing or not traversable"
+    return info
+
+
+def _log_secret_problem(path: str, code: str, error: OSError | None = None) -> None:
+    logging.getLogger("buildmind.internal.auth").error("internal token file rejected: %s", secret_file_diagnostic(path, code, error))
 
 
 def _valid(token: str) -> bool:
@@ -50,8 +78,14 @@ class InternalAuth:
                 if os.path.getsize(token_file) <= 64 * 1024:
                     with open(token_file, encoding="ascii") as handle:
                         raw = handle.read()
-            except (OSError, UnicodeDecodeError):
+                else:
+                    _log_secret_problem(token_file, "TOKEN_FILE_TOO_LARGE")
+            except OSError as error:
                 raw = ""
+                _log_secret_problem(token_file, "TOKEN_FILE_UNREADABLE", error)
+            except UnicodeDecodeError:
+                raw = ""
+                _log_secret_problem(token_file, "TOKEN_FILE_NOT_ASCII")
         tokens = [t.strip() for t in raw.replace("\n", ",").split(",") if t.strip()]
         if mode == "disabled" and os.environ.get(ENVIRONMENT_VARIABLE, "").strip().lower() != "development":
             raise RuntimeError(f"{MODE_VARIABLE}=disabled requires {ENVIRONMENT_VARIABLE}=development")

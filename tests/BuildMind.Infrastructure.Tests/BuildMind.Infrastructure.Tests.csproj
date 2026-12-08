@@ -32,4 +32,8 @@
     <EmbeddedResource Include="Integration/Fixtures/M6D05SuccessResult.json" LogicalName="BuildMind.M6.D05.SuccessResult" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="CaptainIntegration/Fixtures/AiEditPlanGeometry.json" LogicalName="BuildMind.Tests.AiEditPlanGeometry" />
+  </ItemGroup>
+
 </Project>

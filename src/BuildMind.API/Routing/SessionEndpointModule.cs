@@ -1,4 +1,5 @@
 using BuildMind.API.Errors;
+using BuildMind.API.Security;
 using BuildMind.Application.Abstractions;
 using BuildMind.Application.Features.Auth.DTOs;
 using BuildMind.Application.Features.Auth.Services;
@@ -43,12 +44,14 @@ public sealed class RefreshTokenEndpointModule : IApiEndpointModule
     {
         var auth = apiV1.MapGroup("/auth").WithTags("Authentication");
 
-        auth.MapPost("/refresh", RefreshAsync)
+        var refresh = auth.MapPost("/refresh", RefreshAsync)
             .AllowAnonymous();
 
-        auth.MapPost("/logout", LogoutAsync)
+        var logout = auth.MapPost("/logout", LogoutAsync)
             .RequireAuthorization()
             .Produces(StatusCodes.Status204NoContent);
+
+        CorsConfiguration.AllowSessionCookie(apiV1, refresh, logout);
     }
 
     private static async Task<IResult> RefreshAsync(
@@ -58,10 +61,12 @@ public sealed class RefreshTokenEndpointModule : IApiEndpointModule
         CancellationToken cancellationToken)
     {
         context.Response.Headers["Cache-Control"] = "no-store";
-        var result = await sessions.RefreshAsync(request.RefreshToken, cancellationToken);
-        return result is null
-            ? Problem(401, "The session could not be refreshed.")
-            : Results.Ok(result);
+        var result = await sessions.RefreshAsync(SessionCookie.Read(context, request.RefreshToken), cancellationToken);
+        if (result is not null)
+            return Results.Ok(SessionCookie.Issue(context, result));
+
+        SessionCookie.Clear(context); // expired, revoked or replayed: the cookie is useless
+        return Problem(401, "The session could not be refreshed.");
     }
 
     private static async Task<IResult> LogoutAsync(
@@ -76,7 +81,8 @@ public sealed class RefreshTokenEndpointModule : IApiEndpointModule
             return Results.Unauthorized();
 
         // Same response whether or not the token existed or belonged to the caller.
-        await sessions.LogoutAsync(userId, request.RefreshToken, cancellationToken);
+        await sessions.LogoutAsync(userId, SessionCookie.Read(context, request.RefreshToken), cancellationToken);
+        SessionCookie.Clear(context);
         return Results.NoContent();
     }
 

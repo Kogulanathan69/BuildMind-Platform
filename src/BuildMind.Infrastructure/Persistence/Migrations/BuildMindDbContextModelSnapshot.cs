@@ -1633,6 +1633,11 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .HasColumnType("char(36)")
                         .HasColumnName("project_id");
 
+                    b.Property<string>("MeasurementBasis")
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)")
+                        .HasColumnName("measurement_basis");
+
                     b.Property<double?>("ReportedAreaM2")
                         .HasColumnType("double")
                         .HasColumnName("reported_area_m2");
@@ -1692,9 +1697,9 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_land_revisions_geometry_json_valid", "JSON_VALID(boundary_geometry_json)");
 
-                            t.HasCheckConstraint("ck_land_revisions_location", "(\r\n    location_locality_id IS NULL\r\n    AND location_locality_name IS NULL\r\n    AND location_latitude IS NULL\r\n    AND location_longitude IS NULL\r\n    AND location_source IS NULL\r\n    AND location_verification_status IS NULL\r\n    AND location_verification_provider IS NULL\r\n    AND location_verified_at_utc IS NULL\r\n)\r\nOR\r\n(\r\n    location_locality_name IS NOT NULL\r\n    AND CHAR_LENGTH(TRIM(location_locality_name)) BETWEEN 1 AND 200\r\n    AND (\r\n        location_locality_id IS NULL\r\n        OR CHAR_LENGTH(TRIM(location_locality_id)) BETWEEN 1 AND 100\r\n    )\r\n    AND location_source IS NOT NULL\r\n    AND location_source IN ('UserSelected', 'SurveyDocument', 'GeocodingProvider')\r\n    AND location_verification_status IS NOT NULL\r\n    AND location_verification_status IN ('NotVerified', 'Verified')\r\n    AND (\r\n        (location_latitude IS NULL AND location_longitude IS NULL)\r\n        OR\r\n        (\r\n            location_latitude IS NOT NULL\r\n            AND location_longitude IS NOT NULL\r\n            AND location_latitude BETWEEN -90 AND 90\r\n            AND location_longitude BETWEEN -180 AND 180\r\n        )\r\n    )\r\n    AND (\r\n        (\r\n            location_verification_status = 'NotVerified'\r\n            AND location_verification_provider IS NULL\r\n            AND location_verified_at_utc IS NULL\r\n        )\r\n        OR\r\n        (\r\n            location_verification_status = 'Verified'\r\n            AND location_source = 'GeocodingProvider'\r\n            AND location_verification_provider IS NOT NULL\r\n            AND CHAR_LENGTH(TRIM(location_verification_provider)) BETWEEN 1 AND 100\r\n            AND location_verified_at_utc IS NOT NULL\r\n        )\r\n    )\r\n)");
+                            t.HasCheckConstraint("ck_land_revisions_location", "(\n    location_locality_id IS NULL\n    AND location_locality_name IS NULL\n    AND location_latitude IS NULL\n    AND location_longitude IS NULL\n    AND location_source IS NULL\n    AND location_verification_status IS NULL\n    AND location_verification_provider IS NULL\n    AND location_verified_at_utc IS NULL\n)\nOR\n(\n    location_locality_name IS NOT NULL\n    AND CHAR_LENGTH(TRIM(location_locality_name)) BETWEEN 1 AND 200\n    AND (\n        location_locality_id IS NULL\n        OR CHAR_LENGTH(TRIM(location_locality_id)) BETWEEN 1 AND 100\n    )\n    AND location_source IS NOT NULL\n    AND location_source IN ('UserSelected', 'SurveyDocument', 'GeocodingProvider')\n    AND location_verification_status IS NOT NULL\n    AND location_verification_status IN ('NotVerified', 'Verified')\n    AND (\n        (location_latitude IS NULL AND location_longitude IS NULL)\n        OR\n        (\n            location_latitude IS NOT NULL\n            AND location_longitude IS NOT NULL\n            AND location_latitude BETWEEN -90 AND 90\n            AND location_longitude BETWEEN -180 AND 180\n        )\n    )\n    AND (\n        (\n            location_verification_status = 'NotVerified'\n            AND location_verification_provider IS NULL\n            AND location_verified_at_utc IS NULL\n        )\n        OR\n        (\n            location_verification_status = 'Verified'\n            AND location_source = 'GeocodingProvider'\n            AND location_verification_provider IS NOT NULL\n            AND CHAR_LENGTH(TRIM(location_verification_provider)) BETWEEN 1 AND 100\n            AND location_verified_at_utc IS NOT NULL\n        )\n    )\n)");
 
-                            t.HasCheckConstraint("ck_land_revisions_reported_area", "(\r\n    reported_area_original_value IS NULL\r\n    AND reported_area_unit IS NULL\r\n    AND reported_area_m2 IS NULL\r\n    AND reported_area_source_file_id IS NULL\r\n    AND reported_area_source_page_number IS NULL\r\n    AND reported_area_source_reference_text IS NULL\r\n    AND reported_area_review_status IS NULL\r\n)\r\nOR\r\n(\r\n    reported_area_original_value IS NOT NULL\r\n    AND reported_area_original_value > 0\r\n    AND reported_area_unit IS NOT NULL\r\n    AND reported_area_unit IN ('M2', 'FT2', 'Unknown')\r\n    AND reported_area_source_file_id IS NOT NULL\r\n    AND reported_area_review_status IS NOT NULL\r\n    AND reported_area_review_status IN\r\n        ('Unreviewed', 'ManualReviewRequired', 'ManuallyReviewed')\r\n    AND (\r\n        (\r\n            reported_area_unit = 'Unknown'\r\n            AND reported_area_m2 IS NULL\r\n        )\r\n        OR\r\n        (\r\n            reported_area_unit IN ('M2', 'FT2')\r\n            AND reported_area_m2 IS NOT NULL\r\n            AND reported_area_m2 > 0\r\n        )\r\n    )\r\n    AND (\r\n        reported_area_source_page_number IS NULL\r\n        OR reported_area_source_page_number > 0\r\n    )\r\n)");
+                            t.HasCheckConstraint("ck_land_revisions_reported_area", "(\n    reported_area_original_value IS NULL\n    AND reported_area_unit IS NULL\n    AND reported_area_m2 IS NULL\n    AND reported_area_source_file_id IS NULL\n    AND reported_area_source_page_number IS NULL\n    AND reported_area_source_reference_text IS NULL\n    AND reported_area_review_status IS NULL\n)\nOR\n(\n    reported_area_original_value IS NOT NULL\n    AND reported_area_original_value > 0\n    AND reported_area_unit IS NOT NULL\n    AND reported_area_unit IN ('M2', 'FT2', 'Unknown')\n    AND reported_area_source_file_id IS NOT NULL\n    AND reported_area_review_status IS NOT NULL\n    AND reported_area_review_status IN\n        ('Unreviewed', 'ManualReviewRequired', 'ManuallyReviewed')\n    AND (\n        (\n            reported_area_unit = 'Unknown'\n            AND reported_area_m2 IS NULL\n        )\n        OR\n        (\n            reported_area_unit IN ('M2', 'FT2')\n            AND reported_area_m2 IS NOT NULL\n            AND reported_area_m2 > 0\n        )\n    )\n    AND (\n        reported_area_source_page_number IS NULL\n        OR reported_area_source_page_number > 0\n    )\n)");
 
                             t.HasCheckConstraint("ck_land_revisions_revision_number", "revision_number > 0");
                         });
@@ -2238,6 +2243,656 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_plan_revisions_version", "version_number BETWEEN 1 AND 9223372036854775806");
                         });
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.ArchitectReviewV3Record", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("ArchitectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("architect_id");
+
+                    b.Property<Guid>("ArtifactJobId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("artifact_job_id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("EntriesJson")
+                        .IsRequired()
+                        .HasColumnType("json")
+                        .HasColumnName("entries_json");
+
+                    b.Property<string>("IntegrityHash")
+                        .IsRequired()
+                        .HasMaxLength(71)
+                        .HasColumnType("varchar(71)")
+                        .HasColumnName("integrity_hash");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("owner_id");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("plan_id");
+
+                    b.Property<string>("PolicyVersion")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("varchar(128)")
+                        .HasColumnName("policy_version");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("int")
+                        .HasColumnName("revision");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("varchar(24)")
+                        .HasColumnName("state");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_architect_reviews_v3");
+
+                    b.HasIndex("ArtifactJobId")
+                        .HasDatabaseName("ix_architect_reviews_v3_artifact_job_id");
+
+                    b.HasIndex("ArchitectId", "UpdatedAtUtc")
+                        .HasDatabaseName("ix_architect_reviews_v3_architect");
+
+                    b.HasIndex("OwnerId", "ProjectId")
+                        .HasDatabaseName("ix_architect_reviews_v3_owner_project");
+
+                    b.ToTable("architect_reviews_v3", (string)null);
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.ArtifactJobV3Record", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("id");
+
+                    b.Property<int>("ArtifactsDone")
+                        .HasColumnType("int")
+                        .HasColumnName("artifacts_done");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("int")
+                        .HasColumnName("attempts");
+
+                    b.Property<bool>("CancelRequested")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("cancel_requested");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("completed_at_utc");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("failure_code");
+
+                    b.Property<string>("GeometryHash")
+                        .IsRequired()
+                        .HasMaxLength(71)
+                        .HasColumnType("varchar(71)")
+                        .HasColumnName("geometry_hash");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("idempotency_key");
+
+                    b.Property<string>("KindsCsv")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("kinds");
+
+                    b.Property<DateTime?>("NextAttemptAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("next_attempt_at_utc");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("owner_id");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("plan_id");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("int")
+                        .HasColumnName("revision");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("state");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_artifact_jobs_v3");
+
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("ix_artifact_jobs_v3_project_id");
+
+                    b.HasIndex("OwnerId", "IdempotencyKey")
+                        .IsUnique()
+                        .HasDatabaseName("ux_artifact_jobs_v3_owner_idempotency");
+
+                    b.HasIndex("State", "NextAttemptAtUtc", "CreatedAtUtc")
+                        .HasDatabaseName("ix_artifact_jobs_v3_due");
+
+                    b.ToTable("artifact_jobs_v3", (string)null);
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.ArtifactV3Record", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("DrawingsVersion")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("drawings_version");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("expires_at_utc");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)")
+                        .HasColumnName("file_name");
+
+                    b.Property<string>("GeometryHash")
+                        .IsRequired()
+                        .HasMaxLength(71)
+                        .HasColumnType("varchar(71)")
+                        .HasColumnName("geometry_hash");
+
+                    b.Property<Guid>("JobId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("job_id");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("MediaType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("media_type");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("owner_id");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("plan_id");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("int")
+                        .HasColumnName("revision");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("sha256");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size_bytes");
+
+                    b.HasKey("Id")
+                        .HasName("pk_artifacts_v3");
+
+                    b.HasIndex("ExpiresAtUtc")
+                        .HasDatabaseName("ix_artifacts_v3_expires");
+
+                    b.HasIndex("JobId")
+                        .HasDatabaseName("ix_artifacts_v3_job_id");
+
+                    b.HasIndex("OwnerId", "JobId")
+                        .HasDatabaseName("ix_artifacts_v3_owner_job");
+
+                    b.ToTable("artifacts_v3", (string)null);
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.GenerationAlternativeV3Record", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AlternativeId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("alternative_id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("Footprint")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("footprint");
+
+                    b.Property<Guid>("JobId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("job_id");
+
+                    b.Property<int>("Ordinal")
+                        .HasColumnType("int")
+                        .HasColumnName("ordinal");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("owner_id");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("json")
+                        .HasColumnName("payload_json");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("plan_id");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<string>("Strategy")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("strategy");
+
+                    b.HasKey("Id")
+                        .HasName("pk_generation_alternatives_v3");
+
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("ix_generation_alternatives_v3_project_id");
+
+                    b.HasIndex("JobId", "AlternativeId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_generation_alternatives_v3_job_alt");
+
+                    b.HasIndex("OwnerId", "ProjectId", "JobId")
+                        .HasDatabaseName("ix_generation_alternatives_v3_owner_project_job");
+
+                    b.ToTable("generation_alternatives_v3", (string)null);
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.GenerationOutcomeV3Record", b =>
+                {
+                    b.Property<Guid>("JobId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("job_id");
+
+                    b.Property<string>("ContractVersion")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("contract_version");
+
+                    b.Property<string>("CorrelationId")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("correlation_id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CustomerMessage")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("customer_message");
+
+                    b.Property<string>("EngineVersion")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("engine_version");
+
+                    b.Property<string>("EvidenceStatus")
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("evidence_status");
+
+                    b.Property<int>("FeasibleDistinctConcepts")
+                        .HasColumnType("int")
+                        .HasColumnName("feasible_distinct_concepts");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("owner_id");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("json")
+                        .HasColumnName("payload_json");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<string>("ReasonCategory")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("reason_category");
+
+                    b.Property<string>("ReasonCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("reason_code");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("status");
+
+                    b.HasKey("JobId")
+                        .HasName("pk_generation_outcomes_v3");
+
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("ix_generation_outcomes_v3_project_id");
+
+                    b.HasIndex("OwnerId", "ProjectId")
+                        .HasDatabaseName("ix_generation_outcomes_v3_owner_project");
+
+                    b.ToTable("generation_outcomes_v3", (string)null);
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.PlanRevisionV3Record", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ChangeSummary")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("change_summary");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("GeometryJson")
+                        .IsRequired()
+                        .HasColumnType("longtext")
+                        .HasColumnName("geometry_json");
+
+                    b.Property<string>("IntegrityHash")
+                        .IsRequired()
+                        .HasMaxLength(71)
+                        .HasColumnType("varchar(71)")
+                        .HasColumnName("integrity_hash");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("owner_id");
+
+                    b.Property<string>("ParentIntegrityHash")
+                        .HasMaxLength(71)
+                        .HasColumnType("varchar(71)")
+                        .HasColumnName("parent_integrity_hash");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("plan_id");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<string>("RegulationContextJson")
+                        .HasColumnType("json")
+                        .HasColumnName("regulation_context_json");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("int")
+                        .HasColumnName("revision");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("source");
+
+                    b.HasKey("Id")
+                        .HasName("pk_plan_revisions_v3");
+
+                    b.HasIndex("IntegrityHash")
+                        .IsUnique()
+                        .HasDatabaseName("ux_plan_revisions_v3_integrity_hash");
+
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("ix_plan_revisions_v3_project_id");
+
+                    b.HasIndex("OwnerId", "ProjectId")
+                        .HasDatabaseName("ix_plan_revisions_v3_owner_project");
+
+                    b.HasIndex("PlanId", "Revision")
+                        .IsUnique()
+                        .HasDatabaseName("ux_plan_revisions_v3_plan_revision");
+
+                    b.ToTable("plan_revisions_v3", (string)null);
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.RefinementProposalV3Record", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("id");
+
+                    b.Property<string>("BaseIntegrityHash")
+                        .IsRequired()
+                        .HasMaxLength(71)
+                        .HasColumnType("varchar(71)")
+                        .HasColumnName("base_integrity_hash");
+
+                    b.Property<int>("BaseRevision")
+                        .HasColumnType("int")
+                        .HasColumnName("base_revision");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("Interpreter")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("interpreter");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("varchar(24)")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("OperationsJson")
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("operations_json");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("owner_id");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("plan_id");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<string>("ProposalId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("proposal_id");
+
+                    b.Property<string>("RequestText")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("request_text");
+
+                    b.Property<string>("RequirementsPatchJson")
+                        .HasColumnType("text")
+                        .HasColumnName("requirements_patch_json");
+
+                    b.Property<string>("ResultIntegrityHash")
+                        .HasMaxLength(71)
+                        .HasColumnType("varchar(71)")
+                        .HasColumnName("result_integrity_hash");
+
+                    b.Property<long>("RowVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("row_version");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("state");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("title");
+
+                    b.HasKey("Id")
+                        .HasName("pk_refinement_proposals_v3");
+
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("ix_refinement_proposals_v3_project_id");
+
+                    b.HasIndex("OwnerId", "PlanId", "ProposalId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_refinement_proposals_v3_owner_plan_proposal");
+
+                    b.ToTable("refinement_proposals_v3", (string)null);
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.RequirementsRevisionV3Record", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ConflictsJson")
+                        .IsRequired()
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("conflicts_json");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("owner_id");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("payload_json");
+
+                    b.Property<string>("PayloadSha256")
+                        .IsRequired()
+                        .HasMaxLength(71)
+                        .HasColumnType("varchar(71)")
+                        .HasColumnName("payload_sha256");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("int")
+                        .HasColumnName("revision");
+
+                    b.Property<bool>("Valid")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("valid");
+
+                    b.HasKey("Id")
+                        .HasName("pk_requirements_revisions_v3");
+
+                    b.HasIndex("OwnerId")
+                        .HasDatabaseName("ix_requirements_revisions_v3_owner_id");
+
+                    b.HasIndex("ProjectId", "Revision")
+                        .IsUnique()
+                        .HasDatabaseName("ux_requirements_revisions_v3_project_revision");
+
+                    b.ToTable("requirements_revisions_v3", (string)null);
                 });
 
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Planning.GenerationCandidateRecord", b =>
@@ -2838,6 +3493,134 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                     b.ToTable("refresh_tokens", (string)null);
                 });
 
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.RegulationV3.RegulationRulePublicationEventRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("action");
+
+                    b.Property<Guid>("Actor")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("actor");
+
+                    b.Property<DateTime>("AtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("at_utc");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("note");
+
+                    b.Property<Guid>("RuleVersionId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("rule_version_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_regulation_rule_publication_events");
+
+                    b.HasIndex("RuleVersionId")
+                        .HasDatabaseName("ix_regulation_rule_publication_events_rule_version");
+
+                    b.ToTable("regulation_rule_publication_events", (string)null);
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.RegulationV3.RegulationRuleVersionRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(48)
+                        .HasColumnType("varchar(48)")
+                        .HasColumnName("category");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTime>("EffectiveFrom")
+                        .HasColumnType("date")
+                        .HasColumnName("effective_from");
+
+                    b.Property<DateTime?>("EffectiveTo")
+                        .HasColumnType("date")
+                        .HasColumnName("effective_to");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("payload_json");
+
+                    b.Property<string>("PayloadSha256")
+                        .IsRequired()
+                        .HasMaxLength(71)
+                        .HasColumnType("varchar(71)")
+                        .HasColumnName("payload_sha256");
+
+                    b.Property<string>("Publication")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("publication");
+
+                    b.Property<DateTime>("ReviewedOn")
+                        .HasColumnType("date")
+                        .HasColumnName("reviewed_on");
+
+                    b.Property<string>("ReviewerId")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)")
+                        .HasColumnName("reviewer_id");
+
+                    b.Property<long>("RowVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("row_version");
+
+                    b.Property<string>("RuleId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)")
+                        .HasColumnName("rule_id");
+
+                    b.Property<bool>("Synthetic")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("synthetic");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("int")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_regulation_rule_versions");
+
+                    b.HasIndex("CreatedBy")
+                        .HasDatabaseName("ix_regulation_rule_versions_created_by");
+
+                    b.HasIndex("Publication")
+                        .HasDatabaseName("ix_regulation_rule_versions_publication");
+
+                    b.HasIndex("RuleId", "Version")
+                        .IsUnique()
+                        .HasDatabaseName("ux_regulation_rule_versions_rule_version");
+
+                    b.ToTable("regulation_rule_versions", (string)null);
+                });
+
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.RequirementHeadRecord", b =>
                 {
                     b.Property<Guid>("ProjectId")
@@ -2953,6 +3736,101 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                     b.ToTable("requirement_mutation_receipts", (string)null);
                 });
 
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Survey.ProjectLocationPinRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<double>("Latitude")
+                        .HasColumnType("double")
+                        .HasColumnName("latitude");
+
+                    b.Property<string>("LocalityName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)")
+                        .HasColumnName("locality_name");
+
+                    b.Property<double>("Longitude")
+                        .HasColumnType("double")
+                        .HasColumnName("longitude");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<Guid>("UpdatedBy")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("updated_by");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int")
+                        .HasColumnName("version");
+
+                    b.HasKey("ProjectId")
+                        .HasName("pk_project_location_pins");
+
+                    b.HasIndex("UpdatedBy")
+                        .HasDatabaseName("ix_project_location_pins_updated_by");
+
+                    b.ToTable("project_location_pins", (string)null);
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Survey.SurveyBoundaryDraftRecord", b =>
+                {
+                    b.Property<Guid>("SurveyId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("survey_id");
+
+                    b.Property<string>("DraftJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("draft_json");
+
+                    b.Property<Guid>("ExtractionId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("extraction_id");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)")
+                        .HasColumnName("status");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<Guid>("UpdatedBy")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("updated_by");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("int")
+                        .HasColumnName("version");
+
+                    b.HasKey("SurveyId")
+                        .HasName("pk_survey_boundary_drafts");
+
+                    b.HasIndex("ExtractionId")
+                        .HasDatabaseName("ix_survey_boundary_drafts_extraction_id");
+
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("ix_survey_boundary_drafts_project_id");
+
+                    b.HasIndex("UpdatedBy")
+                        .HasDatabaseName("ix_survey_boundary_drafts_updated_by");
+
+                    b.ToTable("survey_boundary_drafts", (string)null);
+                });
+
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Survey.SurveyExtractionRecord", b =>
                 {
                     b.Property<Guid>("ExtractionId")
@@ -3055,6 +3933,75 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ux_survey_extraction_reviews_version");
 
                     b.ToTable("survey_extraction_reviews", (string)null);
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Survey.SurveyFieldReviewRecord", b =>
+                {
+                    b.Property<Guid>("ReviewId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("review_id");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<Guid>("ExtractionId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("extraction_id");
+
+                    b.Property<string>("FieldsJson")
+                        .IsRequired()
+                        .HasColumnType("mediumtext")
+                        .HasColumnName("fields_json");
+
+                    b.Property<string>("LocationExplanation")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)")
+                        .HasColumnName("location_explanation");
+
+                    b.Property<string>("LocationOutcome")
+                        .HasMaxLength(24)
+                        .HasColumnType("varchar(24)")
+                        .HasColumnName("location_outcome");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(1000)
+                        .HasColumnType("varchar(1000)")
+                        .HasColumnName("note");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("project_id");
+
+                    b.Property<Guid>("ReviewedBy")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("reviewed_by");
+
+                    b.Property<Guid>("SurveyId")
+                        .HasColumnType("char(36)")
+                        .HasColumnName("survey_id");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("int")
+                        .HasColumnName("version");
+
+                    b.HasKey("ReviewId")
+                        .HasName("pk_survey_field_reviews");
+
+                    b.HasIndex("ExtractionId")
+                        .HasDatabaseName("ix_survey_field_reviews_extraction_id");
+
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("ix_survey_field_reviews_project_id");
+
+                    b.HasIndex("ReviewedBy")
+                        .HasDatabaseName("ix_survey_field_reviews_reviewed_by");
+
+                    b.HasIndex("SurveyId", "Version")
+                        .IsUnique()
+                        .HasDatabaseName("ux_survey_field_reviews_version");
+
+                    b.ToTable("survey_field_reviews", (string)null);
                 });
 
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Survey.SurveyRecord", b =>
@@ -3687,6 +4634,149 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_plan_revisions_parent");
                 });
 
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.ArchitectReviewV3Record", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ArchitectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_architect_reviews_v3_users_architect_id");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.PlanV3.ArtifactJobV3Record", null)
+                        .WithMany()
+                        .HasForeignKey("ArtifactJobId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_architect_reviews_v3_artifact_jobs_v3_job_id");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_architect_reviews_v3_users_owner_id");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.ArtifactJobV3Record", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_artifact_jobs_v3_users_owner_id");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_artifact_jobs_v3_projects_project_id");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.ArtifactV3Record", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.PlanV3.ArtifactJobV3Record", null)
+                        .WithMany()
+                        .HasForeignKey("JobId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_artifacts_v3_artifact_jobs_v3_job_id");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_artifacts_v3_users_owner_id");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.GenerationAlternativeV3Record", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_generation_alternatives_v3_users_owner_id");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_generation_alternatives_v3_projects_project_id");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.GenerationOutcomeV3Record", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_generation_outcomes_v3_users_owner_id");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_generation_outcomes_v3_projects_project_id");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.PlanRevisionV3Record", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_plan_revisions_v3_users_owner_id");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_plan_revisions_v3_projects_project_id");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.RefinementProposalV3Record", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_refinement_proposals_v3_users_owner_id");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_refinement_proposals_v3_projects_project_id");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.PlanV3.RequirementsRevisionV3Record", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_requirements_revisions_v3_users_owner_id");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_requirements_revisions_v3_projects_project_id");
+                });
+
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Planning.GenerationCandidateRecord", b =>
                 {
                     b.HasOne("BuildMind.Infrastructure.Persistence.Records.Planning.GenerationJobRecord", null)
@@ -3840,6 +4930,26 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .HasConstraintName("fk_refresh_tokens_users_user_id");
                 });
 
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.RegulationV3.RegulationRulePublicationEventRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.RegulationV3.RegulationRuleVersionRecord", null)
+                        .WithMany()
+                        .HasForeignKey("RuleVersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_regulation_rule_publication_events_rule_versions");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.RegulationV3.RegulationRuleVersionRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_regulation_rule_versions_users_created_by");
+                });
+
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.RequirementHeadRecord", b =>
                 {
                     b.HasOne("BuildMind.Infrastructure.Persistence.Records.ProjectRecord", null)
@@ -3877,6 +4987,54 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_requirement_mutation_receipts_revision");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Survey.ProjectLocationPinRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_project_location_pins_projects");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("UpdatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_project_location_pins_users");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Survey.SurveyBoundaryDraftRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.Survey.SurveyExtractionRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ExtractionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_survey_boundary_drafts_extractions");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_survey_boundary_drafts_projects");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.Survey.SurveyRecord", null)
+                        .WithMany()
+                        .HasForeignKey("SurveyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_survey_boundary_drafts_surveys");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("UpdatedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_survey_boundary_drafts_users");
                 });
 
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Survey.SurveyExtractionRecord", b =>
@@ -3918,6 +5076,30 @@ namespace BuildMind.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_survey_extraction_reviews_users");
+                });
+
+            modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Survey.SurveyFieldReviewRecord", b =>
+                {
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.Survey.SurveyExtractionRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ExtractionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_survey_field_reviews_extractions");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.ProjectRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_survey_field_reviews_projects");
+
+                    b.HasOne("BuildMind.Infrastructure.Persistence.Records.UserRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ReviewedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_survey_field_reviews_users");
                 });
 
             modelBuilder.Entity("BuildMind.Infrastructure.Persistence.Records.Survey.SurveyRecord", b =>

@@ -3,7 +3,7 @@ set -Eeuo pipefail
 umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-STATE="${HOME}/.local/share/buildmind-integration-20261201"
+STATE="${BM_STATE:-${HOME}/.local/share/buildmind-v3-int}"
 SECRETS="${STATE}/secrets"
 INIT="${STATE}/mysql-init"
 

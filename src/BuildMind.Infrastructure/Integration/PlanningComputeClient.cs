@@ -12,12 +12,14 @@ namespace BuildMind.Infrastructure.Integration;
 /// Generation responses are accepted only after the existing strict M6 contract boundary parses them
 /// (<see cref="GenerationContractBoundary"/>), which is the live C#↔Python contract-parity check.
 /// </summary>
-internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlanningComputeClient
+internal sealed class PlanningComputeClient(PythonServiceClient python, CaptainIntegration.V3.V3RunCapture? v3Capture = null)
+    : IPlanningComputeClient
 {
     private const string LandSchema = "captain-land-validation/1";
     private const string FeasibilitySchema = "captain-land-feasibility/1";
     private const string RunSchema = "captain-generation-run/1";
     private const string RunSchemaV2 = "captain-generation-run/2";
+    private const string RunSchemaV3 = "captain-generation-run/3";
     private const string PlanSchema = "captain-plan-validation/2";
 
     public async Task<LandCheckResult> ValidateLandAsync(Guid projectId, Guid landRevisionId, MetricLandDto land, CancellationToken token)
@@ -124,30 +126,7 @@ internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlann
             : new
             {
                 schemaVersion = RunSchemaV2,
-                input = new
-                {
-                    schemaVersion = input.SchemaVersion,
-                    projectId = input.ProjectId,
-                    landRevisionId = input.LandRevisionId,
-                    requirementsRevisionId = input.RequirementsRevisionId,
-                    land = input.Land,
-                    floorCount = input.RoomProgram.EffectiveFloorCount,
-                    roomProgram = new
-                    {
-                        level = 0,
-                        catalogueVersion = input.RoomProgram.CatalogueVersion,
-                        rooms = input.RoomProgram.Rooms.Select(r => new
-                        {
-                            slotId = r.SlotId,
-                            roomType = r.RoomType,
-                            dimensions = r.Dimensions,
-                            floorLevel = r.AssignedFloorLevel,
-                        }),
-                    },
-                    adjacencyPreferences = input.AdjacencyPreferences,
-                    regulatoryEvidence = input.RegulatoryEvidence,
-                    seed = input.Seed,
-                },
+                input = ExtendedInput(input),
                 syntheticReviewedSetbacks,
                 applicableConstraints,
             };
@@ -155,13 +134,131 @@ internal sealed class PlanningComputeClient(PythonServiceClient python) : IPlann
             payload, (_, _) => true, token).ConfigureAwait(false);
         try
         {
-            return GenerationContractBoundary.Parse<GenerationResultDto>(raw.GetRawText());
+            var bodyJson = raw.ValueKind == JsonValueKind.Object && raw.TryGetProperty("v3", out _)
+                ? StripV3Property(raw)
+                : raw.GetRawText();
+            return GenerationContractBoundary.Parse<GenerationResultDto>(bodyJson);
         }
         catch (GenerationContractException)
         {
             throw new DependencyFailureException(PythonServiceClient.DependencyName, DependencyFailureKind.MalformedResponse);
         }
     }
+
+    private static readonly JsonSerializerOptions RegulationContextJson = new(JsonSerializerDefaults.Web); // as InternalServiceClient sends
+
+    public Task<GenerationResultDto> RunGenerationV3Async(GenerationInputDto input, SiteContextV3Dto site,
+        RegulationContextV3Dto regulation, DesignInputsV3Dto design, CancellationToken token) =>
+        RunGenerationV3Async(input, site, regulation, design, null, token);
+
+    public async Task<GenerationResultDto> RunGenerationV3Async(GenerationInputDto input, SiteContextV3Dto site,
+        RegulationContextV3Dto regulation, DesignInputsV3Dto design, JsonElement? requirements, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        ArgumentNullException.ThrowIfNull(regulation);
+        ArgumentNullException.ThrowIfNull(design);
+        var payload = new
+        {
+            schemaVersion = RunSchemaV3,
+            input = ExtendedInput(input),
+            site = new
+            {
+                northBearingDeg = site.NorthBearingDeg,
+                boundaryProvenance = site.BoundaryProvenance,
+                edgeRoles = site.EdgeRoles,
+                roadCentrelines = site.RoadCentrelines,
+                exclusions = site.Exclusions.Select(e => new { kind = e.Kind, polygon = e.Polygon, provenance = e.Provenance, label = e.Label }),
+            },
+            regulation = new
+            {
+                jurisdictionId = regulation.JurisdictionId,
+                onDate = regulation.OnDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                zone = regulation.Zone,
+                buildingUse = regulation.BuildingUse,
+                buildingType = regulation.BuildingType,
+                roadClass = regulation.RoadClass,
+                rules = regulation.Rules,
+                realRuleActivationAuthorised = false, // STEP 8B / G06 hold: never true from this client
+            },
+            design = new { floorToFloorM = design.FloorToFloorM, plinthM = design.PlinthM, parapetM = design.ParapetM },
+            requirements, // bm-requirements/3.0 or null (WP01)
+            correlationId = v3Capture?.CorrelationId ?? System.Diagnostics.Activity.Current?.TraceId.ToString(),
+            timeLimitSeconds = v3Capture?.TimeLimitSeconds,
+        };
+        var raw = await python.PostJsonVerifiedAsync<object, JsonElement>("internal/v1/generation/run",
+            payload, (_, _) => true, token).ConfigureAwait(false);
+        if (v3Capture is not null)
+        {
+            v3Capture.LastV3Block = raw.TryGetProperty("v3", out var v3Block) ? v3Block.Clone() : null;
+            v3Capture.LastV3Outcome = CaptainIntegration.V3.V3RunOutcome.From(v3Capture.LastV3Block);
+            // A V3 request that comes back without the V3 contract, or reporting another engine, is a dependency
+            // failure: V2 output is never passed off as a V3 result (WP08).
+            if (v3Capture.LastV3Outcome is not { EngineVersion: "v3" })
+                throw new DependencyFailureException(PythonServiceClient.DependencyName, DependencyFailureKind.UnexpectedResponse);
+            // The exact land + regulation context of this run (serialised as sent), kept for per-revision evidence.
+            var sent = JsonSerializer.SerializeToElement(payload, RegulationContextJson);
+            int? parking = requirements is { ValueKind: JsonValueKind.Object } rq && rq.TryGetProperty("parkingSpaces", out var ps)
+                && ps.ValueKind == JsonValueKind.Number ? ps.GetInt32() : null;
+            v3Capture.LastRegulationContextJson = JsonSerializer.Serialize(new
+            {
+                land = sent.GetProperty("input").GetProperty("land"), regulation = sent.GetProperty("regulation"), parkingSpaces = parking,
+            }, RegulationContextJson);
+        }
+        try
+        {
+            var bodyJson = raw.ValueKind == JsonValueKind.Object && raw.TryGetProperty("v3", out _)
+                ? StripV3Property(raw)
+                : raw.GetRawText();
+            return GenerationContractBoundary.Parse<GenerationResultDto>(bodyJson);
+        }
+        catch (GenerationContractException)
+        {
+            throw new DependencyFailureException(PythonServiceClient.DependencyName, DependencyFailureKind.MalformedResponse);
+        }
+    }
+
+
+    private static string StripV3Property(JsonElement obj)
+    {
+        using var buffer = new System.IO.MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            foreach (var prop in obj.EnumerateObject())
+            {
+                if (!string.Equals(prop.Name, "v3", StringComparison.Ordinal))
+                    prop.WriteTo(writer);
+            }
+            writer.WriteEndObject();
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
+    private static object ExtendedInput(GenerationInputDto input) =>
+        new
+        {
+            schemaVersion = input.SchemaVersion,
+            projectId = input.ProjectId,
+            landRevisionId = input.LandRevisionId,
+            requirementsRevisionId = input.RequirementsRevisionId,
+            land = input.Land,
+            floorCount = input.RoomProgram.EffectiveFloorCount,
+            roomProgram = new
+            {
+                level = 0,
+                catalogueVersion = input.RoomProgram.CatalogueVersion,
+                rooms = input.RoomProgram.Rooms.Select(r => new
+                {
+                    slotId = r.SlotId,
+                    roomType = r.RoomType,
+                    dimensions = r.Dimensions,
+                    floorLevel = r.AssignedFloorLevel,
+                }),
+            },
+            adjacencyPreferences = input.AdjacencyPreferences,
+            regulatoryEvidence = input.RegulatoryEvidence,
+            seed = input.Seed,
+        };
 
     public async Task<PlanCheckResult> ValidatePlanAsync(PlanCheckRequest request, CancellationToken token)
     {
@@ -327,6 +424,86 @@ internal sealed class SurveyExtractionClient(PythonServiceClient python) : ISurv
             if (System.Text.Encoding.UTF8.GetByteCount(json) > 512 * 1024)
                 throw new FormatException();
             return new SurveyExtractionOutput(outcome, method, json);
+        }
+        catch (Exception exception) when (exception is FormatException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new DependencyFailureException(PythonServiceClient.DependencyName, DependencyFailureKind.MalformedResponse);
+        }
+    }
+}
+
+/// <summary>
+/// Offline location comparison (<c>POST /internal/v1/survey/location-check</c>). Only the selected location and the
+/// survey's place names are sent to the private service; no document and no external provider.
+/// </summary>
+internal sealed class LocationComparisonClient(PythonServiceClient python) : ILocationComparisonClient
+{
+    private const string Schema = "captain-survey-location/1";
+
+    public async Task<LocationComparison> CompareAsync(SelectedProjectLocation? selected, IReadOnlyDictionary<string, string> survey,
+        CancellationToken token)
+    {
+        var raw = await python.PostJsonVerifiedAsync<object, JsonElement>("internal/v1/survey/location-check", new
+        {
+            schemaVersion = Schema,
+            selected = selected is null ? null : new { localityName = selected.LocalityName, latitude = selected.Latitude, longitude = selected.Longitude },
+            survey,
+        }, (_, _) => true, token).ConfigureAwait(false);
+        try
+        {
+            var outcome = raw.GetProperty("outcome").GetString();
+            if (raw.GetProperty("schemaVersion").GetString() != Schema || raw.GetProperty("exactParcel").GetString() != "NOT_VERIFIED"
+                || outcome is not ("CONSISTENT" or "POSSIBLE_MATCH" or "POSSIBLE_MISMATCH" or "CLEAR_MISMATCH"
+                    or "INSUFFICIENT_INFORMATION" or "VALIDATION_UNAVAILABLE" or "APPROXIMATE_CONSISTENT" or "GEOCODING_UNAVAILABLE"))
+                throw new FormatException();
+            var distance = raw.GetProperty("distanceMetres");
+            return new LocationComparison(outcome, "NOT_VERIFIED", Strings(raw.GetProperty("reasons")),
+                raw.GetProperty("evidence").EnumerateArray().Take(20).Select(e => new LocationEvidence(
+                    e.GetProperty("source").GetString() ?? "", e.GetProperty("field").GetString() ?? "",
+                    e.GetProperty("value").GetString() ?? "")).ToArray(),
+                distance.ValueKind == JsonValueKind.Number ? distance.GetDouble() : null,
+                // Derived here, so a faulty answer can never switch the acknowledgement off.
+                outcome is "POSSIBLE_MISMATCH" or "CLEAR_MISMATCH", Strings(raw.GetProperty("uncertainty")));
+        }
+        catch (Exception exception) when (exception is FormatException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new DependencyFailureException(PythonServiceClient.DependencyName, DependencyFailureKind.MalformedResponse);
+        }
+    }
+
+    private static string[] Strings(JsonElement list) => list.EnumerateArray().Take(20).Select(e => e.GetString() ?? "").ToArray();
+}
+
+/// <summary>Draws one page of a stored survey PDF (<c>POST /internal/v1/survey/page-image</c>) for the viewer.</summary>
+internal sealed class SurveyPageRenderer(PythonServiceClient python) : ISurveyPageRenderer
+{
+    private const string Schema = "captain-survey-page/1";
+
+    public async Task<SurveyPageImage?> RenderAsync(byte[] pdf, string sha256, int pageNumber, CancellationToken token)
+    {
+        JsonElement raw;
+        try
+        {
+            raw = await python.PostJsonVerifiedAsync<object, JsonElement>("internal/v1/survey/page-image", new
+            {
+                schemaVersion = Schema, mediaType = "application/pdf", pageNumber, byteLength = pdf.Length, sha256,
+                contentBase64 = Convert.ToBase64String(pdf),
+            }, (_, _) => true, token).ConfigureAwait(false);
+        }
+        catch (DependencyFailureException failure) when (failure is { Kind: DependencyFailureKind.UnexpectedResponse, StatusCode: 422 })
+        {
+            return null; // no such page, or a document that cannot be drawn
+        }
+        try
+        {
+            if (raw.GetProperty("schemaVersion").GetString() != Schema || raw.GetProperty("mediaType").GetString() != "image/png")
+                throw new FormatException();
+            var png = Convert.FromBase64String(raw.GetProperty("contentBase64").GetString() ?? "");
+            if (png.Length is 0 or > 3_000_000 || png.Length < 8 || png[0] != 0x89 || png[1] != 0x50)
+                throw new FormatException();
+            var (number, count) = (raw.GetProperty("pageNumber").GetInt32(), raw.GetProperty("pageCount").GetInt32());
+            if (number != pageNumber || count is < 1 or > 500) throw new FormatException();
+            return new SurveyPageImage(number, count, raw.GetProperty("width").GetInt32(), raw.GetProperty("height").GetInt32(), png);
         }
         catch (Exception exception) when (exception is FormatException or KeyNotFoundException or InvalidOperationException)
         {

@@ -220,12 +220,16 @@ public sealed partial class RegulationRetrievalEndpointModule : IApiEndpointModu
             },
             p.Warnings)).ToArray();
 
+        // Extracted PDF text can be broken (legacy Sinhala fonts, table fragments), so it is never pasted into the reply:
+        // the reply names where to look and the passages stay available under the sources.
         string answer = citations.Length > 0
-            ? "Relevant excerpts found: " + string.Join(" ", citations.Take(3).Select(c => $"[{c.SourceTitle}, p.{c.Page}] {c.Excerpt.Trim()}"))
+            ? "I could not write a summary just now. These sources are the most relevant to your question:\n" +
+              string.Join("\n", citations.Select(c => $"• [{c.SourceTitle}, p.{c.Page}]").Distinct().Take(3)) +
+              "\nOpen the sources below to read them, and confirm any measurement with your local authority or an architect."
             : "No matching regulatory source excerpts were found for your question and jurisdiction criteria.";
         if (publishedRuleSets is { Count: > 0 })
         {
-            answer += " Published constraint sets on record: " + string.Join(", ", publishedRuleSets.Select(s => $"{s.Jurisdiction} ({s.RuleSetVersion})")) + ".";
+            answer += "\nPublished constraint sets on record: " + string.Join(", ", publishedRuleSets.Select(s => $"{s.Jurisdiction} ({s.RuleSetVersion})")) + ".";
         }
         var warnings = evidence.Warnings.ToList();
         if (pendingCandidateCount > 0)
@@ -309,7 +313,8 @@ public sealed record AssistantQuestionHttpRequest(
     string? Question,
     string? Jurisdiction = null,
     string[]? DocumentIds = null,
-    int? MaxResults = null);
+    int? MaxResults = null,
+    string? Language = null);
 
 public sealed record AssistantResponseHttpResponse(
     string ContractVersion,

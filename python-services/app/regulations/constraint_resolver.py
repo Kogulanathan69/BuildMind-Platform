@@ -14,4 +14,6 @@ def resolve_constraint_gaps(constraints: ApplicableRegulatoryConstraints | None)
         gaps.append("REGULATION_JURISDICTION_UNRESOLVED")
     if constraints.unresolvedCategories:
         gaps.append("REGULATION_REVIEW_REQUIRED")
+    if constraints.maxBuildingHeightM is not None and constraints.assumedFloorHeightM is None:
+        gaps.append("REGULATION_REVIEW_REQUIRED")  # height limit cannot be checked without a floor height
     return list(dict.fromkeys(gaps))

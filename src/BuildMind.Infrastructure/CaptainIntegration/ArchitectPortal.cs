@@ -255,6 +255,13 @@ internal sealed class MySqlArchitectPortalStore(
          where a.RecipientId == recipientId && a.IsListed && a.AcceptingRequests && a.VerificationStatus == ArchitectVerification.Verified && u.IsActive
          select a).AnyAsync(token);
 
+    /// <summary>Account of an eligible recipient (same rule as <see cref="IsEligibleAsync"/>), or null.</summary>
+    internal static Task<Guid?> EligibleUserAsync(BuildMindDbContext context, Guid recipientId, CancellationToken token) =>
+        (from a in context.Set<ArchitectProfileRecord>().AsNoTracking()
+         join u in context.Set<UserRecord>().AsNoTracking() on a.UserId equals u.Id
+         where a.RecipientId == recipientId && a.IsListed && a.AcceptingRequests && a.VerificationStatus == ArchitectVerification.Verified && u.IsActive
+         select (Guid?)a.UserId).FirstOrDefaultAsync(token);
+
     public async Task<ArchitectProfileView?> ProfileForUserAsync(Guid userId, CancellationToken token) =>
         await context.Set<ArchitectProfileRecord>().AsNoTracking().SingleOrDefaultAsync(a => a.UserId == userId, token).ConfigureAwait(false)
             is { } a ? View(a) : null;

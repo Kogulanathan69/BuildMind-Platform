@@ -10,6 +10,11 @@ class PageText:
 
     page_number: int
     text: str
+    # OCR only: (text, x0, y0, x1, y1, confidence) per word, in the units of ``size``.
+    words: tuple = ()
+    size: tuple = (0, 0)
+    # OCR only: degrees the page was turned clockwise before reading (words are in the upright frame).
+    turn: int = 0
 
     def __post_init__(self) -> None:
         if self.page_number < 1:

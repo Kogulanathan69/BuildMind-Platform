@@ -15826,6 +15826,11 @@
             "type": "integer",
             "format": "int32",
             "nullable": true
+          },
+          "language": {
+            "type": "string",
+            "description": "Optional answer language: en, ta or tanglish. Any other value, or none, follows the language of the question.",
+            "nullable": true
           }
         },
         "additionalProperties": false

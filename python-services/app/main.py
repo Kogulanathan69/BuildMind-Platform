@@ -15,6 +15,16 @@ from pydantic import Field, RootModel, ValidationError
 from typing import Annotated, Union
 from app.internal.auth import AUTH_HEADER, REQUIRED_WITHOUT_TOKENS, InternalAuth
 from app.internal.generation import ExtendedGenerationRunRequest, GenerationRunRequest, run_generation
+from app.internal.generation_v3 import (
+    EnvelopeEvaluationRequestV3,
+    GeometryUpgradeRequestV3,
+    RegulationValidationRequestV3,
+    GenerationRunRequestV3,
+    evaluate_envelope_request,
+    run_generation_v3,
+    upgrade_geometry_request,
+    validate_regulation_request,
+)
 from app.plans.generation.routes import router as plans_generation_router
 from app.internal.land import DependencyUnavailable as LandDependencyUnavailable
 from app.internal.land import LandFeasibilityRequest, LandValidationRequest, assess_land_feasibility, validate_land
@@ -29,6 +39,11 @@ from app.geometry.land.contracts import LandGeometryValidationRequest
 from app.geometry.land.routes import validate_land_geometry
 from app.internal.survey_extract import IntegrityRejected, SurveyExtractRequest
 from app.internal.survey_extract import extract as extract_survey
+from app.internal.survey_location import SurveyLocationRequest
+from app.internal.survey_page import IntegrityRejected as PageRejected
+from app.internal.survey_page import SurveyPageRequest
+from app.internal.survey_page import render as render_survey_page
+from app.internal.survey_location import compare as compare_survey_location
 from app.plans.d06.d05_comparison_bridge import D05ComparisonBridgeError, compare_candidates_payload
 from app.validation.boundary import ContractJsonError, parse_contract_json
 from app.validation.boundary import _unique_members as _unique_json_members
@@ -47,13 +62,23 @@ EXACT_PLAN_MAX_BODY_BYTES = 8 * 1024 * 1024
 
 
 GenerationRunEnvelope = RootModel[
-    Annotated[Union[GenerationRunRequest, ExtendedGenerationRunRequest], Field(discriminator="schemaVersion")]
+    Annotated[
+        Union[GenerationRunRequest, ExtendedGenerationRunRequest, GenerationRunRequestV3],
+        Field(discriminator="schemaVersion"),
+    ]
 ]
+
+
+DOCUMENT_INSPECT_PATH = "/internal/v3/regulations/documents/inspect"
 
 
 def _limit(path: str) -> int:
     if path == SURVEY_EXTRACT_PATH:
         return SURVEY_MAX_BODY_BYTES
+    if path == DOCUMENT_INSPECT_PATH:
+        from app.regulations.v3.documents import MAX_UPLOAD_BYTES
+
+        return MAX_UPLOAD_BYTES
     if path == EXACT_PLAN_VALIDATE_PATH:
         return EXACT_PLAN_MAX_BODY_BYTES
     return MAX_BODY_BYTES
@@ -95,7 +120,7 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
             return _problem(413, "PAYLOAD_TOO_LARGE")
         return await call_next(request)
 
-    async def raw_json(request: Request) -> bytes:
+    async def raw_json(request: Request, media: str = "application/json") -> bytes:
         limit = _limit(request.url.path)
         buffer = bytearray()
 
@@ -105,7 +130,7 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
             buffer.extend(chunk)
 
         raw = bytes(buffer)
-        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != media:
             raise _Rejected(415, "UNSUPPORTED_MEDIA_TYPE")
         return raw
 
@@ -159,7 +184,145 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
 
     @application.post("/internal/v1/generation/run")
     async def generation_run(request: Request):
-        return run_generation((await body(request, GenerationRunEnvelope)).root)
+        run = (await body(request, GenerationRunEnvelope)).root
+        if isinstance(run, GenerationRunRequestV3):
+            return await run_in_threadpool(run_generation_v3, run)
+        return run_generation(run)
+
+    @application.post("/internal/v3/envelope/evaluate")
+    async def envelope_evaluate(request: Request):
+        return await run_in_threadpool(evaluate_envelope_request, await body(request, EnvelopeEvaluationRequestV3))
+
+    @application.post("/internal/v3/regulations/validate")
+    async def regulation_validate(request: Request):
+        try:
+            return await run_in_threadpool(validate_regulation_request, await body(request, RegulationValidationRequestV3))
+        except (KeyError, TypeError, ValueError):
+            raise _Rejected(422, "VALIDATION_FAILED") from None
+
+    @application.post("/internal/v3/regulations/assistant")
+    async def regulation_assistant(request: Request):
+        """Classified regulation evidence for one plan revision (WP03). Synthetic corpus only while 8B is on hold.
+
+        Returns structured rules, source passages, unreviewed candidates, design assumptions and missing
+        evidence, each labelled; it never generates prose and never decides an outcome.
+        """
+        from app.regulations.v3.assistant import (
+            CorpusRetrieval,
+            answer,
+            build_context,
+            enforce_deterministic_authority,
+        )
+
+        raw = await raw_json(request)
+        try:
+            doc = json.loads(raw)
+            question = str(doc["question"])
+            context = build_context(
+                project_id=str(doc["projectId"]), land_revision_id=str(doc["landRevisionId"]),
+                jurisdiction_id=doc.get("jurisdictionId"), plan_revision=doc.get("planRevision"),
+                geometry_hash=doc.get("geometryIntegrityHash"), approved_rules=doc.get("approvedRules") or [],
+                rule_checks=doc.get("ruleChecks") or [], documents=doc.get("documents") or [],
+                candidates=doc.get("unreviewedCandidates") or [], assumptions=doc.get("designAssumptions") or [])
+        except (KeyError, TypeError, ValueError):
+            raise _Rejected(422, "VALIDATION_FAILED") from None
+        pack = answer(question, context, CorpusRetrieval(doc.get("documents") or []))
+        return enforce_deterministic_authority(pack, context["ruleChecks"])
+
+    @application.post("/internal/v3/regulations/documents/inspect")
+    async def inspect_document(request: Request):
+        """Validate an uploaded regulatory PDF and return the record to store (WP02).
+
+        The body is the raw PDF with its declared metadata in the X-BuildMind-Document header (JSON). Nothing is
+        written here: the caller owns storage, this service owns validation, page extraction and duplicates.
+        """
+        from app.regulations.v3.documents import DocumentError, DocumentMetadataV3, register_document
+
+        content = await raw_json(request, media="application/pdf")
+        declared = request.headers.get("x-buildmind-document") or ""
+        try:
+            metadata = DocumentMetadataV3.model_validate_json(declared)
+        except ValueError:
+            raise _Rejected(422, "DOCUMENT_METADATA_INVALID") from None
+        try:
+            return register_document(content, metadata)
+        except DocumentError as error:
+            raise _Rejected(422, str(error)) from None
+
+    @application.get("/internal/v3/gis/capabilities")
+    async def gis_capabilities(request: Request):
+        from app.gis.providers import capabilities
+
+        return capabilities(request.query_params.get("provider"))
+
+    @application.post("/internal/v3/gis/measure")
+    async def gis_measure(request: Request):
+        from app.gis.measure import measure_ring, provider_change_is_safe
+
+        raw = await raw_json(request)
+        try:
+            body = json.loads(raw)
+            exterior = [(float(p["lng"]), float(p["lat"])) for p in body["exterior"]]
+            source_crs = str(body.get("sourceCrs") or "EPSG:4326")
+            calculation_crs = str(body["calculationCrs"])
+        except (KeyError, TypeError, ValueError):
+            raise _Rejected(422, "VALIDATION_FAILED") from None
+        from app.geometry.land.validation import LandGeometryError
+
+        try:
+            measured = measure_ring(exterior, source_crs, calculation_crs)
+            measured["providerIndependence"] = provider_change_is_safe(exterior, source_crs, calculation_crs)
+        except LandGeometryError as error:
+            raise _Rejected(422, str(error)) from None
+        return measured
+
+    @application.post("/internal/v3/rules/check")
+    async def rule_check(request: Request):
+        from app.regulations.v3.rules import check_rule_payload
+
+        raw = await raw_json(request)
+        try:
+            payload = json.loads(raw)
+        except ValueError:
+            raise _Rejected(422, "VALIDATION_FAILED") from None
+        return check_rule_payload(payload)
+
+    @application.post("/internal/v3/geometry/upgrade")
+    async def geometry_upgrade(request: Request):
+        try:
+            return await run_in_threadpool(upgrade_geometry_request, await body(request, GeometryUpgradeRequestV3))
+        except (KeyError, TypeError, ValueError):
+            raise _Rejected(422, "VALIDATION_FAILED") from None
+
+    @application.post("/internal/v3/drawings/render")
+    async def drawings_render(request: Request):
+        from app.internal.drawings_v3 import DrawingsRenderRequestV3, render_drawings_request
+
+        try:
+            return await run_in_threadpool(render_drawings_request, await body(request, DrawingsRenderRequestV3))
+        except (KeyError, TypeError, ValueError):
+            raise _Rejected(422, "VALIDATION_FAILED") from None
+
+    @application.post("/internal/v3/requirements/check")
+    async def requirements_check_v3(request: Request):
+        from app.architecture.requirements_v3 import RequirementsCheckRequestV3, check_requirements_request
+
+        try:
+            return check_requirements_request(await body(request, RequirementsCheckRequestV3))
+        except (KeyError, TypeError, ValueError):
+            raise _Rejected(422, "VALIDATION_FAILED") from None
+
+    @application.post("/internal/v3/plans/edit")
+    async def plan_edit_v3(request: Request):
+        from app.editing.v3 import EditRequestV3, edit
+
+        return await run_in_threadpool(edit, await body(request, EditRequestV3))
+
+    @application.post("/internal/v3/plans/refine")
+    async def plan_refine_v3(request: Request):
+        from app.editing.refinement import RefinementRequestV3, refine
+
+        return await run_in_threadpool(refine, await body(request, RefinementRequestV3))
 
     @application.post("/internal/v1/plans/validate")
     async def plan_validate(request: Request):
@@ -181,6 +344,18 @@ def create_app(auth: InternalAuth = REQUIRED_WITHOUT_TOKENS) -> FastAPI:
             return await run_in_threadpool(extract_survey, parsed)
         except IntegrityRejected as error:
             raise _Rejected(422, str(error)) from None
+
+    @application.post("/internal/v1/survey/page-image")
+    async def survey_page_image(request: Request):
+        parsed = await body(request, SurveyPageRequest)
+        try:
+            return await run_in_threadpool(render_survey_page, parsed)
+        except PageRejected as error:
+            raise _Rejected(422, str(error)) from None
+
+    @application.post("/internal/v1/survey/location-check")
+    async def survey_location_check(request: Request):
+        return compare_survey_location(await body(request, SurveyLocationRequest))
 
     @application.post("/internal/v1/plans/edit-preview")
     async def plan_edit_preview(request: Request):

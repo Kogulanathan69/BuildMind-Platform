@@ -198,7 +198,7 @@ public sealed class AiEditOrchestrationService(
                 AiEditOrchestrationStatus.CandidatePersistenceOutcomeUnknown,
                 preview.Candidate,
                 PlanEditorFailureMapper.FromCandidatePreview(preview.Status, command.CorrelationId));
-        return FromPreviewFailure(preview.Status, command.CorrelationId);
+        return FromPreviewFailure(preview.Status, command.CorrelationId, preview.Diagnostics);
     }
 
     private static bool ValidRequest(AiEditPreviewCommand? command) =>
@@ -232,7 +232,8 @@ public sealed class AiEditOrchestrationService(
 
     private static AiEditOrchestrationResult FromPreviewFailure(
         CandidatePreviewResultStatus status,
-        string? correlationId) => status switch
+        string? correlationId,
+        IReadOnlyList<PlanEditDiagnosticDto>? editDiagnostics = null) => status switch
     {
         CandidatePreviewResultStatus.Unauthorized => new(
             AiEditOrchestrationStatus.Unauthorized,
@@ -273,7 +274,8 @@ public sealed class AiEditOrchestrationService(
                 status == CandidatePreviewResultStatus.Created
                     ? CandidatePreviewResultStatus.CandidateRejected
                     : status,
-                correlationId))
+                correlationId),
+            EditDiagnostics: editDiagnostics)
     };
 
     private static AiEditOrchestrationResult Failure(

@@ -229,7 +229,7 @@ internal sealed class SurveyExtractionProcessor(
             {
                 try
                 {
-                    output = await extraction.ExtractAsync(new SurveyExtractionInput(extractionId, survey.StorageId, survey.MediaType,
+                    output = await extraction.ExtractAsync(new SurveyExtractionInput(extractionId, survey.Id, survey.MediaType,
                         blob.Content, survey.Sha256Hash), bounded.Token).ConfigureAwait(false);
                 }
                 finally

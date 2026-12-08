@@ -375,13 +375,35 @@ public sealed class PlanEditorEndpointModule : IApiEndpointModule
             CandidatePreviewResultStatus.RevisionNotFound)
             return Problem(StatusCodes.Status404NotFound, SharedErrorCodes.NotFound);
 
+        if (result.Status == CandidatePreviewResultStatus.CandidateRejected)
+        {
+            var codes = (result.Diagnostics ?? [])
+                .Select(item => item.Code)
+                .Where(code => code is PlanEditorErrorCodes.UnsupportedTopology or
+                    PlanEditorErrorCodes.GeometryOverlap or PlanEditorErrorCodes.OutsideLandBoundary or
+                    PlanEditorErrorCodes.InvalidOpeningPosition or PlanEditorErrorCodes.RoomNotFound or
+                    PlanEditorErrorCodes.WallNotFound or PlanEditorErrorCodes.FloorNotFound or
+                    PlanEditorErrorCodes.InvalidEditPayload)
+                .Distinct(StringComparer.Ordinal).ToArray();
+            var code = codes.FirstOrDefault() ?? "EDIT_CANDIDATE_REJECTED";
+            return Results.Problem(
+                statusCode: StatusCodes.Status422UnprocessableEntity,
+                type: ProblemDetailsDefaults.GetTypeForCode(code),
+                detail: "The planner rejected this edit. The saved plan has not changed.",
+                extensions: new Dictionary<string, object?>
+                {
+                    [ProblemDetailsDefaults.CodeExtension] = code,
+                    ["diagnosticCodes"] = codes,
+                });
+        }
+
         var diagnostic = PlanEditorFailureMapper.FromCandidatePreview(result.Status);
         var status = result.Status switch
         {
             CandidatePreviewResultStatus.InvalidCommand => StatusCodes.Status400BadRequest,
             CandidatePreviewResultStatus.StaleBaseRevision or CandidatePreviewResultStatus.StaleInputs =>
                 StatusCodes.Status409Conflict,
-            CandidatePreviewResultStatus.CandidateRejected or CandidatePreviewResultStatus.ValidationRejected =>
+            CandidatePreviewResultStatus.ValidationRejected =>
                 StatusCodes.Status422UnprocessableEntity,
             CandidatePreviewResultStatus.DependencyUnavailable or CandidatePreviewResultStatus.ValidationUnavailable =>
                 StatusCodes.Status503ServiceUnavailable,

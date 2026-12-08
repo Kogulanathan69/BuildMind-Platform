@@ -101,7 +101,7 @@ public sealed partial class RagServiceClient : IRegulationExtractionClient
             c.Applicability.Zone,
             c.Applicability.Authority,
             c.Applicability.BuildingType,
-            JsonSerializer.Serialize(c.Applicability.Conditions ?? []),
+            JsonSerializer.Serialize((c.Applicability.Conditions ?? []).Concat(c.Applicability.UnresolvedConditions ?? []).ToArray()),
             JsonSerializer.Serialize(c.Exceptions ?? []),
             JsonSerializer.Serialize(c.ConflictIds ?? []),
             new ExtractedRuleSource(
@@ -148,6 +148,8 @@ public sealed partial class RagServiceClient : IRegulationExtractionClient
 
     internal sealed class WireExtractionPackage
     {
+        [JsonPropertyName("schemaVersion")] public string? SchemaVersion { get; init; }
+        [JsonPropertyName("v0UnreviewedDrafts")] public JsonElement? V0UnreviewedDrafts { get; init; }
         [JsonPropertyName("jobId")] public string? JobId { get; init; }
         [JsonPropertyName("documentId")] public string? DocumentId { get; init; }
         [JsonPropertyName("documentName")] public string? DocumentName { get; init; }
@@ -167,10 +169,15 @@ public sealed partial class RagServiceClient : IRegulationExtractionClient
         [JsonPropertyName("quarantinedCount")] public int QuarantinedCount { get; init; }
         [JsonPropertyName("conflictCount")] public int ConflictCount { get; init; }
         [JsonPropertyName("duplicateCount")] public int DuplicateCount { get; init; }
+        [JsonPropertyName("v0UnreviewedDraftCount")] public int V0UnreviewedDraftCount { get; init; }
     }
 
     internal sealed class WireCandidate
     {
+        [JsonPropertyName("schemaVersion")] public string? SchemaVersion { get; init; }
+        [JsonPropertyName("effectiveFrom")] public string? EffectiveFrom { get; init; }
+        [JsonPropertyName("effectiveTo")] public string? EffectiveTo { get; init; }
+        [JsonPropertyName("duplicateOf")] public string? DuplicateOf { get; init; }
         [JsonPropertyName("ruleId")] public string? RuleId { get; init; }
         [JsonPropertyName("category")] public string? Category { get; init; }
         [JsonPropertyName("ruleType")] public string? RuleType { get; init; }
@@ -205,6 +212,9 @@ public sealed partial class RagServiceClient : IRegulationExtractionClient
 
     internal sealed class WireApplicability
     {
+        [JsonPropertyName("country")] public string? Country { get; init; }
+        [JsonPropertyName("district")] public string? District { get; init; }
+        [JsonPropertyName("unresolvedConditions")] public JsonElement[]? UnresolvedConditions { get; init; }
         [JsonPropertyName("jurisdictionId")] public string? JurisdictionId { get; init; }
         [JsonPropertyName("jurisdictionStatus")] public string? JurisdictionStatus { get; init; }
         [JsonPropertyName("zone")] public string? Zone { get; init; }

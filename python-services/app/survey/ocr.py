@@ -14,17 +14,23 @@ Processing is entirely local: no external provider. Untrusted documents are hand
 OCR text is evidence for human review only; callers must never treat OCR-derived values as verified.
 """
 import os
+import re
 import shutil
 import struct
 import subprocess
 import tempfile
+import time
+from dataclasses import dataclass
 
+from app.survey import ocr_image
 from app.survey.page_text import PageText
 
 MAX_PAGES = 10
 DPI = 200
 MAX_RENDER_SIDE_PX = 3508  # A4 long side at 300 dpi
-PAGE_TIMEOUT_SECONDS = 60
+PAGE_TIMEOUT_SECONDS = 30
+TOTAL_SECONDS = 45  # the whole document; below the caller's request timeout
+MIN_WORD_CONFIDENCE = 20
 MAX_IMAGE_SIDE_PX = 12000
 MAX_IMAGE_PIXELS = 50_000_000
 MAX_RENDERED_BYTES = 200 * 1024 * 1024
@@ -190,19 +196,181 @@ def check_image_limits(content: bytes, media_type: str) -> None:
         raise OcrFailed("Image dimensions exceed the processing limits.")
 
 
-def _tesseract(image_path: str, work: str) -> str:
+@dataclass(frozen=True, slots=True)
+class _Read:
+    words: tuple  # (text, x0, y0, x1, y1, confidence, line key)
+    mean: float
+    doubtful: float  # share of words read with little confidence
+
+
+class _Clock:
+    """One time budget for the whole document, so a difficult scan cannot hold the worker."""
+
+    def __init__(self, seconds: float):
+        self.end = time.monotonic() + seconds
+
+    def left(self) -> float:
+        return self.end - time.monotonic()
+
+    def timeout(self) -> int:
+        return int(max(1, min(PAGE_TIMEOUT_SECONDS, self.left())))
+
+
+def _tesseract(image_path: str, work: str, clock: _Clock, lang: str, psm: str = "3") -> _Read:
     try:
-        result = sandboxed_run(["tesseract", image_path, "stdout", "-l", languages(), "--psm", "3"], work, PAGE_TIMEOUT_SECONDS)
+        result = sandboxed_run(["tesseract", image_path, "stdout", "-l", lang, "--psm", psm, "tsv"], work, clock.timeout())
     except subprocess.TimeoutExpired:
         raise OcrFailed("OCR timed out for a page.") from None
     if result.returncode != 0:
         raise OcrFailed("OCR could not read a page.")
-    return result.stdout.decode("utf-8", errors="replace")
+    words = []
+    for row in result.stdout.decode("utf-8", errors="replace").split("\n")[1:]:
+        cells = row.rstrip("\r").split("\t")
+        if len(cells) < 12 or cells[0] != "5" or not cells[11].strip():
+            continue
+        left, top, width, height, confidence = (float(c) for c in cells[6:11])
+        if confidence < MIN_WORD_CONFIDENCE:
+            continue
+        words.append((cells[11].strip(), left, top, left + width, top + height, confidence, tuple(cells[2:5])))
+    scores = [w[5] for w in words]
+    mean = sum(scores) / len(scores) if scores else 0.0
+    doubtful = sum(s < 60 for s in scores) / len(scores) if scores else 0.0
+    return _Read(tuple(words), mean, doubtful)
 
 
-def ocr_pages(content: bytes, media_type: str) -> tuple[PageText, ...]:
+def _poor(read: _Read) -> bool:
+    return len(read.words) < 6 or read.mean < 65
+
+
+def _sideways(read: _Read) -> bool:
+    """Most words standing taller than they are wide: the page is turned, even if the letters were recognised."""
+    long_words = [w for w in read.words if len(w[0]) >= 4]
+    return len(long_words) >= 4 and sum(w[4] - w[2] > 1.3 * (w[3] - w[1]) for w in long_words) > len(long_words) / 2
+
+
+def _orientation(image_path: str, work: str, clock: _Clock) -> int:
+    """Degrees to turn the page clockwise so its text is upright, from Tesseract's orientation detection."""
+    try:
+        done = sandboxed_run(["tesseract", image_path, "stdout", "--psm", "0"], work, clock.timeout())
+    except subprocess.TimeoutExpired:
+        return 0
+    report = done.stdout.decode("utf-8", errors="replace")
+    turn = re.search(r"Rotate:\s*(90|180|270)", report)
+    sure = re.search(r"Orientation confidence:\s*([\d.]+)", report)
+    return int(turn.group(1)) if turn and sure and float(sure.group(1)) >= 1.0 else 0
+
+
+_SINHALA_OR_TAMIL = re.compile("[\u0b80-\u0bff\u0d80-\u0dff]")
+_TABLE_WORD = re.compile(r"^(?:lot|extent|metres|perches|lachchams|hectares)\b", re.IGNORECASE)
+
+
+def _table_region(image, read: _Read, work: str, clock: _Clock, lang: str) -> _Read:
+    """Reads the band below a table heading again, enlarged and without ruling lines."""
+    anchors = [w for w in read.words if _TABLE_WORD.match(w[0])]
+    rows = {}
+    for word in anchors:
+        rows.setdefault(round(word[2] / 20), []).append(word)
+    header = max(rows.values(), key=len, default=[])
+    if len(header) < 2 or clock.left() < 8:
+        return read
+    height = image.shape[0]
+    top = int(max(0, min(w[2] for w in header) - 20))
+    bottom = int(min(height, top + height * 0.22))
+    band = ocr_image.without_rules(image[top:bottom])
+    scale = 2
+    target = os.path.join(work, "region.pgm")
+    ocr_image.write_pgm(target, band.repeat(scale, axis=0).repeat(scale, axis=1))
+    again = _tesseract(target, work, clock, lang, "6")
+    inside = [w for w in read.words if top <= (w[2] + w[4]) / 2 < bottom]
+    before = sum(w[5] for w in inside)
+    if sum(w[5] for w in again.words) <= before * 1.05:
+        return read
+    moved = tuple((t, x0 / scale, y0 / scale + top, x1 / scale, y1 / scale + top, c, ("r", *key))
+                  for t, x0, y0, x1, y1, c, key in again.words)
+    outside = tuple(w for w in read.words if w not in inside)
+    return _Read(outside + moved, read.mean, read.doubtful)
+
+
+def _with_other_scripts(path: str, work: str, clock: _Clock, read: _Read) -> _Read:
+    """Where English reading is doubtful, Tamil and Sinhala words are added from a second pass."""
+    installed = languages()
+    if installed == "eng" or (read.doubtful <= 0.2 and len(read.words) >= 6) or clock.left() < 8:
+        return read
+    other = _tesseract(path, work, clock, installed)
+    if read.mean < 50 and other.mean > read.mean:
+        return other
+    extra = tuple(w for w in other.words if _SINHALA_OR_TAMIL.search(w[0]) and w[5] >= 50)
+    if not extra:
+        return read
+    lines = {w[6] for w in extra}
+    added = tuple((*w[:6], ("x", *w[6])) for w in other.words if w[6] in lines)
+    covered = [w for w in read.words
+               if not any(a[1] < (w[1] + w[3]) / 2 < a[3] and a[2] < (w[2] + w[4]) / 2 < a[4] for a in added)]
+    return _Read(tuple(covered) + added, read.mean, read.doubtful)
+
+
+def _page_text(number: int, read: _Read, size: tuple, turn: int) -> PageText:
+    lines: dict = {}
+    for word in read.words:
+        lines.setdefault(word[6], []).append(word)
+    ordered = sorted(lines.values(), key=lambda ws: (min(w[2] for w in ws), min(w[1] for w in ws)))
+    text = "\n".join(" ".join(w[0] for w in sorted(ws, key=lambda w: w[1])) for ws in ordered)
+    return PageText(page_number=number, text=text, words=tuple(w[:6] for w in read.words), size=size, turn=turn)
+
+
+def _read_raster(number: int, path: str, work: str, clock: _Clock) -> PageText:
+    """One greyscale page: contrast and skew correction, then (only if it reads poorly) orientation, then regions."""
+    image = ocr_image.stretch_contrast(ocr_image.read_pgm(path))
+    angle = ocr_image.skew_angle(image)
+    if angle:  # a tilted scan reads word by word but puts table figures on the wrong rows
+        image = ocr_image.rotate_small(image, angle)
+    prepared = os.path.join(work, "prepared.pgm")
+    ocr_image.write_pgm(prepared, image)
+    read, turn = _tesseract(prepared, work, clock, "eng"), 0
+    sideways = _sideways(read)
+    if (sideways or _poor(read)) and clock.left() > 8:
+        wanted = _orientation(prepared, work, clock)
+        turned = ocr_image.turn_clockwise(image, wanted)
+        again_angle = ocr_image.skew_angle(turned) if wanted else 0.0
+        if again_angle:
+            turned = ocr_image.rotate_small(turned, again_angle)
+        if wanted:
+            ocr_image.write_pgm(prepared, turned)
+            again = _tesseract(prepared, work, clock, "eng")
+            if (sideways and not _sideways(again)) or sum(w[5] for w in again.words) > sum(w[5] for w in read.words):
+                read, image, turn = again, turned, wanted
+            else:
+                ocr_image.write_pgm(prepared, image)
+    read = _with_other_scripts(prepared, work, clock, read)
+    read = _table_region(image, read, work, clock, "eng")
+    return _page_text(number, read, (image.shape[1], image.shape[0]), turn)
+
+
+def _rasterise(pdf: bytes, work: str, clock: _Clock, first: int, last: int) -> list[tuple[int, str]]:
+    source = os.path.join(work, "document.pdf")
+    with open(source, "wb") as handle:
+        handle.write(pdf)
+    try:
+        rendered = sandboxed_run(
+            ["pdftoppm", "-r", str(DPI), "-scale-to", str(MAX_RENDER_SIDE_PX), "-f", str(first), "-l", str(last), "-gray",
+             source, os.path.join(work, "page")], work, clock.timeout())
+    except subprocess.TimeoutExpired:
+        raise OcrFailed("PDF rasterisation timed out.") from None
+    if rendered.returncode != 0:
+        raise OcrFailed("PDF could not be rasterised.")
+    images = sorted((int(m.group(1)), os.path.join(work, name)) for name in os.listdir(work)
+                    if (m := re.fullmatch(r"page-0*(\d+)\.pgm", name)))[:MAX_PAGES]
+    if sum(os.path.getsize(path) for _, path in images) > MAX_RENDERED_BYTES:
+        raise OcrFailed("Rendered PDF exceeds the processing limits.")
+    return images
+
+
+def ocr_pages(content: bytes, media_type: str, pages: list[int] | None = None) -> tuple[PageText, ...]:
+    """Reads a scanned PDF (all pages, or only those asked for) or an image. Pages not reached within the time
+    budget are left out of the result."""
     if not available():
         raise OcrUnavailable("Local OCR is not installed.")
+    clock = _Clock(TOTAL_SECONDS)
     with tempfile.TemporaryDirectory(prefix="bm-ocr-") as work:
         os.chmod(work, 0o700)
         image_extensions = {
@@ -213,25 +381,36 @@ def ocr_pages(content: bytes, media_type: str) -> tuple[PageText, ...]:
         }
         if media_type in image_extensions:
             check_image_limits(content, media_type)
+            wrapped = ocr_image.image_as_pdf(content, media_type)
+            if wrapped is not None:
+                try:
+                    width, height = image_dimensions(content, media_type)
+                    # One PDF point per source pixel, rendered at its own size (bounded).
+                    source = os.path.join(work, "wrapped.pdf")
+                    with open(source, "wb") as handle:
+                        handle.write(wrapped)
+                    side = min(MAX_RENDER_SIDE_PX, max(width, height, 1600))
+                    done = sandboxed_run(["pdftoppm", "-scale-to", str(side), "-gray", "-singlefile", source,
+                                          os.path.join(work, "image")], work, clock.timeout())
+                    if done.returncode == 0:
+                        return (_read_raster(1, os.path.join(work, "image.pgm"), work, clock),)
+                except (subprocess.TimeoutExpired, ValueError, OSError):
+                    pass  # read the original file instead
             source = os.path.join(work, image_extensions[media_type])
             with open(source, "wb") as handle:
                 handle.write(content)
-            return (PageText(page_number=1, text=_tesseract(source, work)),)
+            width, height = image_dimensions(content, media_type)
+            read = _with_other_scripts(source, work, clock, _tesseract(source, work, clock, "eng"))
+            return (_page_text(1, read, (width, height), 0),)
         if media_type != "application/pdf":
             raise OcrFailed("Unsupported media type for OCR.")
-        pdf = os.path.join(work, "document.pdf")
-        with open(pdf, "wb") as handle:
-            handle.write(content)
-        try:
-            rendered = sandboxed_run(
-                ["pdftoppm", "-r", str(DPI), "-scale-to", str(MAX_RENDER_SIDE_PX), "-f", "1", "-l", str(MAX_PAGES), "-png", pdf,
-                 os.path.join(work, "page")], work, PAGE_TIMEOUT_SECONDS * 2)
-        except subprocess.TimeoutExpired:
-            raise OcrFailed("PDF rasterisation timed out.") from None
-        if rendered.returncode != 0:
-            raise OcrFailed("PDF could not be rasterised.")
-        images = sorted(name for name in os.listdir(work) if name.startswith("page") and name.endswith(".png"))[:MAX_PAGES]
-        if sum(os.path.getsize(os.path.join(work, name)) for name in images) > MAX_RENDERED_BYTES:
-            raise OcrFailed("Rendered PDF exceeds the processing limits.")
-        return tuple(PageText(page_number=index + 1, text=_tesseract(os.path.join(work, name), work))
-                     for index, name in enumerate(images))
+        wanted = sorted(set(pages or ()))[:MAX_PAGES]
+        images = _rasterise(content, work, clock, wanted[0] if wanted else 1, wanted[-1] if wanted else MAX_PAGES)
+        result = []
+        for number, path in images:
+            if wanted and number not in wanted:
+                continue
+            if result and clock.left() < 8:
+                break
+            result.append(_read_raster(number, path, work, clock))
+        return tuple(result)

@@ -71,6 +71,15 @@ public sealed class PersistenceRegistrationTests
         ("20261129094444_AddM5ReconciledRequirementConfirmation", ["requirement_confirmations"], ["fk_requirement_confirmations_confirmed_actor_id", "fk_requirement_confirmations_project_id_revision_id", "fk_requirement_confirmations_revoked_actor_id"]),
         ("20261129152242_AddEmailOtpVerification", ["email_otp_challenges"], ["fk_email_otp_users_user_id"]),
         ("20261129181904_AddDurableJobsMustChangePasswordAndEntitlements", ["subscription_entitlements"], ["fk_subscription_entitlements_users_user_id"]),
+        ("20261203095053_AddV3PlanRevisionsArtifactsReviewsAndRules",
+            ["architect_reviews_v3", "artifact_jobs_v3", "artifacts_v3", "generation_alternatives_v3", "generation_outcomes_v3", "plan_revisions_v3", "refinement_proposals_v3", "requirements_revisions_v3", "regulation_rule_publication_events", "regulation_rule_versions"],
+            ["fk_architect_reviews_v3_artifact_jobs_v3_job_id", "fk_architect_reviews_v3_users_architect_id", "fk_architect_reviews_v3_users_owner_id", "fk_artifact_jobs_v3_projects_project_id", "fk_artifact_jobs_v3_users_owner_id", "fk_artifacts_v3_artifact_jobs_v3_job_id", "fk_artifacts_v3_users_owner_id", "fk_generation_alternatives_v3_projects_project_id", "fk_generation_alternatives_v3_users_owner_id", "fk_generation_outcomes_v3_projects_project_id", "fk_generation_outcomes_v3_users_owner_id", "fk_plan_revisions_v3_projects_project_id", "fk_plan_revisions_v3_users_owner_id", "fk_refinement_proposals_v3_projects_project_id", "fk_refinement_proposals_v3_users_owner_id", "fk_requirements_revisions_v3_projects_project_id", "fk_requirements_revisions_v3_users_owner_id", "fk_regulation_rule_publication_events_rule_versions", "fk_regulation_rule_versions_users_created_by"]),
+        ("20261206021221_AddSurveyIntelligenceLocationAndFieldReviews", ["project_location_pins", "survey_field_reviews"],
+            ["fk_project_location_pins_projects", "fk_project_location_pins_users", "fk_survey_field_reviews_extractions", "fk_survey_field_reviews_projects", "fk_survey_field_reviews_users"]),
+        ("20261206053633_AddSurveyBoundaryDrafts", ["survey_boundary_drafts"],
+            ["fk_survey_boundary_drafts_extractions", "fk_survey_boundary_drafts_projects", "fk_survey_boundary_drafts_surveys", "fk_survey_boundary_drafts_users"]),
+        // Adds the nullable land_revisions.measurement_basis column only: no new tables or foreign keys.
+        ("20261207090000_AddLandMeasurementBasis", [], []),
     ];
 
     internal static readonly string[] ApprovedTables =

@@ -77,6 +77,7 @@ class DependencyUnavailable(RuntimeError):
 
 
 # Non-blocking findings: they require explicit acknowledgement downstream (apply/confirm), never silent acceptance.
+CIRCULATION_SPACE_TYPES = frozenset({"hallway", "foyer", "circulation"})
 WARNING_CODES = frozenset({"ROOM_COUNTS_MISMATCH", "OPENING_CORNER_CLEARANCE", "PHYSICAL_ACCESS_NOT_EVALUATED", "NO_ENTRANCE",
                            "DOOR_OPENS_INTO_UNUSABLE_SPACE", "WINDOW_FACES_INTERIOR_SPACE",
                            "ROOM_NOT_REACHABLE", "STAIRCASE_ALIGNMENT_MISSING"})
@@ -186,7 +187,8 @@ def _validate_plan(request: PlanValidationRequest) -> dict:
 
     requirements_match = None
     if request.expectedRoomCounts is not None:
-        actual = Counter(room.type for room in all_rooms)
+        # Generated circulation spaces (hallways) are not customer-requested rooms.
+        actual = Counter(room.type for room in all_rooms if room.type not in CIRCULATION_SPACE_TYPES)
         expected = Counter({k: v for k, v in request.expectedRoomCounts.items() if v > 0})
         if len(geometry.floors) > 1 and "staircase" not in expected:
             actual.pop("staircase", None)

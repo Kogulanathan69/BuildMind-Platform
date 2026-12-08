@@ -102,8 +102,13 @@ public static class CaptainIntegrationInfrastructure
         services.TryAddScoped<ISurveyExtractionWork, SurveyExtractionWork>();
         services.TryAddScoped<SurveyStorageReconciler>();
         services.TryAddScoped<ISurveyReviewStore, MySqlSurveyReviewStore>();
+        services.TryAddScoped<ISurveyFieldReviewStore, MySqlSurveyFieldReviewStore>();
+        services.TryAddScoped<IProjectLocationPinStore, MySqlProjectLocationPinStore>();
+        services.TryAddScoped<ISurveyBoundaryDraftStore, MySqlSurveyBoundaryDraftStore>();
         services.TryAddScoped<IProjectLifecycleReader, MySqlProjectLifecycleReader>();
         services.TryAddTransient<ISurveyExtractionClient, SurveyExtractionClient>();
+        services.TryAddTransient<ILocationComparisonClient, LocationComparisonClient>();
+        services.TryAddTransient<ISurveyPageRenderer, SurveyPageRenderer>();
         services.TryAddScoped<ISurveyExtractionReader, MySqlSurveyExtractionReader>();
         services.TryAddScoped<IPlanVersionAppendStore, MySqlPlanVersionAppendStore>();
         services.TryAddScoped<IReportCatalog, MySqlReportCatalog>();
@@ -120,6 +125,93 @@ public static class CaptainIntegrationInfrastructure
         services.TryAddScoped(p => new LandEdgeRoleService(p.GetRequiredService<BuildMind.Infrastructure.Persistence.BuildMindDbContext>(),
             p.GetRequiredService<BuildMind.Infrastructure.Persistence.Transactions.TransactionRunner>(), p.GetService<TimeProvider>() ?? TimeProvider.System,
             p.GetService<BuildMind.Application.Abstractions.ICurrentUser>()));
+        // V3 regulation-driven generation: approved rule store and context provider. Defaults keep V2 (rollback) and the
+        // STEP 8B / G06 hold (BuildMind:V3:GenerationEngine = v2, RealRuleActivationAuthorised = false).
+        services.TryAddSingleton(p =>
+        {
+            var cfg = p.GetRequiredService<IConfiguration>();
+            return new V3.V3Options
+            {
+                GenerationEngine = cfg[V3.V3Options.Section + ":GenerationEngine"] ?? "v2",
+                JurisdictionId = string.IsNullOrWhiteSpace(cfg[V3.V3Options.Section + ":JurisdictionId"]) ? null : cfg[V3.V3Options.Section + ":JurisdictionId"],
+                RealRuleActivationAuthorised = bool.TryParse(cfg[V3.V3Options.Section + ":RealRuleActivationAuthorised"], out var real) && real,
+            };
+        });
+        services.TryAddScoped(p => new V3.ApprovedRuleVersionStore(p.GetRequiredService<BuildMind.Infrastructure.Persistence.BuildMindDbContext>(),
+            p.GetRequiredService<V3.V3Options>(), p.GetService<TimeProvider>() ?? TimeProvider.System));
+        // V3 plans, edits, refinement proposals, requirements revisions and server-side artifacts (WP09-WP13).
+        services.TryAddScoped<V3.V3RunCapture>();
+        services.TryAddScoped<BuildMind.Application.Features.V3.IV3PlanRevisionStore, V3.EfV3PlanRevisionStore>();
+        services.TryAddScoped<BuildMind.Application.Features.V3.IV3RefinementProposalStore, V3.EfRefinementProposalStore>();
+        services.TryAddScoped<BuildMind.Application.Features.V3.IArtifactJobStore, V3.EfArtifactJobStore>();
+        services.TryAddScoped<BuildMind.Application.Features.V3.IArtifactRecordStore, V3.EfArtifactRecordStore>();
+        services.TryAddScoped<BuildMind.Application.Features.V3.IRequirementsV3Store, V3.EfRequirementsV3Store>();
+        services.TryAddScoped<BuildMind.Application.Features.V3.IV3ProjectOwnership, V3.EfV3ProjectOwnership>();
+        services.TryAddScoped<BuildMind.Application.Features.V3.IV3ComputePort, V3.V3ComputeClient>();
+        services.TryAddScoped<BuildMind.Application.Features.V3.IV3GenerationResultSink, V3.V3GenerationResultSink>();
+        services.TryAddSingleton(p =>
+        {
+            var cfg = p.GetRequiredService<IConfiguration>();
+            var section = BuildMind.Application.Features.V3.ArtifactOptions.Section;
+            return new BuildMind.Application.Features.V3.ArtifactOptions
+            {
+                MaxAttempts = int.TryParse(cfg[section + ":MaxAttempts"], out var a) ? a : 3,
+                RetryDelaySeconds = int.TryParse(cfg[section + ":RetryDelaySeconds"], out var d) ? d : 30,
+                MaxBytesPerOwner = long.TryParse(cfg[section + ":MaxBytesPerOwner"], out var o) ? o : 500L * 1024 * 1024,
+                MaxBytesPerFile = long.TryParse(cfg[section + ":MaxBytesPerFile"], out var f) ? f : 25L * 1024 * 1024,
+                RetentionDays = int.TryParse(cfg[section + ":RetentionDays"], out var r) ? r : 90,
+            };
+        });
+        services.TryAddSingleton<BuildMind.Application.Features.V3.IArtifactBlobStore>(p =>
+        {
+            var root = p.GetRequiredService<IConfiguration>()[BuildMind.Application.Features.V3.ArtifactOptions.Section + ":StorageRoot"];
+            if (string.IsNullOrWhiteSpace(root))
+                throw new InvalidOperationException("BuildMind:V3:Artifacts:StorageRoot must be configured for server-side artifacts.");
+            return new V3.FileSystemArtifactBlobStore(root);
+        });
+        services.TryAddScoped(p => new BuildMind.Application.Features.V3.V3PlanEditingService(
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3PlanRevisionStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3ComputePort>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3RefinementProposalStore>(), p.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.TryAddScoped(p => new BuildMind.Application.Features.V3.ArtifactJobService(
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3PlanRevisionStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IArtifactJobStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IArtifactRecordStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IArtifactBlobStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3ComputePort>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.ArtifactOptions>(), p.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.TryAddScoped(p => new BuildMind.Application.Features.V3.V3AiRefinementService(
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3PlanRevisionStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3ComputePort>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3RefinementProposalStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.V3PlanEditingService>(), p.GetService<TimeProvider>() ?? TimeProvider.System,
+            p.GetService<BuildMind.Application.Features.V3.IV3AiProposalProvider>()));
+        // WP06 / WP07: customer-facing envelope and alternative comparison reads.
+        services.TryAddScoped<BuildMind.Application.Features.V3.IV3ProjectContextPort, V3.EfV3ProjectContextPort>();
+        services.TryAddScoped<BuildMind.Application.Features.V3.IV3EnvelopePort, V3.PythonV3EnvelopePort>();
+        services.TryAddScoped<BuildMind.Application.Features.V3.IV3GenerationReadPort, V3.EfV3GenerationReadPort>();
+        services.TryAddScoped(p => new BuildMind.Application.Features.V3.V3CustomerViewService(
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3ProjectContextPort>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3EnvelopePort>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3GenerationReadPort>(),
+            p.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.TryAddScoped(p => new V3.V3RuleChecker(p.GetRequiredService<BuildMind.Infrastructure.Integration.PythonServiceClient>()));
+        services.TryAddScoped<BuildMind.Application.Features.V3.IV3ArchitectReviewStore, V3.EfArchitectReviewStore>();
+        services.TryAddScoped<BuildMind.Application.Features.V3.IV3ArchitectDirectory, V3.PrincipalArchitectDirectory>();
+        services.TryAddScoped(p => new BuildMind.Application.Features.V3.V3ArchitectReviewService(
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3ArchitectReviewStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3PlanRevisionStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IArtifactJobStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IArtifactRecordStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IArtifactBlobStore>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3ArchitectDirectory>(), p.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.TryAddScoped(p => new BuildMind.Application.Features.V3.RequirementsV3Service(
+            p.GetRequiredService<BuildMind.Application.Features.V3.IRequirementsV3Store>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3ProjectOwnership>(),
+            p.GetRequiredService<BuildMind.Application.Features.V3.IV3ComputePort>(), p.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.TryAddScoped<BuildMind.Application.Features.Generation.Contracts.IV3GenerationContextProvider>(p => new V3.V3GenerationContextProvider(
+            p.GetRequiredService<BuildMind.Infrastructure.Persistence.BuildMindDbContext>(), p.GetRequiredService<V3.ApprovedRuleVersionStore>(),
+            p.GetRequiredService<V3.V3Options>(), p.GetService<TimeProvider>() ?? TimeProvider.System));
         services.TryAddScoped(p => new CaptainReadModels(p.GetRequiredService<BuildMind.Infrastructure.Persistence.BuildMindDbContext>(),
             p.GetService<TimeProvider>() ?? TimeProvider.System, new SurveyBlobReader(p.GetRequiredService<IConfiguration>())));
 

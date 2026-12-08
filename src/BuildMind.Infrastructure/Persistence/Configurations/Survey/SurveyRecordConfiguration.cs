@@ -71,6 +71,85 @@ internal sealed class SurveyExtractionReviewRecordConfiguration : IEntityTypeCon
     }
 }
 
+internal sealed class ProjectLocationPinRecordConfiguration : IEntityTypeConfiguration<ProjectLocationPinRecord>
+{
+    public void Configure(EntityTypeBuilder<ProjectLocationPinRecord> builder)
+    {
+        builder.ToTable("project_location_pins");
+        builder.HasKey(r => r.ProjectId).HasName("pk_project_location_pins");
+        builder.Property(r => r.ProjectId).HasColumnName("project_id").ValueGeneratedNever();
+        builder.Property(r => r.Latitude).HasColumnName("latitude").IsRequired();
+        builder.Property(r => r.Longitude).HasColumnName("longitude").IsRequired();
+        builder.Property(r => r.LocalityName).HasColumnName("locality_name").HasMaxLength(200).IsRequired();
+        builder.Property(r => r.Version).HasColumnName("version").IsRequired().IsConcurrencyToken();
+        builder.Property(r => r.UpdatedBy).HasColumnName("updated_by").IsRequired();
+        builder.Property(r => r.UpdatedAtUtc).HasColumnName("updated_at_utc").IsRequired();
+        builder.HasOne<ProjectRecord>().WithMany().HasForeignKey(r => r.ProjectId)
+            .HasConstraintName("fk_project_location_pins_projects").OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<UserRecord>().WithMany().HasForeignKey(r => r.UpdatedBy)
+            .HasConstraintName("fk_project_location_pins_users").OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(r => r.UpdatedBy).HasDatabaseName("ix_project_location_pins_updated_by");
+    }
+}
+
+internal sealed class SurveyBoundaryDraftRecordConfiguration : IEntityTypeConfiguration<SurveyBoundaryDraftRecord>
+{
+    public void Configure(EntityTypeBuilder<SurveyBoundaryDraftRecord> builder)
+    {
+        builder.ToTable("survey_boundary_drafts");
+        builder.HasKey(r => r.SurveyId).HasName("pk_survey_boundary_drafts");
+        builder.Property(r => r.SurveyId).HasColumnName("survey_id").ValueGeneratedNever();
+        builder.Property(r => r.ProjectId).HasColumnName("project_id").IsRequired();
+        builder.Property(r => r.ExtractionId).HasColumnName("extraction_id").IsRequired();
+        builder.Property(r => r.Version).HasColumnName("version").IsRequired().IsConcurrencyToken();
+        builder.Property(r => r.Status).HasColumnName("status").HasMaxLength(12).IsRequired();
+        builder.Property(r => r.DraftJson).HasColumnName("draft_json").HasColumnType("text").IsRequired();
+        builder.Property(r => r.UpdatedBy).HasColumnName("updated_by").IsRequired();
+        builder.Property(r => r.UpdatedAtUtc).HasColumnName("updated_at_utc").IsRequired();
+        builder.HasOne<SurveyRecord>().WithMany().HasForeignKey(r => r.SurveyId)
+            .HasConstraintName("fk_survey_boundary_drafts_surveys").OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<SurveyExtractionRecord>().WithMany().HasForeignKey(r => r.ExtractionId)
+            .HasConstraintName("fk_survey_boundary_drafts_extractions").OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<ProjectRecord>().WithMany().HasForeignKey(r => r.ProjectId)
+            .HasConstraintName("fk_survey_boundary_drafts_projects").OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<UserRecord>().WithMany().HasForeignKey(r => r.UpdatedBy)
+            .HasConstraintName("fk_survey_boundary_drafts_users").OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(r => r.ProjectId).HasDatabaseName("ix_survey_boundary_drafts_project_id");
+        builder.HasIndex(r => r.ExtractionId).HasDatabaseName("ix_survey_boundary_drafts_extraction_id");
+        builder.HasIndex(r => r.UpdatedBy).HasDatabaseName("ix_survey_boundary_drafts_updated_by");
+    }
+}
+
+internal sealed class SurveyFieldReviewRecordConfiguration : IEntityTypeConfiguration<SurveyFieldReviewRecord>
+{
+    public void Configure(EntityTypeBuilder<SurveyFieldReviewRecord> builder)
+    {
+        builder.ToTable("survey_field_reviews");
+        builder.HasKey(r => r.ReviewId).HasName("pk_survey_field_reviews");
+        builder.Property(r => r.ReviewId).HasColumnName("review_id").ValueGeneratedNever();
+        builder.Property(r => r.ExtractionId).HasColumnName("extraction_id").IsRequired();
+        builder.Property(r => r.SurveyId).HasColumnName("survey_id").IsRequired();
+        builder.Property(r => r.ProjectId).HasColumnName("project_id").IsRequired();
+        builder.Property(r => r.Version).HasColumnName("version").IsRequired();
+        builder.Property(r => r.ReviewedBy).HasColumnName("reviewed_by").IsRequired();
+        builder.Property(r => r.FieldsJson).HasColumnName("fields_json").HasColumnType("mediumtext").IsRequired();
+        builder.Property(r => r.LocationOutcome).HasColumnName("location_outcome").HasMaxLength(24);
+        builder.Property(r => r.LocationExplanation).HasColumnName("location_explanation").HasMaxLength(500);
+        builder.Property(r => r.Note).HasColumnName("note").HasMaxLength(1000);
+        builder.Property(r => r.CreatedAtUtc).HasColumnName("created_at_utc").IsRequired();
+        builder.HasOne<SurveyExtractionRecord>().WithMany().HasForeignKey(r => r.ExtractionId)
+            .HasConstraintName("fk_survey_field_reviews_extractions").OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<ProjectRecord>().WithMany().HasForeignKey(r => r.ProjectId)
+            .HasConstraintName("fk_survey_field_reviews_projects").OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<UserRecord>().WithMany().HasForeignKey(r => r.ReviewedBy)
+            .HasConstraintName("fk_survey_field_reviews_users").OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(r => new { r.SurveyId, r.Version }).IsUnique().HasDatabaseName("ux_survey_field_reviews_version");
+        builder.HasIndex(r => r.ExtractionId).HasDatabaseName("ix_survey_field_reviews_extraction_id");
+        builder.HasIndex(r => r.ProjectId).HasDatabaseName("ix_survey_field_reviews_project_id");
+        builder.HasIndex(r => r.ReviewedBy).HasDatabaseName("ix_survey_field_reviews_reviewed_by");
+    }
+}
+
 internal sealed class SurveyExtractionRecordConfiguration : IEntityTypeConfiguration<SurveyExtractionRecord>
 {
     public void Configure(EntityTypeBuilder<SurveyExtractionRecord> builder)

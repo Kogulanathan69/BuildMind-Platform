@@ -6,6 +6,7 @@ using BuildMind.Application.Features.PlanEditor.Integration;
 using BuildMind.Application.Features.PlanEditor.Versioning;
 using BuildMind.Application.Features.Planning;
 using BuildMind.Application.Features.Requirements.Abstractions;
+using BuildMind.Application.Features.Requirements.Contracts;
 using BuildMind.Application.Features.Survey.Abstractions;
 using BuildMind.Domain.Entities;
 using BuildMind.Domain.ValueObjects;
@@ -351,6 +352,82 @@ public sealed class PlanningServiceTests
         Boundary = new PolygonBoundaryDto { Exterior = new[] { (0d, 0d), (12d, 0d), (12d, 10d), (0d, 10d), (0d, 0d) }.Select(p => new CoordinatePointDto { X = p.Item1, Y = p.Item2 }).ToArray() },
     }, 120, 4, null, Actor, DateTimeOffset.UtcNow);
 
+    private sealed class FakeCatalogue(RequirementCatalogue catalogue) : IRequirementCatalogueProvider
+    {
+        public Task<RequirementCatalogue?> GetForProjectAsync(Guid projectId, CancellationToken cancellationToken) =>
+            Task.FromResult<RequirementCatalogue?>(catalogue);
+    }
+
+    [Fact]
+    public async Task Generation_is_refused_when_the_requirements_do_not_fit_the_land()
+    {
+        var harness = new Harness();
+        harness.Compute.BuildableArea = 10; // two bedrooms and a kitchen need 24.25 m²
+        var result = await harness.Service.StartAsync(Project, harness.Command("key-infeasible-1"), default);
+        Assert.Equal(PlanningStatus.ValidationFailed, result.Status);
+        Assert.Equal("REQUIREMENTS_INFEASIBLE", result.Code);
+        Assert.Equal(0, harness.Compute.Runs);
+    }
+
+    [Fact]
+    public void Staircases_and_balconies_need_more_than_one_floor()
+    {
+        Assert.Equal(["REQUIRES_UPPER_FLOOR", "REQUIRES_MULTIPLE_FLOORS"],
+            GenerationService.DependencyIssues(1, [("balcony", 1), ("staircase", 1), ("bedroom", 3)]).Select(d => d.Code).ToArray());
+        Assert.Empty(GenerationService.DependencyIssues(2, [("balcony", 1), ("staircase", 1)]));
+        Assert.Empty(GenerationService.DependencyIssues(1, [("balcony", 0)]));
+    }
+
+    [Fact]
+    public async Task Capacity_locks_what_no_longer_fits_and_keeps_what_does()
+    {
+        var harness = new Harness();
+        harness.Compute.BuildableArea = 30; // 2 bedrooms + kitchen = 24.25 m²: one more bedroom (9 m²) does not fit, one more kitchen (6.25 m²) does not either
+        var catalogue = new RequirementCatalogue(GenerationSchemas.RoomCatalogue, "requirements/1", new RequirementCountBounds(1, 1),
+            [new RoomCountPolicy("bedroom", new RequirementCountBounds(1, 4), true), new RoomCountPolicy("kitchen", new RequirementCountBounds(1, 2), true),
+             new RoomCountPolicy("bathroom", new RequirementCountBounds(0, 2), false), new RoomCountPolicy("garage", new RequirementCountBounds(0, 1), false)],
+            [], [], null, false);
+        var service = new GenerationService(harness.Access, harness.Lands, harness.Requirements, harness.Policies,
+            new PolicyRegulatoryEvidenceProvider(), harness.Jobs, harness.Compute, TimeProvider.System, null, null, null, null, new FakeCatalogue(catalogue));
+
+        var result = await service.CapacityAsync(Project, new CapacityCommand(1, GenerationSchemas.RoomCatalogue,
+            [new PreviewRoomCount("bedroom", 2), new PreviewRoomCount("kitchen", 1)], []), default);
+
+        Assert.Equal(PlanningStatus.Success, result.Status);
+        var capacity = result.Value!;
+        Assert.Equal("FEASIBLE", capacity.Status);
+        Assert.Equal(24.25, capacity.RequiredAreaM2!.Value, 2);
+        Assert.Equal(5.75, capacity.RemainingAreaM2!.Value, 2);
+        var bedroom = capacity.Rooms.Single(r => r.RoomType == "bedroom");
+        Assert.False(bedroom.CanAdd);
+        Assert.Equal("NO_SPACE_LEFT", bedroom.ReasonCode);
+        Assert.Equal(2, bedroom.MaxFeasible);
+        Assert.False(capacity.Rooms.Single(r => r.RoomType == "bathroom").Supported); // the test policy has no bathroom size: never invented
+        var garage = capacity.Rooms.Single(r => r.RoomType == "garage");
+        Assert.False(garage.Supported); // no area policy: never invented
+        Assert.Equal("UNSUPPORTED_ROOM_TYPE", garage.ReasonCode);
+    }
+
+    [Fact]
+    public async Task Capacity_offers_a_selection_that_fits_when_the_request_does_not()
+    {
+        var harness = new Harness();
+        harness.Compute.BuildableArea = 20;
+        var catalogue = new RequirementCatalogue(GenerationSchemas.RoomCatalogue, "requirements/1", new RequirementCountBounds(1, 1),
+            [new RoomCountPolicy("bedroom", new RequirementCountBounds(1, 4), true), new RoomCountPolicy("kitchen", new RequirementCountBounds(1, 2), true)],
+            [], [], null, false);
+        var service = new GenerationService(harness.Access, harness.Lands, harness.Requirements, harness.Policies,
+            new PolicyRegulatoryEvidenceProvider(), harness.Jobs, harness.Compute, TimeProvider.System, null, null, null, null, new FakeCatalogue(catalogue));
+
+        var result = await service.CapacityAsync(Project, new CapacityCommand(1, GenerationSchemas.RoomCatalogue,
+            [new PreviewRoomCount("bedroom", 3), new PreviewRoomCount("kitchen", 1)], []), default); // 33.25 m² > 20
+
+        Assert.Equal("INFEASIBLE", result.Value!.Status);
+        Assert.All(result.Value.Rooms, r => Assert.False(r.CanAdd));
+        var fits = Assert.Single(result.Value.Alternatives.Where(a => a.Kind == "ROOM"));
+        Assert.Equal(1, fits.Rooms.Single(r => r.RoomType == "bedroom").Count);
+    }
+
     private sealed class Harness
     {
         public FakeLands Lands { get; } = new();
@@ -562,6 +639,8 @@ public sealed class PlanningServiceTests
         public Exception? Failure { get; set; }
         public bool PlanValid { get; set; } = true;
         public LandFrameInput? LastLandFrameInput { get; private set; }
+        /// <summary>Buildable footprint reported by the fake feasibility engine; a program needing more is INFEASIBLE.</summary>
+        public double BuildableArea { get; set; } = 96;
 
         public Task<LandFrameResult> BuildLandFrameAsync(LandFrameInput input, CancellationToken cancellationToken)
         {
@@ -585,10 +664,10 @@ public sealed class PlanningServiceTests
                 ProjectId = input.ProjectId,
                 LandRevisionId = input.LandRevisionId,
                 RequirementsRevisionId = input.RequirementsRevisionId,
-                Status = FeasibilityStatuses.Feasible,
+                Status = requiredArea <= BuildableArea ? FeasibilityStatuses.Feasible : FeasibilityStatuses.Infeasible,
                 BuildableFootprint = input.Land,
                 LandAreaM2 = 120,
-                BuildableAreaM2 = 96,
+                BuildableAreaM2 = BuildableArea,
                 RequiredAreaM2 = requiredArea,
                 RegulatoryEvidenceStatus = input.RegulatoryEvidence.Status,
                 RuleSetVersion = input.RegulatoryEvidence.RuleSetVersion,
@@ -643,5 +722,370 @@ public sealed class PlanningServiceTests
                 DiversitySignature = new DiversitySignatureDto { Version = "v", Value = $"s{index}" },
             };
         }
+    }
+
+    // ---------------------------------------------------------------- Survey Plan Intelligence: pin and field review
+
+    private const string Evidence = """
+        {"fields":[
+          {"key":"lot_number","value":"7","classification":"RELIABLE","unit":null,"number":null},
+          {"key":"area_m2","value":"455.20","classification":"RELIABLE","unit":"m2","number":455.2},
+          {"key":"area_lachchams","value":"01","classification":"CONFLICTING","unit":"lachcham (VC)","number":1}
+        ],"measurements":[]}
+        """;
+
+    private sealed class FakePins : IProjectLocationPinStore
+    {
+        public ProjectLocationPin? Pin { get; set; }
+        public Task<ProjectLocationPin?> GetAsync(Guid projectId, CancellationToken token) => Task.FromResult(Pin);
+        public Task<ProtectedWriteStatus> SaveAsync(ProjectLocationPin pin, long authorizationVersion, CancellationToken token)
+        {
+            if (pin.Version != (Pin?.Version ?? 0) + 1) return Task.FromResult(ProtectedWriteStatus.Conflict);
+            Pin = pin;
+            return Task.FromResult(ProtectedWriteStatus.Written);
+        }
+    }
+
+    private sealed class FakeExtractions(Guid surveyId, Guid extractionId, string json = Evidence) : ISurveyExtractionReader
+    {
+        public Task<SurveyExtractionView?> GetAsync(Guid projectId, Guid id, CancellationToken token) => Task.FromResult(
+            projectId == Project && id == surveyId
+                ? new SurveyExtractionView(extractionId, surveyId, "NEEDS_REVIEW", "PDF_TEXT", json, DateTimeOffset.UtcNow) : null);
+    }
+
+    private sealed class FakeFieldReviews : ISurveyFieldReviewStore
+    {
+        public List<SurveyFieldReview> Items { get; } = [];
+        public Task<IReadOnlyList<SurveyFieldReview>> ListAsync(Guid projectId, Guid surveyId, CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<SurveyFieldReview>>(Items.Where(r => r.SurveyId == surveyId).OrderByDescending(r => r.Version).ToArray());
+        public Task<ProtectedWriteStatus> AppendAsync(SurveyFieldReview review, Guid projectId, long authorizationVersion, CancellationToken token)
+        {
+            if (review.Version != Items.Count + 1) return Task.FromResult(ProtectedWriteStatus.Conflict);
+            Items.Add(review);
+            return Task.FromResult(ProtectedWriteStatus.Written);
+        }
+    }
+
+    private static PlanningAccess Owner(bool authorized = true) => new(new User(), new Authorization(authorized));
+
+    private const string PlaceEvidence = """
+        {"fields":[{"key":"district","value":"Jaffna","classification":"RELIABLE"},
+                   {"key":"village","value":"Sample Village","classification":"RELIABLE"},
+                   {"key":"lot_number","value":"3","classification":"RELIABLE"}]}
+        """;
+
+    private sealed class FakeComparison : ILocationComparisonClient
+    {
+        public string Outcome { get; set; } = "POSSIBLE_MATCH";
+        public bool Down { get; set; }
+        public SelectedProjectLocation? Selected { get; private set; }
+        public IReadOnlyDictionary<string, string>? Survey { get; private set; }
+
+        public Task<LocationComparison> CompareAsync(SelectedProjectLocation? selected, IReadOnlyDictionary<string, string> survey, CancellationToken token)
+        {
+            if (Down) throw new DependencyFailureException("python", DependencyFailureKind.Unavailable);
+            (Selected, Survey) = (selected, survey);
+            return Task.FromResult(new LocationComparison(Outcome, "NOT_VERIFIED", ["synthetic reason"], [], null,
+                Outcome is "POSSIBLE_MISMATCH" or "CLEAR_MISMATCH", []));
+        }
+    }
+
+    private static (SurveyFieldReviewService Reviews, SurveyLocationService Location, FakeFieldReviews Store, Guid Survey, Guid Extraction) Located(
+        FakeComparison comparison, FakePins pins, bool owner = true)
+    {
+        var (survey, extraction) = (Guid.NewGuid(), Guid.NewGuid());
+        var reader = new FakeExtractions(survey, extraction, PlaceEvidence);
+        var store = new FakeFieldReviews();
+        var location = new SurveyLocationService(Owner(owner), reader, store, pins, new FakeLands(), comparison);
+        return (new SurveyFieldReviewService(Owner(owner), reader, store, TimeProvider.System, location), location, store, survey, extraction);
+    }
+
+    [Fact]
+    public async Task Location_check_compares_the_saved_pin_with_the_reviewed_survey_values()
+    {
+        var comparison = new FakeComparison();
+        var pins = new FakePins { Pin = new ProjectLocationPin(Project, 9.6, 80.0, "Sample Village", 1, Actor, DateTimeOffset.UtcNow) };
+        var (reviews, location, _, survey, extraction) = Located(comparison, pins);
+        await reviews.ReviewAsync(Project, survey, extraction, 0,
+            [new SurveyFieldDecision("village", 1, "CORRECT", "Corrected Village"), new SurveyFieldDecision("lot_number", 2, "REJECT", null)],
+            null, null, default);
+
+        var result = await location.GetAsync(Project, survey, default);
+
+        Assert.Equal(("POSSIBLE_MATCH", "PIN"), (result.Value!.Comparison.Outcome, result.Value.Selected!.Origin));
+        Assert.Equal((9.6, 80.0, "Sample Village"), (comparison.Selected!.Latitude!.Value, comparison.Selected.Longitude!.Value, comparison.Selected.LocalityName));
+        Assert.Equal("Corrected Village", comparison.Survey!["village"]);
+        Assert.Equal("Jaffna", comparison.Survey["district"]);
+        Assert.False(comparison.Survey.ContainsKey("lot_number")); // only places are compared
+        Assert.Equal(9.6, pins.Pin!.Latitude); // the pin is never moved
+        Assert.Equal(PlanningStatus.NotFound, (await Located(comparison, pins, owner: false).Location.GetAsync(Project, survey, default)).Status);
+    }
+
+    [Theory]
+    [InlineData("POSSIBLE_MISMATCH")]
+    [InlineData("CLEAR_MISMATCH")]
+    public async Task Confirming_across_a_location_mismatch_needs_a_recorded_explanation(string outcome)
+    {
+        var (reviews, _, store, survey, extraction) = Located(new FakeComparison { Outcome = outcome }, new FakePins());
+        SurveyFieldDecision[] confirm = [new("district", 0, "CONFIRM", null)];
+
+        var refused = await reviews.ReviewAsync(Project, survey, extraction, 0, confirm, null, null, default);
+        Assert.Equal((PlanningStatus.ValidationFailed, "LOCATION_MISMATCH_UNACKNOWLEDGED"), (refused.Status, refused.Code));
+        Assert.Empty(store.Items);
+
+        var explained = await reviews.ReviewAsync(Project, survey, extraction, 0, confirm,
+            new LocationAcknowledgement(outcome, "The plan covers my land under its older address."), null, default);
+        Assert.Equal(PlanningStatus.Success, explained.Status);
+        var later = await reviews.ReviewAsync(Project, survey, extraction, 1, [new("village", 1, "CONFIRM", null)], null, null, default);
+        Assert.Equal(PlanningStatus.Success, later.Status); // the recorded explanation still applies to the same outcome
+    }
+
+    [Fact]
+    public async Task Rejecting_values_or_an_unreachable_comparison_does_not_block_a_review()
+    {
+        var comparison = new FakeComparison { Outcome = "CLEAR_MISMATCH" };
+        var (reviews, location, _, survey, extraction) = Located(comparison, new FakePins());
+        Assert.Equal(PlanningStatus.Success,
+            (await reviews.ReviewAsync(Project, survey, extraction, 0, [new("district", 0, "REJECT", null)], null, null, default)).Status);
+
+        comparison.Down = true;
+        Assert.Equal("VALIDATION_UNAVAILABLE", (await location.GetAsync(Project, survey, default)).Value!.Comparison.Outcome);
+        Assert.Equal(PlanningStatus.Success,
+            (await reviews.ReviewAsync(Project, survey, extraction, 1, [new("village", 1, "CONFIRM", null)], null, null, default)).Status);
+    }
+
+    // ---------------------------------------------------------------- Survey boundary drafts
+
+    private sealed class FakeDrafts : ISurveyBoundaryDraftStore
+    {
+        public SurveyBoundaryDraft? Row { get; set; }
+        public Task<SurveyBoundaryDraft?> GetAsync(Guid projectId, Guid surveyId, CancellationToken token) =>
+            Task.FromResult(Row is { } r && r.ProjectId == projectId && r.SurveyId == surveyId ? Row : null);
+        public Task<ProtectedWriteStatus> SaveAsync(SurveyBoundaryDraft draft, long authorizationVersion, CancellationToken token)
+        {
+            if (draft.Version != (Row?.Version ?? 0) + 1) return Task.FromResult(ProtectedWriteStatus.Conflict);
+            Row = draft;
+            return Task.FromResult(ProtectedWriteStatus.Written);
+        }
+    }
+
+    private const string Draft = """{"schema":1,"page":1,"closed":false,"points":[{"x":10.5,"y":20},{"x":80,"y":22.25}],"note":"corner A"}""";
+
+    private static SurveyBoundaryDraftService Drafts(FakeDrafts store, Guid survey, Guid extraction, bool owner = true) =>
+        new(Owner(owner), new FakeExtractions(survey, extraction), store, TimeProvider.System);
+
+    [Fact]
+    public async Task Boundary_draft_is_saved_resumed_updated_and_discarded_with_versions()
+    {
+        var (survey, extraction, store) = (Guid.NewGuid(), Guid.NewGuid(), new FakeDrafts());
+        var service = Drafts(store, survey, extraction);
+
+        var none = (await service.GetAsync(Project, survey, default)).Value!;
+        Assert.Equal((null, 0), (none.Draft, none.Version));
+
+        var saved = await service.SaveAsync(Project, survey, extraction, 0, Draft, default);
+        Assert.Equal(PlanningStatus.Success, saved.Status);
+        Assert.Equal((1, "ACTIVE"), (saved.Value!.Version, saved.Value.Draft!.Status));
+        Assert.Equal(Draft, (await service.GetAsync(Project, survey, default)).Value!.Draft!.DraftJson);
+
+        var updated = await service.SaveAsync(Project, survey, extraction, 1, Draft.Replace("corner A", "corner B"), default);
+        Assert.Equal(2, updated.Value!.Version);
+
+        var discarded = await service.DiscardAsync(Project, survey, 2, default);
+        Assert.Equal((PlanningStatus.Success, null, 3), (discarded.Status, discarded.Value!.Draft, discarded.Value.Version));
+        Assert.Null((await service.GetAsync(Project, survey, default)).Value!.Draft);
+        Assert.Equal("DISCARDED", store.Row!.Status); // kept, never deleted
+
+        var again = await service.SaveAsync(Project, survey, extraction, 3, Draft, default);
+        Assert.Equal(4, again.Value!.Version);
+    }
+
+    [Fact]
+    public async Task Boundary_draft_refuses_stale_versions_and_a_different_extraction()
+    {
+        var (survey, extraction, store) = (Guid.NewGuid(), Guid.NewGuid(), new FakeDrafts());
+        var service = Drafts(store, survey, extraction);
+        Assert.Equal(PlanningStatus.Success, (await service.SaveAsync(Project, survey, extraction, 0, Draft, default)).Status);
+
+        var stale = await service.SaveAsync(Project, survey, extraction, 0, Draft.Replace("corner A", "other"), default);
+        Assert.Equal((PlanningStatus.Conflict, "STALE_DRAFT"), (stale.Status, stale.Code));
+        var staleDiscard = await service.DiscardAsync(Project, survey, 0, default);
+        Assert.Equal("STALE_DRAFT", staleDiscard.Code);
+        var other = await service.SaveAsync(Project, survey, Guid.NewGuid(), 1, Draft, default);
+        Assert.Equal((PlanningStatus.Conflict, "STALE_EXTRACTION"), (other.Status, other.Code));
+        Assert.Contains("corner A", store.Row!.DraftJson);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("not json")]
+    [InlineData("[]")]
+    [InlineData("""{"schema":2,"page":1,"points":[]}""")]
+    [InlineData("""{"schema":1,"page":0,"points":[]}""")]
+    [InlineData("""{"schema":1,"page":1}""")]
+    [InlineData("""{"schema":1,"page":1,"points":[{"x":1}]}""")]
+    [InlineData("""{"schema":1,"page":1,"points":[{"x":1e9,"y":2}]}""")]
+    [InlineData("""{"schema":1,"page":1,"points":[],"note":"bad\u0007control"}""")]
+    public async Task Boundary_draft_rejects_malformed_or_hostile_content(string json)
+    {
+        var (survey, extraction, store) = (Guid.NewGuid(), Guid.NewGuid(), new FakeDrafts());
+        var result = await Drafts(store, survey, extraction).SaveAsync(Project, survey, extraction, 0, json, default);
+        Assert.Equal(PlanningStatus.ValidationFailed, result.Status);
+        Assert.Null(store.Row);
+    }
+
+    [Fact]
+    public async Task Boundary_draft_limits_points_and_size()
+    {
+        var (survey, extraction, store) = (Guid.NewGuid(), Guid.NewGuid(), new FakeDrafts());
+        var service = Drafts(store, survey, extraction);
+        var tooMany = "{\"schema\":1,\"page\":1,\"points\":[" + string.Join(",", Enumerable.Repeat("{\"x\":1,\"y\":2}", 501)) + "]}";
+        Assert.Equal("DRAFT_INVALID", (await service.SaveAsync(Project, survey, extraction, 0, tooMany, default)).Code);
+        var huge = "{\"schema\":1,\"page\":1,\"points\":[],\"note\":\"" + new string('a', 70_000) + "\"}";
+        Assert.Equal("DRAFT_TOO_LARGE", (await service.SaveAsync(Project, survey, extraction, 0, huge, default)).Code);
+        Assert.Null(store.Row);
+    }
+
+    [Fact]
+    public async Task Boundary_draft_may_be_unfinished_or_self_crossing_because_only_confirmation_validates_geometry()
+    {
+        var (survey, extraction, store) = (Guid.NewGuid(), Guid.NewGuid(), new FakeDrafts());
+        var bowTie = """{"schema":1,"page":1,"closed":true,"points":[{"x":0,"y":0},{"x":100,"y":100},{"x":100,"y":0},{"x":0,"y":100}]}""";
+        Assert.Equal(PlanningStatus.Success, (await Drafts(store, survey, extraction).SaveAsync(Project, survey, extraction, 0, bowTie, default)).Status);
+    }
+
+    [Fact]
+    public async Task Boundary_draft_is_invisible_to_a_non_owner_and_for_an_unknown_survey()
+    {
+        var (survey, extraction, store) = (Guid.NewGuid(), Guid.NewGuid(), new FakeDrafts());
+        var stranger = Drafts(store, survey, extraction, owner: false);
+        Assert.Equal(PlanningStatus.NotFound, (await stranger.GetAsync(Project, survey, default)).Status);
+        Assert.Equal(PlanningStatus.NotFound, (await stranger.SaveAsync(Project, survey, extraction, 0, Draft, default)).Status);
+        Assert.Equal(PlanningStatus.NotFound, (await stranger.DiscardAsync(Project, survey, 0, default)).Status);
+        var owner = Drafts(store, survey, extraction);
+        Assert.Equal(PlanningStatus.NotFound, (await owner.GetAsync(Project, Guid.NewGuid(), default)).Status);
+        Assert.Null(store.Row);
+    }
+
+    [Fact]
+    public async Task Pin_is_saved_without_any_boundary_and_versioned()
+    {
+        var pins = new FakePins();
+        var service = new ProjectLocationService(Owner(), pins, TimeProvider.System);
+
+        Assert.Null((await service.GetAsync(Project, default)).Value!.Pin);
+        var saved = await service.SaveAsync(Project, 0, 9.6615, 80.0255, "  Sample Village ", default);
+        Assert.Equal(PlanningStatus.Success, saved.Status);
+        Assert.Equal((9.6615, 80.0255, "Sample Village", 1), (saved.Value!.Pin!.Latitude, saved.Value.Pin.Longitude, saved.Value.Pin.LocalityName, saved.Value.Pin.Version));
+        var stale = await service.SaveAsync(Project, 0, 9.7, 80.0, "Elsewhere", default);
+        Assert.Equal((PlanningStatus.Conflict, "STALE_LOCATION"), (stale.Status, stale.Code));
+        Assert.Equal(9.6615, pins.Pin!.Latitude);
+    }
+
+    [Theory]
+    [InlineData(91, 80, "x")]
+    [InlineData(9, 181, "x")]
+    [InlineData(double.NaN, 80, "x")]
+    [InlineData(9, 80, "  ")]
+    public async Task Pin_rejects_invalid_input(double latitude, double longitude, string locality)
+    {
+        var pins = new FakePins();
+        var result = await new ProjectLocationService(Owner(), pins, TimeProvider.System).SaveAsync(Project, 0, latitude, longitude, locality, default);
+        Assert.Equal((PlanningStatus.ValidationFailed, "LAND_LOCATION_INVALID"), (result.Status, result.Code));
+        Assert.Null(pins.Pin);
+    }
+
+    [Fact]
+    public async Task Pin_and_field_review_are_invisible_to_a_non_owner()
+    {
+        var survey = Guid.NewGuid();
+        var pins = new FakePins();
+        var reviews = new FakeFieldReviews();
+        Assert.Equal(PlanningStatus.NotFound, (await new ProjectLocationService(Owner(false), pins, TimeProvider.System).SaveAsync(Project, 0, 9, 80, "x", default)).Status);
+        var service = new SurveyFieldReviewService(Owner(false), new FakeExtractions(survey, Guid.NewGuid()), reviews, TimeProvider.System);
+        Assert.Equal(PlanningStatus.NotFound, (await service.ListAsync(Project, survey, default)).Status);
+        Assert.Null(pins.Pin);
+    }
+
+    [Fact]
+    public async Task Field_review_keeps_the_extracted_value_beside_the_customers_decision_and_merges_revisions()
+    {
+        var (survey, extraction) = (Guid.NewGuid(), Guid.NewGuid());
+        var reviews = new FakeFieldReviews();
+        var service = new SurveyFieldReviewService(Owner(), new FakeExtractions(survey, extraction), reviews, TimeProvider.System);
+
+        var first = await service.ReviewAsync(Project, survey, extraction, 0,
+            [new SurveyFieldDecision("lot_number", 0, "CONFIRM", null), new SurveyFieldDecision("village", null, "SUPPLY", "Sample Village")], null, null, default);
+        Assert.Equal(PlanningStatus.Success, first.Status);
+        var second = await service.ReviewAsync(Project, survey, extraction, 1,
+            [new SurveyFieldDecision("area_m2", 1, "CORRECT", "455.25")], null, "checked on site", default);
+        Assert.Equal(PlanningStatus.Success, second.Status);
+
+        var fields = second.Value!.Fields.ToDictionary(f => f.Key);
+        Assert.Equal(("7", "7", "EXTRACTED_VALUE_CONFIRMED"), (fields["lot_number"].ExtractedValue, fields["lot_number"].Value, fields["lot_number"].Basis));
+        Assert.Equal(("455.20", "455.25", "CUSTOMER_CORRECTED"), (fields["area_m2"].ExtractedValue, fields["area_m2"].Value, fields["area_m2"].Basis));
+        Assert.Equal(455.25, fields["area_m2"].Number);
+        Assert.Equal((null, "CUSTOMER_SUPPLIED"), (fields["village"].ExtractedValue, fields["village"].Basis));
+        Assert.Equal(2, second.Value.Version);
+        Assert.True(SurveyFieldReviewService.ConfirmsArea([second.Value], 455.25, "M2"));
+        Assert.False(SurveyFieldReviewService.ConfirmsArea([second.Value], 455.20, "M2"));
+        Assert.False(SurveyFieldReviewService.ConfirmsArea([second.Value], 455.25, "FT2"));
+
+        var stale = await service.ReviewAsync(Project, survey, extraction, 1, [new SurveyFieldDecision("lot_number", 0, "REJECT", null)], null, null, default);
+        Assert.Equal((PlanningStatus.Conflict, "STALE_REVIEW_VERSION"), (stale.Status, stale.Code));
+        var old = await service.ReviewAsync(Project, survey, Guid.NewGuid(), 2, [new SurveyFieldDecision("lot_number", 0, "REJECT", null)], null, null, default);
+        Assert.Equal((PlanningStatus.Conflict, "STALE_EXTRACTION"), (old.Status, old.Code));
+    }
+
+    [Theory]
+    [InlineData("area_lachchams", 2, "CONFIRM", null, "CONFLICT_NOT_ACKNOWLEDGED")]
+    [InlineData("lot_number", 1, "CONFIRM", null, "FIELD_NOT_FOUND")]
+    [InlineData("lot_number", 9, "CONFIRM", null, "FIELD_NOT_FOUND")]
+    [InlineData("lot_number", 0, "CONFIRM", "8", "CONFIRM_TAKES_NO_VALUE")]
+    [InlineData("lot_number", 0, "CORRECT", " ", "VALUE_REQUIRED")]
+    [InlineData("area_m2", 1, "CORRECT", "about 400", "VALUE_INVALID")]
+    [InlineData("area_m2", 1, "CORRECT", "-4", "VALUE_INVALID")]
+    [InlineData("boundary_polygon", null, "SUPPLY", "x", "FIELD_NOT_SUPPLYABLE")]
+    [InlineData("lot_number", 0, "APPROVE", null, "ACTION_INVALID")]
+    public async Task Field_review_refuses_unsafe_decisions(string key, int? index, string action, string? value, string code)
+    {
+        var (survey, extraction) = (Guid.NewGuid(), Guid.NewGuid());
+        var reviews = new FakeFieldReviews();
+        var service = new SurveyFieldReviewService(Owner(), new FakeExtractions(survey, extraction), reviews, TimeProvider.System);
+        var result = await service.ReviewAsync(Project, survey, extraction, 0, [new SurveyFieldDecision(key, index, action, value)], null, null, default);
+        Assert.Equal((PlanningStatus.ValidationFailed, code), (result.Status, result.Code));
+        Assert.Empty(reviews.Items);
+    }
+
+    [Fact]
+    public async Task A_conflicting_value_can_be_confirmed_only_with_explicit_acknowledgement()
+    {
+        var (survey, extraction) = (Guid.NewGuid(), Guid.NewGuid());
+        var service = new SurveyFieldReviewService(Owner(), new FakeExtractions(survey, extraction), new FakeFieldReviews(), TimeProvider.System);
+        var result = await service.ReviewAsync(Project, survey, extraction, 0,
+            [new SurveyFieldDecision("area_lachchams", 2, "CONFIRM", null, AcknowledgeConflict: true)], null, null, default);
+        Assert.Equal(PlanningStatus.Success, result.Status);
+        Assert.Equal("CONFLICTING", result.Value!.Fields.Single().Classification);
+    }
+
+    [Fact]
+    public async Task Area_confirmed_field_by_field_is_accepted_as_review_evidence_for_the_land()
+    {
+        var (survey, extraction) = (Guid.NewGuid(), Guid.NewGuid());
+        var surveys = new FakeSurveys();
+        surveys.AddOwned(Project, survey, Actor);
+        var fieldReviews = new FakeFieldReviews();
+        var land = new LandService(Owner(), new FakeLands(), new FakeCompute(), surveys, TimeProvider.System, fieldReviews: fieldReviews);
+        CoordinatePointDto[] exterior = [new() { X = 0, Y = 0 }, new() { X = 12, Y = 0 }, new() { X = 12, Y = 10 }, new() { X = 0, Y = 10 }];
+        var command = new SubmitLandCommand(exterior, null, survey,
+            ReportedArea: new ReportedLandAreaInput(455.2, "M2", survey, 1, "table", "ManuallyReviewed"));
+
+        Assert.Equal("REPORTED_AREA_REVIEW_EVIDENCE_REQUIRED", (await land.SubmitAsync(Project, command, default)).Code);
+        await new SurveyFieldReviewService(Owner(), new FakeExtractions(survey, extraction), fieldReviews, TimeProvider.System)
+            .ReviewAsync(Project, survey, extraction, 0, [new SurveyFieldDecision("area_m2", 1, "CONFIRM", null)], null, null, default);
+        var saved = await land.SubmitAsync(Project, command, default);
+        Assert.Equal(PlanningStatus.Success, saved.Status);
+        Assert.Equal(455.2, saved.Value!.ReportedArea!.OriginalValue);
+        Assert.Equal(120d, saved.Value.AreaM2); // the reported area never replaces the calculated one
     }
 }

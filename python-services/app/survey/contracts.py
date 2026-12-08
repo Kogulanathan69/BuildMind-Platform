@@ -77,6 +77,35 @@ class ExtractedArea(SurveyContract):
     review_status: ReviewStatus = "UNREVIEWED"
 
 
+Classification = Literal["RELIABLE", "NEEDS_REVIEW", "CONFLICTING"]
+FieldMethod = Literal["PDF_TEXT", "OCR", "CALCULATED", "DRAWING"]
+Region = Annotated[list[Annotated[float, Field(ge=0, le=1)]], Field(min_length=4, max_length=4)]
+
+
+class SurveyField(SurveyContract):
+    """One value read from the document, with the evidence for it. Nothing here is confirmed by anyone."""
+
+    key: str = Field(pattern=r"^[a-z0-9_]{1,40}$")
+    value: str = Field(min_length=1, max_length=300)
+    number: FiniteMeasurement | None = None
+    unit: str | None = Field(default=None, max_length=40)
+    canonical: str | None = Field(default=None, max_length=60)
+    original_text: str = Field(max_length=500)
+    page_number: int = Field(ge=1)
+    method: FieldMethod
+    region: Region | None = None
+    classification: Classification
+    evidence: list[str] = Field(default_factory=list, max_length=8)
+    warnings: list[str] = Field(default_factory=list, max_length=8)
+
+
+class PageInfo(SurveyContract):
+    page_number: int = Field(ge=1)
+    width: float = Field(ge=0)
+    height: float = Field(ge=0)
+    text_source: Literal["PDF_TEXT", "OCR", "NONE"]
+
+
 class SurveyExtraction(SurveyContract):
     """Extraction state and evidence produced from a survey document."""
 
@@ -87,6 +116,11 @@ class SurveyExtraction(SurveyContract):
     lot_reference: ExtractedTextValue | None = None
     reported_area: ExtractedArea | None = None
     diagnostics: list[str] = Field(default_factory=list)
+    fields: list[SurveyField] = Field(default_factory=list, max_length=200)
+    not_detected: list[str] = Field(default_factory=list, max_length=40)
+    coverage: Literal["COMPLETE", "PARTIAL", "NONE"] | None = None
+    pages: list[PageInfo] = Field(default_factory=list, max_length=20)
+    drawing: dict | None = None
     completed_at_utc: str | None = Field(default=None, max_length=40)
 
 

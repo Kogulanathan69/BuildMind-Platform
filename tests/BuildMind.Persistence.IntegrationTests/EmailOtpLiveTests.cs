@@ -14,6 +14,37 @@ public sealed class EmailOtpLiveTests
     private static readonly byte[] Key = Enumerable.Repeat((byte)165, 32).ToArray();
     private static readonly CancellationToken Ct = CancellationToken.None;
 
+    [Fact]
+    public async Task Account_security_status_reports_a_sign_up_code_verification()
+    {
+        await using var db = await DisposableMySqlDatabase.CreateAsync();
+        await using var context = BuildMindMigrationTests.CreateContext(db.ConnectionString);
+        await context.Database.MigrateAsync();
+        var userId = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var challengeId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        foreach (var id in new[] { userId, other })
+            context.Add(new UserRecord { Id = id, Email = $"{id:N}@example.invalid", NormalizedEmail = $"{id:N}@EXAMPLE.INVALID", PasswordHash = "synthetic-test-only", IsActive = true, TokenVersion = 1, CreatedAtUtc = now });
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+        var transactions = new TransactionRunner(new DbContextTransactionSource(context));
+        var repo = new EmailOtpRepository(context, transactions, TimeProvider.System);
+        var security = new BuildMind.Infrastructure.CaptainIntegration.MySqlAccountSecurityStore(context, transactions);
+        Assert.False((await security.GetStatusAsync(userId, Ct)).EmailVerified);
+
+        Assert.Equal(challengeId, await repo.IssueAsync(userId, 1, challengeId, EmailOtpCodec.Protect(userId, challengeId, Code, Key), Ct));
+        context.ChangeTracker.Clear();
+        Assert.True(await repo.VerifyAsync(userId, 1, challengeId, Code, Key, Ct));
+        context.ChangeTracker.Clear();
+
+        var status = await security.GetStatusAsync(userId, Ct);
+        Assert.True(status.EmailVerified);
+        Assert.NotNull(status.EmailVerifiedAtUtc);
+        Assert.False(status.VerificationPending);
+        Assert.False((await security.GetStatusAsync(other, Ct)).EmailVerified);
+    }
+
     [Theory]
     [InlineData("persistence")]
     [InlineData("correct")]

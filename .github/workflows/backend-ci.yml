@@ -52,8 +52,21 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install -r python-services/requirements-dev.txt
+      # The survey tests run the real Poppler and Tesseract tools and skip without them. Same packages as
+      # deploy/captain/python.Dockerfile: eng is required, sin and tam are read when present, osd detects page rotation.
+      - name: Install Poppler and Tesseract with the required OCR languages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils \
+            tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd tesseract-ocr-sin tesseract-ocr-tam
+          for tool in pdftoppm pdftotext pdftocairo tesseract; do command -v "$tool"; done
+          for lang in eng osd sin tam; do tesseract --list-langs | grep -qx "$lang"; done
       # STEP 08-C (lead-approved): JUnit XML so the Python count can be verified from the artifact.
+      # The suite runs unprivileged. BUILDMIND_TEST_ALLOW_SUDO lets the one file-permission test run its own small
+      # scenario through `sudo -n` on this disposable runner; nothing else is elevated.
       - run: cd python-services && python -m pytest -q -rs --junitxml=../TestResults/python/pytest-junit.xml
+        env:
+          BUILDMIND_TEST_ALLOW_SUDO: '1'
       # Lead-approved 2026-11-19 with the Shapely pin: mandatory tests must RUN. Fails on any skipped python-services
       # test and on any M6 D02 geometry module without a passing test (import-time skips or missing collection).
       - name: Verify no mandatory python-services tests were skipped

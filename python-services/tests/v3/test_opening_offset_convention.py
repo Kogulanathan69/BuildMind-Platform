@@ -88,12 +88,11 @@ def test_validator_sees_furniture_in_the_swing_of_the_door_as_drawn(case):
 def test_validator_does_not_flag_the_mirror_strip_where_no_door_is(case):
     _, wall = _doc(case, (0, 0, 0.1, 0.1))
     drawn = _swing_box_of_drawn_door(wall, case)
-    # the strip the old (lower-coordinate) reading would have used: mirrored along the wall
-    length = 5.0 if case.startswith("horizontal") else 4.0
-    lo = length - OFFSET - WIDTH
-    mirror = box(lo, 0.0, lo + WIDTH, WIDTH) if case.startswith("horizontal") else box(0.0, lo, WIDTH, lo + WIDTH)
-    if mirror.intersects(drawn.buffer(0.05)):
-        pytest.skip("mirror strip coincides with the door for this geometry")
+    # The door as drawn, reflected about the middle of the wall: what reading the offset from the wrong end would give.
+    # On a reversed wall this is exactly the strip the old lower-coordinate reading checked.
+    x0, y0, x1, y1 = drawn.bounds
+    mirror = box(5.0 - x1, y0, 5.0 - x0, y1) if case.startswith("horizontal") else box(x0, 4.0 - y1, x1, 4.0 - y0)
+    assert not mirror.intersects(drawn.buffer(0.05)), f"{case}: the scenario needs two separate strips"
     doc, _ = _doc(case, _inside(mirror))
     issues = [i for i in validate_furniture(doc)["issues"] if i["code"] in ("DOOR_SWING_COLLISION", "DOOR_APPROACH_BLOCKED")]
     assert issues == [], f"{case}: reported a collision where there is no door: {issues}"

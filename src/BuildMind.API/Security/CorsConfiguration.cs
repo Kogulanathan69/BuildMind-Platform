@@ -6,8 +6,9 @@ namespace BuildMind.API.Security;
 /// <remarks>
 /// Origins come only from <c>Cors:AllowedOrigins</c> (environment-specific configuration). Each entry must be an
 /// exact <c>scheme://host[:port]</c> origin: no wildcards, paths, queries, fragments or user information. Outside
-/// Development only <c>https</c> origins are accepted. Credentials (cookies) are never allowed: the API uses bearer
-/// tokens in the <c>Authorization</c> header. When no origin is configured, no CORS policy is registered and the
+/// Development only <c>https</c> origins are accepted. The API uses bearer tokens in the <c>Authorization</c> header;
+/// credentials (cookies) are allowed only on the sign-in, refresh and sign-out endpoints, for the HttpOnly session
+/// cookie (<see cref="SessionCookie"/>). When no origin is configured, no CORS policy is registered and the
 /// API answers same-origin only.
 /// </remarks>
 public static class CorsConfiguration
@@ -15,6 +16,7 @@ public static class CorsConfiguration
     public const string SectionName = "Cors";
     public const string AllowedOriginsKey = SectionName + ":AllowedOrigins";
     public const string PolicyName = "BuildMindFrontend";
+    public const string SessionPolicyName = "BuildMindFrontendSession";
 
     /// <summary>Methods used by the current public product API.</summary>
     public static readonly IReadOnlyList<string> AllowedMethods = ["GET", "POST", "PUT", "PATCH", "DELETE"];
@@ -46,15 +48,35 @@ public static class CorsConfiguration
 
         var origins = NormalizeOrigins(configured, allowHttp: environment.IsDevelopment());
 
-        services.AddCors(options => options.AddPolicy(PolicyName, policy => policy
-            .WithOrigins([.. origins])
-            .WithMethods([.. AllowedMethods])
-            .WithHeaders([.. AllowedHeaders])
-            .WithExposedHeaders([.. ExposedHeaders])
-            .DisallowCredentials()
-            .SetPreflightMaxAge(PreflightMaxAge)));
+        services.AddCors(options =>
+        {
+            options.AddPolicy(PolicyName, policy => policy
+                .WithOrigins([.. origins])
+                .WithMethods([.. AllowedMethods])
+                .WithHeaders([.. AllowedHeaders])
+                .WithExposedHeaders([.. ExposedHeaders])
+                .DisallowCredentials()
+                .SetPreflightMaxAge(PreflightMaxAge));
+            options.AddPolicy(SessionPolicyName, policy => policy
+                .WithOrigins([.. origins])
+                .WithMethods("POST")
+                .WithHeaders([.. AllowedHeaders, SessionCookie.Header])
+                .AllowCredentials()
+                .SetPreflightMaxAge(PreflightMaxAge));
+        });
 
         return true;
+    }
+
+    /// <summary>Applies the credentialed policy to session endpoints, only when CORS is configured at all.</summary>
+    public static void AllowSessionCookie(IEndpointRouteBuilder routes, params RouteHandlerBuilder[] endpoints)
+    {
+        var configuration = routes.ServiceProvider.GetRequiredService<IConfiguration>();
+        if ((configuration.GetSection(AllowedOriginsKey).Get<string[]>() ?? []).Length == 0)
+            return;
+
+        foreach (var endpoint in endpoints)
+            endpoint.RequireCors(SessionPolicyName);
     }
 
     /// <summary>Validates and normalizes origins; throws with the offending entries (origins are not secrets).</summary>

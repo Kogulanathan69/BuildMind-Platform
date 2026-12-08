@@ -48,6 +48,7 @@ case "$EMAIL_MODE" in
         captain_credentials=""
         allowed_recipient=""
         pause_outbox="false"
+        recipient_mode="Restricted"
         ;;
     gmail)
         smtp_host="smtp.gmail.com"
@@ -67,6 +68,13 @@ case "$EMAIL_MODE" in
         smtp_from="$smtp_user"
         allowed_recipient="$smtp_user"
         pause_outbox="true"
+        # BM_RECIPIENT_MODE=customer lets the verification and reset mail reach any valid customer address through the
+        # same Gmail sender. The default keeps delivery restricted to the sender address (safe development testing).
+        case "${BM_RECIPIENT_MODE:-restricted}" in
+            restricted) recipient_mode="Restricted" ;;
+            customer) recipient_mode="Customer" ;;
+            *) echo "BM_RECIPIENT_MODE must be restricted or customer" >&2; exit 1 ;;
+        esac
         otp_credentials="Authentication__EmailOtp__Smtp__PasswordFile=/run/bm/secrets/gmail_app_password"
         captain_credentials="CaptainIntegration__Email__UserName=${smtp_user}"$'\n'"CaptainIntegration__Email__PasswordFile=/run/bm/secrets/gmail_app_password"
         ;;
@@ -91,7 +99,8 @@ Authentication__EmailOtp__Smtp__Port=${smtp_port}
 Authentication__EmailOtp__Smtp__Username=${smtp_user}
 ${otp_credentials}
 Authentication__EmailOtp__Smtp__FromAddress=${smtp_from}
-Authentication__EmailOtp__Smtp__AllowedRecipient=${allowed_recipient}
+Authentication__EmailOtp__Smtp__RecipientMode=${recipient_mode}
+Authentication__EmailOtp__Smtp__AllowedRecipient=$([[ "$recipient_mode" == "Customer" ]] && echo "" || echo "$allowed_recipient")
 Jwt__Issuer=buildmind-portable
 Jwt__Audience=buildmind-portable-api
 Jwt__SigningKey=${jwt_key}
@@ -113,6 +122,8 @@ CaptainIntegration__AiEdit__BaseUrl=https://api.openai.com
 CaptainIntegration__AiEdit__Model=gpt-4.1-mini
 CaptainIntegration__AiEdit__ApiKeyFile=/run/bm/secrets/openai_api_key
 CaptainIntegration__AiEdit__TimeoutSeconds=90
+CaptainIntegration__Assistant__Enabled=${BM_ASSISTANT_LLM:-true}
+CaptainIntegration__Voice__Enabled=${BM_ASSISTANT_VOICE:-true}
 CaptainIntegration__Email__SmtpHost=${smtp_host}
 CaptainIntegration__Email__SmtpPort=${smtp_port}
 CaptainIntegration__Email__FromAddress=${smtp_from}

@@ -152,9 +152,20 @@ public static class M1AuthenticationExtensions
             }
 
             builder.Services.AddScoped<PasswordRecoveryService>();
-            builder.Services.AddSingleton<
-                BuildMind.Application.Features.Auth.Abstractions.IPasswordResetEmailSender,
-                NonDeliveringPasswordResetEmailSender>();
+            // With the email-OTP SMTP account configured the reset mail is really delivered (same recipient policy);
+            // otherwise the Development non-delivering sender stays in place.
+            if (otpOptions.Enabled)
+            {
+                builder.Services.AddScoped<
+                    BuildMind.Application.Features.Auth.Abstractions.IPasswordResetEmailSender,
+                    BuildMind.Infrastructure.Identity.SmtpPasswordResetEmailSender>();
+            }
+            else
+            {
+                builder.Services.AddSingleton<
+                    BuildMind.Application.Features.Auth.Abstractions.IPasswordResetEmailSender,
+                    NonDeliveringPasswordResetEmailSender>();
+            }
             builder.Services.AddSingleton<
                 IApiEndpointModule,
                 ProvisionalPasswordRecoveryEndpointModule>();

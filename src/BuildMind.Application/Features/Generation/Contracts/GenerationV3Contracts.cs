@@ -17,7 +17,9 @@ public sealed record SiteContextV3Dto(
     string BoundaryProvenance,
     IReadOnlyList<string> EdgeRoles,
     IReadOnlyList<IReadOnlyList<CoordinatePointDto>> RoadCentrelines,
-    IReadOnlyList<ExclusionV3Dto> Exclusions);
+    IReadOnlyList<ExclusionV3Dto> Exclusions,
+    // Boundary sides (ring positions) on which a survey shows a gate: evidence for access planning, never legal access.
+    IReadOnlyList<int>? GateEdges = null);
 
 public sealed record ExclusionV3Dto(string Kind, IReadOnlyList<CoordinatePointDto> Polygon, string Provenance, string Label);
 
@@ -143,7 +145,9 @@ public static class SiteContextV3Mapper
         return new FrameRead(crs, edges);
     }
 
-    public static double? GridNorthBearing(string? frameCrs) => string.IsNullOrWhiteSpace(frameCrs) ? null : 0.0;
+    /// <summary>Grid north of a projected map frame. A boundary measured on its own grid ("LOCAL") has no north.</summary>
+    public static double? GridNorthBearing(string? frameCrs) =>
+        string.IsNullOrWhiteSpace(frameCrs) || frameCrs.Equals("LOCAL", StringComparison.OrdinalIgnoreCase) ? null : 0.0;
 
     private static bool Matches(LandEdge edge, CoordinatePointDto a, CoordinatePointDto b) =>
         edge.Start.Length == 2 && edge.End.Length == 2

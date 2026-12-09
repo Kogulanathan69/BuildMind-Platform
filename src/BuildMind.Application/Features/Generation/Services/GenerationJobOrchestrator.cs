@@ -47,7 +47,7 @@ public interface IGenerationJobOrchestrator
 /// <summary>
 /// Orchestrates M6 D05 generation jobs: M1 authorization, M5/M2 input snapshot binding,
 /// idempotent creation, QUEUED -> RUNNING -> SUCCEEDED/INFEASIBLE/FAILED lifecycle,
-/// Python generation execution, and exact 3-alternative validation.
+/// Python generation execution, and validation of one to three alternatives.
 /// </summary>
 public sealed partial class GenerationJobOrchestrator(
     ICurrentUser currentUser,
@@ -346,7 +346,7 @@ public sealed partial class GenerationJobOrchestrator(
 
         if (result.Outcome == GenerationOutcomes.Success)
         {
-            if (result.Alternatives.Count != 3 ||
+            if (result.Alternatives.Count is < 1 or > 3 ||
                 result.Alternatives.Any(alt =>
                     alt.Validation.HasBlockingIssues ||
                     alt.Validation.GeometryValid != true ||

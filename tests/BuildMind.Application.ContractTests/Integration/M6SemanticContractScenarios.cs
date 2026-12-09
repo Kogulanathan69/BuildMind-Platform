@@ -80,6 +80,20 @@ internal static partial class M6GenerationContractScenarios
         Reject("diagnostic pointer invalid escape", "job-failed", payload =>
             payload["failure"]!["diagnostics"]![0]!["path"] = "/private/~2token");
 
+        // One or two valid layouts are a success; the same layout twice is never one.
+        foreach (var count in new[] { 1, 2, 3 })
+        {
+            run($"success carries {count} distinct alternative(s)", () =>
+            {
+                var payload = Payload("generation-structural-success");
+                var list = payload["alternatives"]!.AsArray();
+                while (list.Count > count) list.RemoveAt(list.Count - 1);
+                GenerationContractBoundary.Parse(payload.ToJsonString(), Models[positive["generation-structural-success"]["model"]!.GetValue<string>()]);
+            });
+        }
+        Reject("duplicated alternative", "generation-structural-success", payload =>
+            payload["alternatives"]![1] = payload["alternatives"]![0]!.DeepClone());
+
         run("optional omission defaults and maximum seed", () =>
         {
             var payload = Payload("generation-input");

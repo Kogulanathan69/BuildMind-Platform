@@ -78,8 +78,20 @@ def test_unavailable_fixture():
     assert "synthetic" in result["diagnostics"][0]["message"]
 
 
-@pytest.mark.parametrize("count", [0, 1, 2, 4])
-def test_success_requires_exactly_three(synthetic_success, count):
+@pytest.mark.parametrize("count", [1, 2])
+def test_success_allows_fewer_than_three_distinct_alternatives(synthetic_success, count):
+    synthetic_success["alternatives"] = synthetic_success["alternatives"][:count]
+    assert len(GenerationResult.model_validate(synthetic_success).alternatives) == count
+
+
+def test_a_duplicated_alternative_is_never_accepted(synthetic_success):
+    synthetic_success["alternatives"] = synthetic_success["alternatives"][:1] * 2
+    with pytest.raises(ValidationError):
+        GenerationResult.model_validate(synthetic_success)
+
+
+@pytest.mark.parametrize("count", [0, 4])
+def test_success_requires_one_to_three(synthetic_success, count):
     synthetic_success["alternatives"] = (synthetic_success["alternatives"] * 2)[:count]
     with pytest.raises(ValidationError):
         GenerationResult.model_validate(synthetic_success)

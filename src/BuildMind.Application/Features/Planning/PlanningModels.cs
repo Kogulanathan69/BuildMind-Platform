@@ -125,8 +125,11 @@ public sealed record ApplicableRegulatoryConstraintsDto(
     double? MinPlotAreaM2 = null,
     double? MinStaircaseWidthM = null,
     int? MinParkingSpaces = null,
+    // The validator takes these lists or nothing: an explicit null is refused.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyDictionary<string, double>? MinRoomAreasM2 = null,
     bool RequireNaturalLightingWindow = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyList<string>? UnresolvedCategories = null);
 
 public sealed record ResolvedRegulatoryProfile(
@@ -136,7 +139,8 @@ public sealed record ResolvedRegulatoryProfile(
 
 public interface IApplicableRegulatoryConstraintResolver
 {
-    Task<ResolvedRegulatoryProfile> ResolveAsync(Guid projectId, LandRevision land, GenerationPolicy? policy, CancellationToken cancellationToken);
+    Task<ResolvedRegulatoryProfile> ResolveAsync(Guid projectId, LandRevision land, GenerationPolicy? policy, CancellationToken cancellationToken,
+        int floorCount = 1);
 }
 
 public sealed record D06RoomBreakdownDto(string RoomType, int Count, double TotalAreaM2);
@@ -257,7 +261,18 @@ public interface IPlanningComputeClient
     Task<PlanComparisonResultDto> CompareAlternativesAsync(Guid projectId, Guid jobId, Guid landRevisionId,
         Guid requirementsRevisionId, IReadOnlyList<GenerationCandidate> candidates, CancellationToken cancellationToken) =>
         Task.FromResult(new PlanComparisonResultDto("captain-plan-comparison/1", jobId, projectId, landRevisionId, requirementsRevisionId, []));
+
+    /// <summary>
+    /// The limits of the buildable envelope that V3 generation will use for this input, so the area check cannot answer
+    /// from different setbacks. Null when the envelope does not establish a setback for every side.
+    /// </summary>
+    Task<EnvelopeLimits?> EnvelopeLimitsAsync(GenerationInputDto input, V3GenerationContext context, CancellationToken cancellationToken) =>
+        Task.FromResult<EnvelopeLimits?>(null);
 }
+
+/// <summary>One setback per boundary-ring edge, and the largest building footprint (setbacks and coverage together).</summary>
+public sealed record EnvelopeLimits(IReadOnlyList<double> EdgeSetbacksM, double? MaxFootprintM2, double? MaxGrossFloorAreaM2 = null,
+    int? MaxFloors = null);
 
 /// <summary>Server-issued plan validation evidence (the only evidence a revision may cite).</summary>
 public sealed record IssuedValidationEvidence(Guid ProjectId, Guid PlanId, PlanValidationReferenceDto Reference,
@@ -393,4 +408,10 @@ public static class LandFrameDigest
         var payload = $"{FrameVersion}|{crs}|{Format(anchorX)},{Format(anchorY)}|" + string.Join(';', ordered.Select(p => $"{Format(p.X)},{Format(p.Y)}"));
         return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(payload)));
     }
+}
+
+/// <summary>The blocking findings behind the edit preview refused in this request, for the customer message.</summary>
+public interface IEditRejectionReasons
+{
+    IReadOnlyList<DiagnosticDto> Blocking { get; }
 }

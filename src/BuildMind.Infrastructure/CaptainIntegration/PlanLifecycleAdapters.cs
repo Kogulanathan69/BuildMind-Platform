@@ -159,8 +159,10 @@ internal sealed class CaptainAuthorizedRequirementPort(IProjectAuthorizationPort
 /// Request-scoped hand-off: the M3 evidence-source port receives only the server-computed geometry hash, so the
 /// compute client records each accepted candidate geometry under that exact hash for the evidence source to validate.
 /// </summary>
-internal sealed class EditGeometryHandoff
+internal sealed class EditGeometryHandoff : IEditRejectionReasons
 {
+    public IReadOnlyList<DiagnosticDto> Blocking { get; set; } = [];
+
     internal sealed record Snapshot(PlanGeometryDto Geometry, string GeometryJson);
 
     private readonly ConcurrentDictionary<string, Snapshot> geometries = new(StringComparer.Ordinal);
@@ -253,9 +255,11 @@ internal sealed class LedgerValidationEvidenceSource(
         var synthetic = policy is { EvidenceMode: PlanningSchemas.EvidenceModeSynthetic, SyntheticSetbackM: not null };
         ResolvedRegulatoryProfile? resolved = constraintResolver is null
             ? null
-            : await constraintResolver.ResolveAsync(projectId, land, policy, token).ConfigureAwait(false);
-        var setbacks = resolved?.MappedEdgeSetbacksM
-            ?? (synthetic ? Enumerable.Repeat(policy!.SyntheticSetbackM!.Value, land.EdgeCount).ToArray() : null);
+            : await constraintResolver.ResolveAsync(projectId, land, policy, token, requirement.Content.FloorCount).ConfigureAwait(false);
+        // The flat setback of the sample policy only applies when no resolver is configured at all.
+        var setbacks = resolved is null
+            ? (synthetic ? Enumerable.Repeat(policy!.SyntheticSetbackM!.Value, land.EdgeCount).ToArray() : null)
+            : resolved.MappedEdgeSetbacksM;
         PlanCheckResult check;
         try
         {
@@ -271,6 +275,7 @@ internal sealed class LedgerValidationEvidenceSource(
         {
             throw new HttpRequestException("Plan validation is unavailable.");
         }
+        handoff.Blocking = check.Diagnostics.Where(d => d.Severity == DiagnosticSeverities.Critical).ToArray();
         var evidence = PlanSaveService.IssueEvidence(projectId, planId, exactGeometryHash, check,
             synthetic ? PlanningSchemas.SyntheticEvidenceStatus : PlanningSchemas.UnverifiedEvidenceStatus,
             new MicrosecondTimeProvider(time).GetUtcNow());

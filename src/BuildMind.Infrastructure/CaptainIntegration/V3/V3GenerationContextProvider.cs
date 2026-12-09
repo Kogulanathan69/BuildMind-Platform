@@ -1,5 +1,6 @@
 using System.Text.Json;
 using BuildMind.Application.Features.Generation.Contracts;
+using BuildMind.Application.Features.PlanEditor.Contracts;
 using BuildMind.Application.Features.Planning;
 using BuildMind.Infrastructure.Persistence;
 using BuildMind.Infrastructure.Persistence.Records;
@@ -28,6 +29,17 @@ public sealed class V3GenerationContextProvider : IV3GenerationContextProvider
         _time = time;
     }
 
+    /// <summary>Ring positions of the sides the customer's survey evidence shows a gate on (matched by endpoints, like roles).</summary>
+    private static IReadOnlyList<int> GateEdgesOf(IReadOnlyList<CoordinatePointDto> exterior, IReadOnlyList<LandEdge> edges,
+        IEnumerable<BuildMind.Infrastructure.Persistence.Records.Planning.LandEdgeRoleRecord> reviews)
+    {
+        var gateIds = LandEdgeRoleService.GateEdgeIdsOf(reviews).ToHashSet();
+        if (gateIds.Count == 0) return [];
+        var marked = edges.Where(e => gateIds.Contains(e.EdgeId)).Select(e => e with { Role = "ROAD_FRONTAGE" }).ToList();
+        var roles = SiteContextV3Mapper.EdgeRoles(exterior, marked);
+        return [.. roles.Select((r, i) => (r, i)).Where(x => x.r == "FRONT").Select(x => x.i)];
+    }
+
     public async Task<V3GenerationContext?> GetAsync(GenerationInputDto input, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -45,11 +57,13 @@ public sealed class V3GenerationContextProvider : IV3GenerationContextProvider
         var edges = frameRead.Edges;
 
         var site = new SiteContextV3Dto(
-            SiteContextV3Mapper.GridNorthBearing(crs),
+            // What the customer confirmed for this revision wins; a georeferenced frame is the only other source.
+            LandEdgeRoleService.NorthOf(reviews) ?? SiteContextV3Mapper.GridNorthBearing(crs),
             "USER_ESTIMATED",
             SiteContextV3Mapper.EdgeRoles(input.Land.Boundary.Exterior, edges),
             [],
-            []);
+            [],
+            GateEdgesOf(input.Land.Boundary.Exterior, edges, reviews));
         var regulation = new RegulationContextV3Dto(
             _options.JurisdictionId, DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime), null, "RESIDENTIAL", null, null,
             await _rules.PublishedPayloadsAsync(token).ConfigureAwait(false));

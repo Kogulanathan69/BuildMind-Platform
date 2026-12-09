@@ -1,3 +1,4 @@
+using BuildMind.API.Endpoints.Planning;
 using System.Text.Json;
 using BuildMind.API.Routing;
 using BuildMind.Application.Abstractions;
@@ -19,11 +20,11 @@ public sealed class PlanV3EndpointModule : IApiEndpointModule
         plans.MapGet("/revisions", ListRevisions);
         plans.MapGet("/revisions/{revision:int}", GetRevision);
         plans.MapGet("/revisions/{revision:int}/evidence", RevisionEvidence);
-        plans.MapPost("/edits", Edit);
-        plans.MapPost("/refinements", Refine);
-        plans.MapPost("/refinements/{proposalId}/confirm", Confirm);
+        plans.MapPost("/edits", Edit).RequireCurrentPlan();
+        plans.MapPost("/refinements", Refine).RequireCurrentPlan();
+        plans.MapPost("/refinements/{proposalId}/confirm", Confirm).RequireCurrentPlan();
         plans.MapPost("/refinements/{proposalId}/decline", Decline);
-        plans.MapPost("/artifact-jobs", CreateArtifacts);
+        plans.MapPost("/artifact-jobs", CreateArtifacts).RequireCurrentPlan();
 
         var jobs = apiV1.MapGroup("/v3/artifact-jobs").WithTags("V3 artifacts").RequireAuthorization();
         jobs.MapGet("/{jobId:guid}", GetJob);
@@ -36,7 +37,7 @@ public sealed class PlanV3EndpointModule : IApiEndpointModule
         apiV1.MapGet("/v3/projects/{projectId:guid}/requirements", ListRequirements).WithTags("V3 requirements").RequireAuthorization();
 
         // Architect review of an exact revision (no approval state exists; see V3ArchitectReviewService).
-        plans.MapPost("/reviews", SubmitReview);
+        plans.MapPost("/reviews", SubmitReview).RequireCurrentPlan();
         apiV1.MapGet("/v3/projects/{projectId:guid}/reviews", ListOwnerReviews).WithTags("V3 architect review").RequireAuthorization();
         var reviews = apiV1.MapGroup("/v3/reviews").WithTags("V3 architect review").RequireAuthorization();
         reviews.MapGet("/assigned", ListAssignedReviews);

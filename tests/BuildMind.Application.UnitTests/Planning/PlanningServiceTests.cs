@@ -167,6 +167,36 @@ public sealed class PlanningServiceTests
     }
 
     [Fact]
+    public async Task Selecting_a_saved_layout_again_reopens_the_same_plan()
+    {
+        var harness = new Harness();
+        var generated = (await harness.Service.StartAsync(Project, harness.Command("key-reopen-001"), default)).Value!;
+        var saved = new SavedRevisions();
+        var save = new PlanSaveService(harness.Access, harness.Jobs, harness.Lands, harness.Requirements, harness.Policies,
+            harness.Compute, harness.Plans, TimeProvider.System, saved: saved);
+        var first = (await save.SaveCandidateAsync(Project, generated.Job.Id, generated.Candidates[0].Id, new(null), default)).Value!;
+        saved.Head = first;
+
+        var again = await save.SaveCandidateAsync(Project, generated.Job.Id, generated.Candidates[0].Id, new(null), default);
+
+        Assert.Equal(PlanningStatus.Success, again.Status);
+        Assert.Equal(first.RevisionId, again.Value!.RevisionId);
+        Assert.Equal(1, harness.Plans.Writes);
+    }
+
+    private sealed class SavedRevisions : IPlanRevisionStore
+    {
+        public PlanRevisionSnapshot? Head { get; set; }
+        public Task<PlanRevisionSnapshot?> GetAsync(Guid projectId, Guid planId, Guid revisionId, CancellationToken token) => Task.FromResult(Head);
+        public Task<PlanRevisionSnapshot?> GetCurrentAsync(Guid projectId, Guid planId, CancellationToken token) =>
+            Task.FromResult(Head?.PlanId == planId ? Head : null);
+        public Task<IReadOnlyList<PlanRevisionSnapshot>> GetHistoryAsync(Guid projectId, Guid planId, CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<PlanRevisionSnapshot>>([]);
+        public Task<AppendRevisionResult> TryAppendAtomicallyAsync(Guid expected, PlanRevisionSnapshot proposed, CancellationToken token) =>
+            throw new NotSupportedException();
+    }
+
+    [Fact]
     public void Apply_resolved_setbacks_updates_per_edge_distances_without_mutating_unmatched_lengths()
     {
         var ev = GenerationService.SyntheticEvidence(Land(), Policy());
@@ -250,6 +280,64 @@ public sealed class PlanningServiceTests
         Assert.Contains(program.Rooms, r => r.RoomType == "study" && r.AssignedFloorLevel == 1);
         Assert.Contains(program.Rooms, r => r.RoomType == "staircase" && r.AssignedFloorLevel == 0);
         Assert.Contains(program.Rooms, r => r.RoomType == "staircase" && r.AssignedFloorLevel == 1);
+    }
+
+    [Fact]
+    public async Task Area_check_uses_the_setbacks_and_footprint_limit_of_the_envelope_generation_uses()
+    {
+        var harness = new Harness();
+        harness.Compute.Limits = new EnvelopeLimits([3, 3, 1, 3], 500);
+        var service = new GenerationService(harness.Access, harness.Lands, harness.Requirements, harness.Policies,
+            new PolicyRegulatoryEvidenceProvider(), harness.Jobs, harness.Compute, TimeProvider.System, null, null, new FakeV3Context());
+
+        var allowed = await service.AssessFeasibilityAsync(Project, new AssessFeasibilityCommand(), default);
+        Assert.Equal(FeasibilityStatuses.Feasible, allowed.Value!.Status);
+        Assert.Equal([3, 3, 1, 3], harness.Compute.LastFeasibilityInput!.RegulatoryEvidence.Constraints.Select(c => c.DistanceM));
+
+        // The rooms fit between the setbacks but exceed the largest footprint (plot coverage), so it is not "large enough".
+        harness.Compute.Limits = new EnvelopeLimits([3, 3, 1, 3], 10);
+        var capped = await service.AssessFeasibilityAsync(Project, new AssessFeasibilityCommand(), default);
+        Assert.Equal(FeasibilityStatuses.Infeasible, capped.Value!.Status);
+        Assert.Contains(capped.Value.Diagnostics, d => d.Code == "BUILDABLE_AREA_INSUFFICIENT");
+    }
+
+    /// <summary>Like the real provider, which reads through one DbContext, it refuses a second call while one is running.</summary>
+    private sealed class FakeV3Context : IV3GenerationContextProvider
+    {
+        private int running;
+        public int Calls { get; private set; }
+
+        public async Task<V3GenerationContext?> GetAsync(GenerationInputDto input, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Exchange(ref running, 1) == 1)
+                throw new InvalidOperationException("A second operation was started on this context instance.");
+            Calls++;
+            await Task.Delay(5, cancellationToken);
+            Interlocked.Exchange(ref running, 0);
+            return new V3GenerationContext(
+                new SiteContextV3Dto(null, "USER_ESTIMATED", ["FRONT", "FRONT", "SIDE", "FRONT"], [], []),
+                new RegulationContextV3Dto("SYNTH", new DateOnly(2026, 1, 1), null, "RESIDENTIAL", null, null, []),
+                new DesignInputsV3Dto(null, null, null));
+        }
+    }
+
+    [Fact]
+    public async Task Capacity_reads_the_envelope_once_for_all_its_parallel_probes()
+    {
+        var harness = new Harness();
+        harness.Compute.Limits = new EnvelopeLimits([3, 3, 1, 3], 500);
+        var context = new FakeV3Context();
+        var catalogue = new RequirementCatalogue(GenerationSchemas.RoomCatalogue, "requirements/1", new RequirementCountBounds(1, 1),
+            [new RoomCountPolicy("bedroom", new RequirementCountBounds(1, 4), true), new RoomCountPolicy("kitchen", new RequirementCountBounds(1, 3), true)],
+            [], [], null, false);
+        var service = new GenerationService(harness.Access, harness.Lands, harness.Requirements, harness.Policies,
+            new PolicyRegulatoryEvidenceProvider(), harness.Jobs, harness.Compute, TimeProvider.System, null, null, context, null, new FakeCatalogue(catalogue));
+
+        var result = await service.CapacityAsync(Project, new CapacityCommand(1, GenerationSchemas.RoomCatalogue,
+            [new PreviewRoomCount("bedroom", 2), new PreviewRoomCount("kitchen", 1)], []), default);
+
+        Assert.Equal(PlanningStatus.Success, result.Status);
+        Assert.Equal(1, context.Calls);
     }
 
     [Fact]
@@ -426,6 +514,162 @@ public sealed class PlanningServiceTests
         Assert.All(result.Value.Rooms, r => Assert.False(r.CanAdd));
         var fits = Assert.Single(result.Value.Alternatives.Where(a => a.Kind == "ROOM"));
         Assert.Equal(1, fits.Rooms.Single(r => r.RoomType == "bedroom").Count);
+    }
+
+    private static GenerationService LayoutService(Harness harness, IV3GenerationContextProvider? context)
+    {
+        var catalogue = new RequirementCatalogue(GenerationSchemas.RoomCatalogue, "requirements/1", new RequirementCountBounds(1, 1),
+            [new RoomCountPolicy("bedroom", new RequirementCountBounds(1, 4), true), new RoomCountPolicy("kitchen", new RequirementCountBounds(1, 2), true)],
+            [], [], null, false);
+        return new GenerationService(harness.Access, harness.Lands, harness.Requirements, harness.Policies,
+            new PolicyRegulatoryEvidenceProvider(), harness.Jobs, harness.Compute, TimeProvider.System, null, null, context, null, new FakeCatalogue(catalogue));
+    }
+
+    private static CapacityCommand Selection(int bedrooms) => new(1, GenerationSchemas.RoomCatalogue,
+        [new PreviewRoomCount("bedroom", bedrooms), new PreviewRoomCount("kitchen", 1)], []);
+
+    [Fact]
+    public async Task Layout_check_reports_a_programme_the_engine_can_actually_draw_without_saving_anything()
+    {
+        var harness = new Harness();
+        var result = await LayoutService(harness, new FakeV3Context()).LayoutCheckAsync(Project, Selection(2), default);
+
+        Assert.Equal(LayoutChecks.Verified, result.Value!.Geometry);
+        Assert.Equal(3, result.Value.Layouts);
+        Assert.Empty(result.Value.Alternatives);
+        Assert.Null(harness.Jobs.Started);
+    }
+
+    [Fact]
+    public async Task Layout_check_offers_only_changes_the_engine_has_drawn_when_enough_area_is_not_enough()
+    {
+        var harness = new Harness();
+        harness.Compute.Fits = input => input.RoomProgram.Rooms.Count(r => r.RoomType == "bedroom") < 2;
+
+        var result = await LayoutService(harness, new FakeV3Context()).LayoutCheckAsync(Project, Selection(3), default);
+
+        Assert.Equal(LayoutChecks.Infeasible, result.Value!.Geometry);
+        var fits = Assert.Single(result.Value.Alternatives);
+        Assert.Equal(1, fits.Rooms.Single(r => r.RoomType == "bedroom").Count);
+    }
+
+    [Fact]
+    public async Task Layout_check_says_not_checked_when_the_engine_cannot_be_asked()
+    {
+        var harness = new Harness();
+        var result = await LayoutService(harness, null).LayoutCheckAsync(Project, Selection(2), default);
+
+        Assert.Equal(LayoutChecks.NotChecked, result.Value!.Geometry);
+        Assert.Equal(0, harness.Compute.Runs);
+    }
+
+    private sealed class FakeStamps : IPlanningInputStampStore
+    {
+        public PlanningInputStamp? Stored { get; set; }
+        public Task<PlanningInputStamp?> ForJobAsync(Guid projectId, Guid jobId, CancellationToken token) => Task.FromResult(Stored);
+        public Task<PlanningInputStamp?> ForPlanAsync(Guid projectId, Guid planId, CancellationToken token) => Task.FromResult(Stored);
+    }
+
+    private sealed class EnvelopeResolver : IApplicableRegulatoryConstraintResolver
+    {
+        public Task<ResolvedRegulatoryProfile> ResolveAsync(Guid projectId, LandRevision land, GenerationPolicy? policy,
+            CancellationToken cancellationToken, int floorCount = 1) =>
+            Task.FromResult(new ResolvedRegulatoryProfile(null, [3, 2, 1, 1], "synthetic"));
+    }
+
+    private sealed class NoRevisions : IPlanRevisionStore
+    {
+        public Task<PlanRevisionSnapshot?> GetAsync(Guid projectId, Guid planId, Guid revisionId, CancellationToken token) => Task.FromResult<PlanRevisionSnapshot?>(null);
+        public Task<PlanRevisionSnapshot?> GetCurrentAsync(Guid projectId, Guid planId, CancellationToken token) => Task.FromResult<PlanRevisionSnapshot?>(null);
+        public Task<IReadOnlyList<PlanRevisionSnapshot>> GetHistoryAsync(Guid projectId, Guid planId, CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<PlanRevisionSnapshot>>([]);
+        public Task<AppendRevisionResult> TryAppendAtomicallyAsync(Guid expected, PlanRevisionSnapshot proposed, CancellationToken token) =>
+            throw new NotSupportedException();
+    }
+
+    private static PlanCurrencyService Currency(Harness harness, FakeStamps stamps) => new(harness.Lands, harness.Requirements,
+        harness.Policies, harness.Compute, new EnvelopeResolver(), new NoRevisions(), harness.Jobs, stamps, new FakeV3Context());
+
+
+    [Fact]
+    public async Task A_north_that_is_no_longer_assumed_does_not_outdate_layouts()
+    {
+        var context = (await new FakeV3Context().GetAsync(null!, default))!;
+        var assumedUp = context with { Site = context.Site with { NorthBearingDeg = 0.0 } };
+        var unknown = context with { Site = context.Site with { NorthBearingDeg = null } };
+        var turned = context with { Site = context.Site with { NorthBearingDeg = 45.0 } };
+
+        Assert.Empty(PlanningInputStamp.Of(assumedUp).Differences(PlanningInputStamp.Of(unknown)));
+        Assert.Contains(PlanCurrencyReasons.SiteContext, PlanningInputStamp.Of(unknown).Differences(PlanningInputStamp.Of(turned)));
+    }
+    [Fact]
+    public async Task A_gate_on_a_side_outdates_layouts_but_no_gate_leaves_existing_stamps_unchanged()
+    {
+        var context = (await new FakeV3Context().GetAsync(null!, default))!;
+        var none = context with { Site = context.Site with { GateEdges = null } };
+        var empty = context with { Site = context.Site with { GateEdges = [] } };
+        var gated = context with { Site = context.Site with { GateEdges = [1] } };
+        var otherSide = context with { Site = context.Site with { GateEdges = [2] } };
+
+        Assert.Empty(PlanningInputStamp.Of(none).Differences(PlanningInputStamp.Of(empty)));
+        Assert.Contains(PlanCurrencyReasons.SiteContext, PlanningInputStamp.Of(none).Differences(PlanningInputStamp.Of(gated)));
+        Assert.Contains(PlanCurrencyReasons.SiteContext, PlanningInputStamp.Of(gated).Differences(PlanningInputStamp.Of(otherSide)));
+    }
+
+    private static async Task<PlanningInputStamp> StampNowAsync() =>
+        PlanningInputStamp.Of((await new FakeV3Context().GetAsync(null!, default))!);
+
+    [Fact]
+    public async Task A_run_stays_current_until_roles_rules_or_the_envelope_change()
+    {
+        var harness = new Harness();
+        var job = (await harness.Service.StartAsync(Project, harness.Command("key-currency-01"), default)).Value!.Job;
+        var stamps = new FakeStamps { Stored = await StampNowAsync() };
+        var currency = Currency(harness, stamps);
+
+        Assert.True((await currency.ForJobAsync(Project, job.Id, default))!.Current);
+        Assert.Equal([3, 2, 1, 1], harness.Compute.LastPlanCheck!.SetbackDistancesM!); // never the flat sample setback
+
+        stamps.Stored = stamps.Stored! with { Roles = "made-with-other-roles" };
+        Assert.Equal([PlanCurrencyReasons.BoundaryRoles], (await currency.ForJobAsync(Project, job.Id, default))!.Reasons);
+
+        stamps.Stored = (await StampNowAsync()) with { Rules = "made-with-older-rules" };
+        Assert.Equal([PlanCurrencyReasons.Rules], (await currency.ForJobAsync(Project, job.Id, default))!.Reasons);
+
+        // A run from before stamps were kept is still checked against today's envelope.
+        stamps.Stored = null;
+        harness.Compute.EnvelopeFinding = "ROOM_OUTSIDE_BUILDABLE_AREA";
+        Assert.Equal([PlanCurrencyReasons.OutsideEnvelope], (await currency.ForJobAsync(Project, job.Id, default))!.Reasons);
+    }
+
+    [Fact]
+    public async Task New_land_or_requirement_revisions_make_a_run_outdated()
+    {
+        var harness = new Harness();
+        var job = (await harness.Service.StartAsync(Project, harness.Command("key-currency-02"), default)).Value!.Job;
+        var currency = Currency(harness, new FakeStamps());
+        harness.Requirements.Current = null;
+
+        var state = await currency.ForJobAsync(Project, job.Id, default);
+
+        Assert.False(state!.Current);
+        Assert.Equal([PlanCurrencyReasons.Requirements], state.Reasons);
+    }
+
+    [Fact]
+    public async Task Selecting_an_outdated_alternative_is_refused_and_nothing_is_saved()
+    {
+        var harness = new Harness();
+        var generated = (await harness.Service.StartAsync(Project, harness.Command("key-currency-03"), default)).Value!;
+        var stamps = new FakeStamps { Stored = (await StampNowAsync()) with { Roles = "made-with-other-roles" } };
+        var save = new PlanSaveService(harness.Access, harness.Jobs, harness.Lands, harness.Requirements, harness.Policies,
+            harness.Compute, harness.Plans, TimeProvider.System, null, Currency(harness, stamps));
+
+        var result = await save.SaveCandidateAsync(Project, generated.Job.Id, generated.Candidates[0].Id, new(null), default);
+
+        Assert.Equal(PlanningStatus.StaleInputs, result.Status);
+        Assert.Equal(PlanCurrency.StaleCode, result.Code);
+        Assert.Null(harness.Plans.Created);
     }
 
     private sealed class Harness
@@ -625,9 +869,11 @@ public sealed class PlanningServiceTests
     private sealed class FakePlans : IPlanCreationStore
     {
         public PlanRevisionSnapshot? Created { get; private set; }
+        public int Writes { get; private set; }
         public Task<ProtectedWriteStatus> TryCreateAsync(PlanRevisionSnapshot first, IssuedValidationEvidence evidence, long version, CancellationToken token)
         {
             Created = first;
+            Writes++;
             return Task.FromResult(ProtectedWriteStatus.Written);
         }
     }
@@ -641,6 +887,11 @@ public sealed class PlanningServiceTests
         public LandFrameInput? LastLandFrameInput { get; private set; }
         /// <summary>Buildable footprint reported by the fake feasibility engine; a program needing more is INFEASIBLE.</summary>
         public double BuildableArea { get; set; } = 96;
+        public EnvelopeLimits? Limits { get; set; }
+        public GenerationInputDto? LastFeasibilityInput { get; private set; }
+
+        public Task<EnvelopeLimits?> EnvelopeLimitsAsync(GenerationInputDto input, V3GenerationContext context, CancellationToken token) =>
+            Task.FromResult(Limits);
 
         public Task<LandFrameResult> BuildLandFrameAsync(LandFrameInput input, CancellationToken cancellationToken)
         {
@@ -657,6 +908,7 @@ public sealed class PlanningServiceTests
 
         public Task<FeasibilityResultDto> AssessFeasibilityAsync(GenerationInputDto input, bool synthetic, CancellationToken token)
         {
+            LastFeasibilityInput = input;
             var requiredArea = input.RoomProgram.Rooms.Sum(r => r.Dimensions.MinWidthM * r.Dimensions.MinDepthM);
             return Task.FromResult(new FeasibilityResultDto
             {
@@ -676,6 +928,18 @@ public sealed class PlanningServiceTests
             });
         }
 
+        public Func<GenerationInputDto, bool>? Fits { get; set; }
+        public string Reason { get; set; } = "REGULATORY_EVIDENCE_MISSING";
+
+        public Task<GenerationResultDto> RunGenerationV3Async(GenerationInputDto input, SiteContextV3Dto site,
+            RegulationContextV3Dto regulation, DesignInputsV3Dto design, System.Text.Json.JsonElement? requirements,
+            CancellationToken token)
+        {
+            Outcome = Fits is null || Fits(input) ? GenerationOutcomes.Success : GenerationOutcomes.Infeasible;
+            Reason = "GENERATION_FAILED";
+            return RunGenerationAsync(input, true, token);
+        }
+
         public Task<GenerationResultDto> RunGenerationAsync(GenerationInputDto input, bool synthetic, CancellationToken token)
         {
             Runs++;
@@ -686,14 +950,21 @@ public sealed class PlanningServiceTests
             {
                 SchemaVersion = GenerationSchemas.Result, ProjectId = input.ProjectId, LandRevisionId = input.LandRevisionId,
                 RequirementsRevisionId = input.RequirementsRevisionId, Outcome = Outcome, Seed = input.Seed,
-                ReasonCode = success ? null : "REGULATORY_EVIDENCE_MISSING", AlgorithmVersion = "test",
+                ReasonCode = success ? null : Reason, AlgorithmVersion = "test",
                 Diagnostics = success ? [] : [new DiagnosticDto { Code = "REGULATORY_EVIDENCE_MISSING", Severity = "CRITICAL", Message = "Missing." }],
                 Alternatives = success ? Enumerable.Range(0, 3).Select(i => Alternative(input, i)).ToArray() : [],
             });
         }
 
+        /// <summary>A finding the envelope check reports for any plan it is given.</summary>
+        public string? EnvelopeFinding { get; set; }
+        public PlanCheckRequest? LastPlanCheck { get; private set; }
+
         public Task<PlanCheckResult> ValidatePlanAsync(PlanCheckRequest request, CancellationToken token) =>
-            Task.FromResult(PlanValid
+            Task.FromResult((LastPlanCheck = request) is var _ && EnvelopeFinding is { } finding
+                ? new PlanCheckResult(false, true, "captain-plan-validation/1",
+                    [new DiagnosticDto { Code = finding, Severity = "CRITICAL", Message = finding }])
+                : PlanValid
                 ? new PlanCheckResult(true, true, "captain-plan-validation/1", [])
                 : new PlanCheckResult(false, true, "captain-plan-validation/1",
                     [new DiagnosticDto { Code = "ROOMS_OVERLAP", Severity = "CRITICAL", Message = "Two rooms overlap." }]));

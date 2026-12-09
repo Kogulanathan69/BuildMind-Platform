@@ -400,6 +400,9 @@ internal sealed class V3RunCapture
     /// <summary>{land, regulation, parkingSpaces} sent with that run, kept with revision 1 for per-revision evidence.</summary>
     public string? LastRegulationContextJson { get; set; }
 
+    /// <summary>The planning inputs that run was made from, kept with its outcome so outdated layouts can be told apart.</summary>
+    public BuildMind.Application.Features.Planning.PlanningInputStamp? LastInputStamp { get; set; }
+
     /// <summary>Correlation id sent with the run so one generation can be followed across python, API and logs.</summary>
     public string? CorrelationId { get; set; }
 
@@ -411,6 +414,14 @@ internal sealed class V3RunCapture
 internal sealed class V3GenerationResultSink(
     V3RunCapture capture, IV3PlanRevisionStore revisions, BuildMindDbContext db, TimeProvider time) : IV3GenerationResultSink
 {
+    private string Stamped(JsonElement block)
+    {
+        if (capture.LastInputStamp is not { } stamp) return block.GetRawText();
+        var node = System.Text.Json.Nodes.JsonObject.Create(block)!;
+        node[EfPlanningInputStampStore.Property] = JsonSerializer.SerializeToNode(stamp, JsonSerializerOptions.Web);
+        return node.ToJsonString();
+    }
+
     public async Task StoreAsync(Guid ownerId, Guid projectId, Guid jobId, IReadOnlyList<Guid> planIds, CancellationToken ct)
     {
         if (capture.LastV3Block is not { } block)
@@ -424,7 +435,7 @@ internal sealed class V3GenerationResultSink(
                 EngineVersion = outcome.EngineVersion, Status = outcome.Status, ReasonCode = outcome.ReasonCode,
                 ReasonCategory = outcome.ReasonCategory, CustomerMessage = outcome.CustomerMessage,
                 FeasibleDistinctConcepts = outcome.FeasibleDistinctConcepts, EvidenceStatus = outcome.EvidenceStatus,
-                CorrelationId = outcome.CorrelationId, PayloadJson = block.GetRawText(), CreatedAtUtc = time.GetUtcNow().UtcDateTime,
+                CorrelationId = outcome.CorrelationId, PayloadJson = Stamped(block), CreatedAtUtc = time.GetUtcNow().UtcDateTime,
             });
         if (!block.TryGetProperty("alternatives", out var alts) || alts.ValueKind != JsonValueKind.Array)
         {
@@ -577,9 +588,9 @@ internal sealed class EfV3ProjectContextPort(
         var land = await LatestLandAsync(ownerId, projectId, ct).ConfigureAwait(false);
         if (land is null)
             return null;
-        var reviewed = (await db.Set<LandEdgeRoleRecord>().AsNoTracking()
-            .Where(r => r.LandRevisionId == land.Id && r.ProjectId == projectId).ToListAsync(ct).ConfigureAwait(false))
-            .ToDictionary(r => r.EdgeId, r => r.Role);
+        var rows = await db.Set<LandEdgeRoleRecord>().AsNoTracking()
+            .Where(r => r.LandRevisionId == land.Id && r.ProjectId == projectId).ToListAsync(ct).ConfigureAwait(false);
+        var reviewed = rows.ToDictionary(r => r.EdgeId, r => r.Role);
         var roles = SiteContextV3Mapper.EnvelopeEdgeRoles(land.LandJson, land.FrameJson, reviewed);
         // Every ring edge must carry a role the customer confirmed; one UNKNOWN edge (unreviewed, unmatched or ambiguous)
         // makes the envelope unanswerable. Roles are never inferred.
@@ -593,7 +604,7 @@ internal sealed class EfV3ProjectContextPort(
             ["land"] = JsonNode.Parse(land.LandJson),
             ["site"] = new JsonObject
             {
-                ["northBearingDeg"] = SiteContextV3Mapper.GridNorthBearing(Crs(land.FrameJson)),
+                ["northBearingDeg"] = LandEdgeRoleService.NorthOf(rows) ?? SiteContextV3Mapper.GridNorthBearing(Crs(land.FrameJson)),
                 ["boundaryProvenance"] = "USER_ESTIMATED",
                 ["edgeRoles"] = new JsonArray([.. roles.Select(r => (JsonNode)r)]),
                 ["exclusions"] = new JsonArray(),

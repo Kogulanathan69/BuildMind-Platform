@@ -54,6 +54,8 @@ public sealed class GenerationJobHostedService(
             try
             {
                 var handledAny = await DrainAvailableJobsAsync(stoppingToken).ConfigureAwait(false);
+                // An idle poll is a heartbeat: "no jobs yet" is healthy, not "never succeeded".
+                status.Heartbeat("generation-worker");
                 if (!handledAny)
                 {
                     await WaitForNextSignalAsync(stoppingToken).ConfigureAwait(false);

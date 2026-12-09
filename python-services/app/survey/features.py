@@ -32,12 +32,17 @@ _BLACK = "rgb(0%, 0%, 0%)"
 STREET_LINE_REACH_PT = 60.0
 MAX_PARALLEL_DEG = 8.0
 
-KINDS = ("ROAD", "LANE", "GATE", "WALL", "FENCE", "NEIGHBOUR", "STREET_LINE", "RESERVATION", "UNKNOWN")
+KINDS = ("ROAD", "LANE", "PATH", "GATE", "WALL", "FENCE", "BOUNDARY_MARK", "NEIGHBOUR", "STREET_LINE", "RESERVATION",
+         "UNKNOWN")
 
 _FLAGS = re.IGNORECASE
 _ROAD = re.compile(r"^(?:[A-Za-z.'-]{2,30}\s?)?(?:road|street|highway|mawatha|veethy)(?:\s?\(\s?[A-Z.]{2,8}\s?\))?$", _FLAGS)
 _ROAD_WORD = re.compile(r"^(?:road|mawatha|veethy)(?:\s?\(\s?[A-Z.]{2,8}\s?\))?$", _FLAGS)
 _LANE = re.compile(r"^(?:[A-Za-z.'-]{2,30}\s)?(?:lane|access\s+(?:road|way)|right\s+of\s+way)$", _FLAGS)
+_PATH = re.compile(r"^(?:[A-Za-z.'-]{2,30}\s)?(?:(?:foot|common)\s?)?path(?:way)?$|^(?:foot|cart)\s?track$", _FLAGS)
+_BOUNDARY_MARK = re.compile(r"^(?:boundary\s+(?:stone|mark|post|peg)s?)$", _FLAGS)
+# A width written inside the label itself, "Path(6ft": the name ends where the bracketed figure starts.
+_BRACKETED_WIDTH = re.compile(r"\s*\(\s*\d.*$")
 _GATE = re.compile(r"^(?:main\s+)?gates?$", _FLAGS)
 _WALL = re.compile(r"^(?:boundary\s+|compound\s+|masonry\s+|brick\s+)?wall$", _FLAGS)
 _FENCE = re.compile(r"^(?:wire\s+|barbed\s+wire\s+|chain\s*link\s+)?fenc(?:e|es|ing)$", _FLAGS)
@@ -60,7 +65,9 @@ _MEANING_KIND = (
     (re.compile(r"\b(?:masonry|boundary|compound|brick|stone)?\s*wall\b", _FLAGS), "WALL"),
     (re.compile(r"\b(?:wire\s+)?fenc", _FLAGS), "FENCE"),
     (re.compile(r"\bundefined\b|\bunknown\b|\bno\s+boundary\b", _FLAGS), "UNKNOWN"),
+    (re.compile(r"\bboundary\s+(?:stone|mark|post|peg)s?\b|\bpegs?\b|\bstones?\b", _FLAGS), "BOUNDARY_MARK"),
     (re.compile(r"\bgate\b", _FLAGS), "GATE"),
+    (re.compile(r"\b(?:foot\s?)?path\b", _FLAGS), "PATH"),
     (re.compile(r"\bstreet\s+line\b|\bbuilding\s+line\b", _FLAGS), "STREET_LINE"),
     (re.compile(r"\broad\b", _FLAGS), "ROAD"),
 )
@@ -327,7 +334,7 @@ def detect(layout, linework, outline: dict | None) -> list[dict]:
             near = _distance_to_polygon(point, corners)
             if near > NEAR_LOT_PT:
                 return
-            if kind in ("NEIGHBOUR", "ROAD", "LANE") and _inside_polygon(point, corners):
+            if kind in ("NEIGHBOUR", "ROAD", "LANE", "PATH") and _inside_polygon(point, corners):
                 return  # lettering inside the lot (its own label, a building) is not beside a boundary
             side = _side_of(point, corners, reach)
             if side:
@@ -345,6 +352,12 @@ def detect(layout, linework, outline: dict | None) -> list[dict]:
         confidence_text = "MEDIUM" if not turned else "LOW"
         evidence = "Text written on the plan" + (" (turned lettering, rebuilt from its pieces)" if turned else "")
         symbol = symbols.get(text)
+        name = _BRACKETED_WIDTH.sub("", text)
+        label = text
+        if name != text:
+            written = _width_in(text)
+            label = f"{name} ({written['text']})" if written else text
+        alone = turned or len(_line_text_of(layout, piece)) <= 32
         if symbol is not None and len(text) <= 3:
             on_line = _near_line(piece, segments)
             add(symbol.kind, piece, text, "LEGEND_SYMBOL", "HIGH" if on_line else "MEDIUM",
@@ -353,15 +366,20 @@ def detect(layout, linework, outline: dict | None) -> list[dict]:
         elif _GATE.match(text):
             add("GATE", piece, text, base, confidence_text, evidence, LABEL_REACH_PT,
                 ("A gate is an entrance feature. It is not a boundary role and does not show access rights.",))
-        elif _LANE.match(text) and (turned or len(_line_text_of(layout, piece)) <= 32):
-            add("LANE", piece, text, base, confidence_text, evidence, LABEL_REACH_PT, (NO_ACCESS,),
-                _width_in(_line_text_of(layout, piece)))
-        elif (_ROAD_WORD.match(text) or (turned and _ROAD.match(text))) and (turned or len(_line_text_of(layout, piece)) <= 32):
+        elif _LANE.match(name) and alone:
+            add("LANE", piece, label, base, confidence_text, evidence, LABEL_REACH_PT, (NO_ACCESS,),
+                _width_in(text) or _width_in(_line_text_of(layout, piece)))
+        elif _PATH.match(name) and alone:
+            add("PATH", piece, label, base, confidence_text, evidence, LABEL_REACH_PT, (NO_ACCESS,),
+                _width_in(text) or _width_in(_line_text_of(layout, piece)))
+        elif (_ROAD_WORD.match(name) or (turned and _ROAD.match(name))) and alone:
             if _STREET_LINE.search(_line_text_of(layout, piece)):
                 continue
-            add("ROAD", piece, text, base, confidence_text, evidence, ROAD_REACH_PT,
+            add("ROAD", piece, label, base, confidence_text, evidence, ROAD_REACH_PT,
                 (NO_ACCESS,) + (("Road Development Authority road, as lettered.",) if "RDA" in text.upper() else ()),
-                _width_in(_line_text_of(layout, piece)))
+                _width_in(text) or _width_in(_line_text_of(layout, piece)))
+        elif _BOUNDARY_MARK.match(text):
+            add("BOUNDARY_MARK", piece, text, base, confidence_text, evidence, LABEL_REACH_PT)
         elif _WALL.match(text):
             add("WALL", piece, text, base, confidence_text, evidence, LABEL_REACH_PT)
         elif _FENCE.match(text):

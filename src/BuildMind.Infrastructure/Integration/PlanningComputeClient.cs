@@ -147,6 +147,66 @@ internal sealed class PlanningComputeClient(PythonServiceClient python, CaptainI
 
     private static readonly JsonSerializerOptions RegulationContextJson = new(JsonSerializerDefaults.Web); // as InternalServiceClient sends
 
+    public async Task<EnvelopeLimits?> EnvelopeLimitsAsync(GenerationInputDto input, V3GenerationContext context, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(context);
+        var (site, regulation, design) = (context.Site, context.Regulation, context.Design);
+        var raw = await python.PostJsonVerifiedAsync<object, JsonElement>("internal/v3/envelope/evaluate",
+            new
+            {
+                schemaVersion = "captain-envelope-evaluate/3",
+                projectId = input.ProjectId.ToString("D"),
+                landRevisionId = input.LandRevisionId.ToString("D"),
+                land = input.Land,
+                site = new
+                {
+                    northBearingDeg = site.NorthBearingDeg,
+                    boundaryProvenance = site.BoundaryProvenance,
+                    edgeRoles = site.EdgeRoles,
+                    roadCentrelines = site.RoadCentrelines,
+                    exclusions = site.Exclusions.Select(e => new { kind = e.Kind, polygon = e.Polygon, provenance = e.Provenance, label = e.Label }),
+                },
+                regulation = new
+                {
+                    jurisdictionId = regulation.JurisdictionId,
+                    onDate = regulation.OnDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                    zone = regulation.Zone,
+                    buildingUse = regulation.BuildingUse,
+                    buildingType = regulation.BuildingType,
+                    roadClass = regulation.RoadClass,
+                    rules = regulation.Rules,
+                    realRuleActivationAuthorised = false,
+                },
+                design = new { floorToFloorM = design.FloorToFloorM, plinthM = design.PlinthM, parapetM = design.ParapetM },
+                floors = input.RoomProgram.EffectiveFloorCount,
+            }, (_, _) => true, token).ConfigureAwait(false);
+        return ReadEnvelopeLimits(raw, site.EdgeRoles.Count);
+    }
+
+    internal static EnvelopeLimits? ReadEnvelopeLimits(JsonElement document, int edgeCount)
+    {
+        if (edgeCount < 3 || !document.TryGetProperty("evidence", out var evidence) || evidence.ValueKind != JsonValueKind.Array)
+            return null;
+        var setbacks = new double?[edgeCount];
+        foreach (var item in evidence.EnumerateArray())
+        {
+            if (item.GetProperty("category").GetString() is not ("SETBACK_FRONT" or "SETBACK_REAR" or "SETBACK_SIDE")
+                || item.GetProperty("status").GetString() != "APPLIED" || item.GetProperty("value").ValueKind != JsonValueKind.Number)
+                continue;
+            var value = item.GetProperty("value").GetDouble();
+            foreach (var edge in item.GetProperty("edges").EnumerateArray().Select(e => e.GetInt32()))
+                if (edge >= 0 && edge < edgeCount)
+                    setbacks[edge] = Math.Max(value, setbacks[edge] ?? 0);
+        }
+        if (setbacks.Any(s => s is null)) return null; // nothing is invented for a side without an established setback
+        double? Number(string name) => document.TryGetProperty(name, out var max) && max.ValueKind == JsonValueKind.Number
+            ? max.GetDouble()
+            : null;
+        return new EnvelopeLimits(setbacks.Select(s => s!.Value).ToArray(), Number("maxFootprintM2"),
+            Number("maxGrossFloorAreaM2"), (int?)Number("maxFloors"));
+    }
+
     public Task<GenerationResultDto> RunGenerationV3Async(GenerationInputDto input, SiteContextV3Dto site,
         RegulationContextV3Dto regulation, DesignInputsV3Dto design, CancellationToken token) =>
         RunGenerationV3Async(input, site, regulation, design, null, token);
@@ -157,6 +217,8 @@ internal sealed class PlanningComputeClient(PythonServiceClient python, CaptainI
         ArgumentNullException.ThrowIfNull(site);
         ArgumentNullException.ThrowIfNull(regulation);
         ArgumentNullException.ThrowIfNull(design);
+        if (v3Capture is not null)
+            v3Capture.LastInputStamp = PlanningInputStamp.Of(new V3GenerationContext(site, regulation, design, requirements));
         var payload = new
         {
             schemaVersion = RunSchemaV3,

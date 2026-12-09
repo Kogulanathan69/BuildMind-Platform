@@ -9,6 +9,7 @@ using BuildMind.Application.Features.PlanEditor.Contracts;
 using BuildMind.Application.Features.PlanEditor.Versioning;
 using BuildMind.Application.Features.Planning;
 using BuildMind.Infrastructure.CaptainIntegration;
+using BuildMind.Infrastructure.CaptainIntegration.Assistant;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using P = BuildMind.API.Endpoints.Planning.PlanningEndpointModule;
 
@@ -48,6 +49,16 @@ public sealed class CaptainCompletionEndpointModule : IApiEndpointModule
         project.MapGet("/land/edges", (string projectId, HttpContext c, PlanningAccess a, LandEdgeRoleService roles, CancellationToken t) =>
             Owned(projectId, c, a, t, async pid => await roles.GetAsync(pid, t) is { } v ? Results.Ok(v) : NotFound()))
             .WithName("ListLandEdges").Produces<LandEdgeListDto>();
+        project.MapGet("/land/orientation", (string projectId, HttpContext c, PlanningAccess a, LandEdgeRoleService roles, CancellationToken t) =>
+            Owned(projectId, c, a, t, async pid => await roles.GetOrientationAsync(pid, t) is { } v ? Results.Ok(v) : NotFound()))
+            .WithName("GetLandOrientation").Produces<LandOrientationDto>();
+        project.MapPut("/land/orientation", SetOrientationAsync).WithName("SetLandOrientation")
+            .Accepts<LandOrientationHttpRequest>("application/json").Produces<LandOrientationDto>();
+        project.MapGet("/land/gates", (string projectId, HttpContext c, PlanningAccess a, LandEdgeRoleService roles, CancellationToken t) =>
+            Owned(projectId, c, a, t, async pid => await roles.GetGatesAsync(pid, t) is { } v ? Results.Ok(v) : NotFound()))
+            .WithName("GetLandGates").Produces<LandGatesDto>();
+        project.MapPut("/land/gates", SetGatesAsync).WithName("SetLandGates")
+            .Accepts<LandGatesHttpRequest>("application/json").Produces<LandGatesDto>();
         project.MapPut("/land/edges/{edgeId}/role", SetEdgeRoleAsync).WithName("SetLandEdgeRole").Accepts<EdgeRoleHttpRequest>("application/json").Produces<LandEdgeListDto>();
         project.MapGet("/land/revisions", (string projectId, HttpContext c, PlanningAccess a, CaptainReadModels r, CancellationToken t) =>
             Owned(projectId, c, a, t, async pid => Results.Ok(await r.LandRevisionsAsync(pid, t))))
@@ -82,7 +93,7 @@ public sealed class CaptainCompletionEndpointModule : IApiEndpointModule
                 !P.TryId(planId, out var plan) ? P.Invalid("planId")
                 : await r.ConfirmationAsync(pid, plan, t) is { } v ? Results.Ok(v) : NotFound()))
             .WithName("GetPlanConfirmation").Produces<PlanConfirmationDto>();
-        project.MapPost("/plans/{planId}/revert", RevertAsync).WithName("RevertPlanToRevision").Accepts<RevertPlanHttpRequest>("application/json").Produces(201);
+        project.MapPost("/plans/{planId}/revert", RevertAsync).WithName("RevertPlanToRevision").Accepts<RevertPlanHttpRequest>("application/json").Produces(201).RequireCurrentPlan();
 
         var me = apiV1.MapGroup("/users/me/sessions").WithTags("Profile").RequireAuthorization();
         me.MapGet("", async (HttpContext c, ICurrentUser u, CaptainReadModels r, CancellationToken t) =>
@@ -107,6 +118,23 @@ public sealed class CaptainCompletionEndpointModule : IApiEndpointModule
         admin.MapGet("/system/workers", (HttpContext c, ICurrentUser u, IPrincipalDirectory d, WorkerStatusRegistry w, CancellationToken t) =>
             AdministrationEndpointModule.AsAdmin(c, u, d, t, _ => Task.FromResult(Results.Ok(w.Snapshot()))))
             .WithName("GetWorkerStatus").Produces<WorkerStatusListDto>();
+        // Read-only AI provider status for the admin console: codes and flags only, never keys or configuration values.
+        // The assistant check is the cached free metadata call; voice reports configuration only (no provider call).
+        admin.MapGet("/system/ai-providers", (HttpContext c, ICurrentUser u, IPrincipalDirectory d, AssistantLlmClient llm,
+            AssistantVoiceClient voice, CancellationToken t) => AdministrationEndpointModule.AsAdmin(c, u, d, t, async _ =>
+            {
+                var status = await llm.CheckAsync(t);
+                return Results.Ok(new AiProviderStatusDto(
+                    new AiProviderDto("assistant", llm.Enabled, status == AssistantLlmStatus.Ok, status switch
+                    {
+                        AssistantLlmStatus.Ok => "REACHABLE", AssistantLlmStatus.NotConfigured => "NOT_CONFIGURED",
+                        AssistantLlmStatus.RateLimited => "RATE_LIMITED", AssistantLlmStatus.Timeout => "TIMEOUT",
+                        AssistantLlmStatus.AuthFailed => "AUTH_FAILED", _ => "UNAVAILABLE",
+                    }, status == AssistantLlmStatus.Ok ? llm.Model : null),
+                    new AiProviderDto("voice", voice.Enabled, null, voice.Enabled ? "CONFIGURED" : "NOT_CONFIGURED", null),
+                    "DETERMINISTIC_RULES"));
+            }))
+            .WithName("GetAiProviderStatus").Produces<AiProviderStatusDto>();
         admin.MapGet("/system/dependencies", (HttpContext c, ICurrentUser u, IPrincipalDirectory d, HealthCheckService health,
             CancellationToken t) => AdministrationEndpointModule.AsAdmin(c, u, d, t, async _ =>
             {
@@ -166,6 +194,47 @@ public sealed class CaptainCompletionEndpointModule : IApiEndpointModule
         };
     }
 
+    private static async Task<IResult> SetOrientationAsync(string projectId, HttpContext context, PlanningAccess access,
+        LandEdgeRoleService roles, CancellationToken token)
+    {
+        NoStore(context);
+        if (!P.TryId(projectId, out var project)) return P.Invalid("projectId");
+        var body = await P.ReadAsync<LandOrientationHttpRequest>(context, token);
+        if (body.Failure is not null) return body.Failure;
+        var request = body.Value!;
+        if (request.ExpectedLandRevisionId is not { } expected) return P.Invalid("request");
+        var (status, actor, version) = await access.AuthorizeAsync(project, token);
+        if (status != PlanningStatus.Success) return P.Map(new PlanningResult<object>(status), o => o);
+        return await roles.SetOrientationAsync(project, actor, version, expected, request.NorthBearingDeg,
+            request.Source ?? "CUSTOMER_DECLARED", token) switch
+        {
+            EdgeRoleWriteStatus.Written => Results.Ok(await roles.GetOrientationAsync(project, token)),
+            EdgeRoleWriteStatus.InvalidRole => Problem(400, "ORIENTATION_INVALID"),
+            EdgeRoleWriteStatus.StaleLandRevision => Problem(409, "STALE_LAND_REVISION"),
+            _ => NotFound(),
+        };
+    }
+
+    private static async Task<IResult> SetGatesAsync(string projectId, HttpContext context, PlanningAccess access,
+        LandEdgeRoleService roles, CancellationToken token)
+    {
+        NoStore(context);
+        if (!P.TryId(projectId, out var project)) return P.Invalid("projectId");
+        var body = await P.ReadAsync<LandGatesHttpRequest>(context, token);
+        if (body.Failure is not null) return body.Failure;
+        var request = body.Value!;
+        if (request.ExpectedLandRevisionId is not { } expected) return P.Invalid("request");
+        var (status, actor, version) = await access.AuthorizeAsync(project, token);
+        if (status != PlanningStatus.Success) return P.Map(new PlanningResult<object>(status), o => o);
+        return await roles.SetGatesAsync(project, actor, version, expected, request.EdgeIds ?? [], token) switch
+        {
+            EdgeRoleWriteStatus.Written => Results.Ok(await roles.GetGatesAsync(project, token)),
+            EdgeRoleWriteStatus.InvalidRole or EdgeRoleWriteStatus.EdgeNotFound => Problem(400, "GATES_INVALID"),
+            EdgeRoleWriteStatus.StaleLandRevision => Problem(409, "STALE_LAND_REVISION"),
+            _ => NotFound(),
+        };
+    }
+
     private static async Task<IResult> Owned(string projectId, HttpContext context, PlanningAccess access, CancellationToken token,
         Func<Guid, Task<IResult>> action)
     {
@@ -194,6 +263,14 @@ public sealed class CaptainCompletionEndpointModule : IApiEndpointModule
 }
 
 public sealed record EdgeRoleHttpRequest(Guid? ExpectedLandRevisionId, string? Role, string? EvidenceNote);
+public sealed record LandGatesHttpRequest(Guid? ExpectedLandRevisionId, IReadOnlyList<Guid>? EdgeIds);
+public sealed record LandOrientationHttpRequest(Guid? ExpectedLandRevisionId, double? NorthBearingDeg, string? Source);
 public sealed record RevertPlanHttpRequest(Guid? ExpectedBaseRevisionId, Guid? TargetRevisionId);
 public sealed record DependencyCheckDto(string Name, string Status, string? Description, double DurationMs);
 public sealed record DependencyReportDto(string Status, double TotalDurationMs, IReadOnlyList<DependencyCheckDto> Checks);
+
+/// <summary>One AI provider: configured/enabled, reachable (null when not probed), a status code and the model name when reachable.</summary>
+public sealed record AiProviderDto(string Name, bool Enabled, bool? Reachable, string Status, string? Model);
+
+/// <summary>Assistant and voice providers plus the fallback that handles requests when the assistant is unavailable.</summary>
+public sealed record AiProviderStatusDto(AiProviderDto Assistant, AiProviderDto Voice, string Fallback);

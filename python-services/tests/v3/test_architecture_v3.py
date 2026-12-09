@@ -109,9 +109,9 @@ def test_narrow_site_rejects_unsuitable_strategies_and_reports_actual_count():
     assert [c.strategy for c in result.ranked] == ["linear-gallery"]
     assert result.rejected["courtyard-house"] == "BUILDABLE_AREA_INSUFFICIENT"
     doc = run(parcel=[(0, 0), (10, 0), (10, 50), (0, 50)])  # 8 m buildable width after synthetic side setbacks
-    assert doc["outcome"] == "NEEDS_REVIEW" and doc["reasonCode"] == "INSUFFICIENT_DIVERSITY"
-    assert doc["v3"]["feasibleDistinctConcepts"] == 1 and doc["alternatives"] == []
-    assert doc["diagnostics"][0]["message"].startswith("Only 1 distinct feasible concept")
+    assert doc["outcome"] == "SUCCESS" and len(doc["alternatives"]) == 1
+    assert doc["v3"]["feasibleDistinctConcepts"] == 1
+    assert "FEWER_ALTERNATIVES_AVAILABLE" in {d["code"] for d in doc["alternatives"][0]["validation"]["diagnostics"]}
 
 
 TWO_STOREY_COURT = TWO_STOREY + [("veranda", 2, 2)]
@@ -203,7 +203,7 @@ def test_v3_success_alternatives_are_three_different_arrangements_with_requireme
         g = a["geometryV3"]
         assert g["schemaVersion"] == "bm-geometry/3.1" and verify(g) and g["footprint"] == a["footprint"]
         q = a["quality"]
-        assert len(q["criteria"]) == 12 and q["separateFromRegulatoryCompliance"] is True
+        assert len(q["criteria"]) == 13 and q["criteria"][-1]["criterion"] == "solarOrientation" and abs(sum(c["weight"] for c in q["criteria"]) - 1.0) < 0.002 and q["separateFromRegulatoryCompliance"] is True
         assert all(0.0 <= c["score"] <= 1.0 and c["explanation"] for c in q["criteria"])
 
 
@@ -223,8 +223,8 @@ def test_style_preference_puts_the_preferred_footprint_first():
 
 def test_mandatory_style_that_only_one_strategy_meets_is_not_padded():
     doc = run(requirements=req(style="COURTYARD", stylePriority="MANDATORY"))
-    assert doc["outcome"] == "NEEDS_REVIEW" and doc["reasonCode"] == "INSUFFICIENT_DIVERSITY"
-    assert doc["v3"]["feasibleDistinctConcepts"] == 1
+    assert doc["outcome"] == "SUCCESS" and len(doc["alternatives"]) == 1
+    assert doc["v3"]["alternatives"][0]["footprint"] == "COURTYARD"
 
 
 @pytest.mark.parametrize("bad, code", [

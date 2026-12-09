@@ -450,3 +450,22 @@ internal static class ProbeDeadline
             TaskScheduler.Default);
     }
 }
+
+/// <summary>
+/// Private storage readiness: Unhealthy when a configured survey, report or artifact directory is missing or not
+/// writable (the deployment's one-shot provisioning step did not run). Reports logical store names only.
+/// </summary>
+public sealed class StorageReadinessCheck(Microsoft.Extensions.Configuration.IConfiguration configuration) : IHealthCheck
+{
+    public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
+    {
+        var unavailable = BuildMind.Infrastructure.CaptainIntegration.PrivateStorageProbe.Unavailable(configuration);
+        if (unavailable.Count == 0) return Task.FromResult(new HealthCheckResult(HealthStatus.Healthy, "ready", exception: null, data: new Dictionary<string, object> { ["reason"] = "ready" }));
+        // Reason is a fixed code; the logical store names ride in the description for operators, never paths.
+        return Task.FromResult(new HealthCheckResult(
+            HealthStatus.Unhealthy,
+            "private storage unavailable: " + string.Join(",", unavailable),
+            exception: null,
+            data: new Dictionary<string, object> { ["reason"] = "unavailable", ["unavailable"] = string.Join(",", unavailable) }));
+    }
+}

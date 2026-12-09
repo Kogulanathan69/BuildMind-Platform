@@ -1,27 +1,21 @@
-using BuildMind.Application.Features.Administration;
-
 namespace BuildMind.API.Composition;
 
 /// <summary>
-/// Operator-controlled admin bootstrap (no hardcoded credentials): when <c>CaptainIntegration:AdminBootstrap:Email</c>
-/// names an existing, active, self-registered account AND no active admin exists, that account is granted ADMIN once
-/// (audited as BOOTSTRAP_ADMIN, sessions revoked so the next login is fresh). Otherwise nothing changes. The operator
-/// removes the setting after first use; with an admin present it is inert.
+/// RETIRED. The former "promote an existing self-registered account to ADMIN" bootstrap conflicted with private
+/// provisioning (an administrator must never be a public customer account that was later promoted). This service now
+/// never changes any account: if the old <c>CaptainIntegration:AdminBootstrap:Email</c> setting is still present it only
+/// logs that the setting is ignored and points the operator to <c>provision-admin</c> /
+/// <c>provision-additional-admin</c>. The store method remains solely for its existing persistence tests.
 /// </summary>
-public sealed class AdminBootstrapHostedService(IServiceScopeFactory scopes, IConfiguration configuration,
-    ILogger<AdminBootstrapHostedService> logger) : IHostedService
+public sealed class AdminBootstrapHostedService(IConfiguration configuration, ILogger<AdminBootstrapHostedService> logger) : IHostedService
 {
     public const string EmailKey = "CaptainIntegration:AdminBootstrap:Email";
 
-    public async Task StartAsync(CancellationToken cancellationToken)
+    public Task StartAsync(CancellationToken cancellationToken)
     {
-        var email = configuration[EmailKey];
-        if (string.IsNullOrWhiteSpace(email)) return;
-        await using var scope = scopes.CreateAsyncScope();
-        var result = await scope.ServiceProvider.GetRequiredService<IAdministrationStore>()
-            .BootstrapAdminAsync(email.Trim().ToUpperInvariant(), cancellationToken);
-        // Outcome code only; the account identifier and email are not logged.
-        logger.LogWarning("Admin bootstrap outcome: {Outcome}", result.Status == AdminStatus.Success ? "GRANTED" : result.Code);
+        if (!string.IsNullOrWhiteSpace(configuration[EmailKey]))
+            logger.LogWarning("{Key} is retired and ignored: no account is promoted. Use the private operator command 'provision-admin' or 'provision-additional-admin'.", EmailKey);
+        return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

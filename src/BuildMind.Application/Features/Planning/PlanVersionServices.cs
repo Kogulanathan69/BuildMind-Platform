@@ -19,7 +19,7 @@ public sealed record SaveVersionCommand(Guid ExpectedBaseRevisionId, PlanGeometr
 public sealed class PlanVersionService(
     PlanningAccess access, IPlanRevisionStore revisions, ILandRevisionStore lands, IRequirementRevisionRepository requirements,
     IGenerationPolicyProvider policies, IPlanningComputeClient compute, IPlanEditorComputeClient editor, IPlanVersionAppendStore store,
-    TimeProvider time)
+    TimeProvider time, IApplicableRegulatoryConstraintResolver? constraintResolver = null)
 {
     public async Task<PlanningResult<EditValidationResult>> ValidateEditAsync(Guid projectId, Guid planId, PlanEditRequestDto request,
         CancellationToken token)
@@ -52,7 +52,7 @@ public sealed class PlanVersionService(
         var policy = policies.Get();
         var check = await PlanSaveService.ValidateAsync(compute, land, requirement, computed.CandidateGeometry,
             json, hash, policy is { EvidenceMode: PlanningSchemas.EvidenceModeSynthetic, SyntheticSetbackM: { } setback } ? setback : null,
-            token, policy).ConfigureAwait(false);
+            token, policy, await ResolveAsync(projectId, land, requirement, policy, token).ConfigureAwait(false)).ConfigureAwait(false);
         if (check.Status != PlanningStatus.Success) return new(check.Status, Code: check.Code);
         return PlanningResult<EditValidationResult>.Ok(new(computed.Status, computed.CandidateGeometry,
             hash, check.Value, computed.Diagnostics ?? []));
@@ -79,7 +79,8 @@ public sealed class PlanVersionService(
         var json = JsonSerializer.Serialize(geometry, PlanEditorJson.StrictOptions);
         var hash = PlanRevisionService.ComputeGeometryHash(json);
         var check = await PlanSaveService.ValidateAsync(compute, land, requirement, geometry,
-            json, hash, setback, token, policy).ConfigureAwait(false);
+            json, hash, setback, token, policy,
+            await ResolveAsync(projectId, land, requirement, policy, token).ConfigureAwait(false)).ConfigureAwait(false);
         if (check.Status != PlanningStatus.Success) return new(check.Status, Code: check.Code);
         if (!check.Value!.GeometryValid || check.Value.Diagnostics.Any(d => d.Severity == "CRITICAL"))
             return new(PlanningStatus.ValidationFailed, Code: "GEOMETRY_VALIDATION_FAILED", Diagnostics: check.Value.Diagnostics);
@@ -96,6 +97,11 @@ public sealed class PlanVersionService(
             _ => new(PlanningStatus.NotFound),
         };
     }
+
+    private async Task<ResolvedRegulatoryProfile?> ResolveAsync(Guid projectId, LandRevision land, RequirementRevision requirement,
+        GenerationPolicy? policy, CancellationToken token) => constraintResolver is null
+        ? null
+        : await constraintResolver.ResolveAsync(projectId, land, policy, token, requirement.Content.FloorCount).ConfigureAwait(false);
 
     private double? SyntheticSetback() =>
         policies.Get() is { EvidenceMode: PlanningSchemas.EvidenceModeSynthetic, SyntheticSetbackM: { } setback } ? setback : null;

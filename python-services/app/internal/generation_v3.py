@@ -62,6 +62,8 @@ class SiteContextV3(ContractModel):
     edgeRoles: list[EdgeRoleV3] = Field(min_length=3, max_length=128)
     roadCentrelines: list[list[CoordinatePoint]] = Field(default_factory=list, max_length=8)
     exclusions: list[ExclusionV3] = Field(default_factory=list, max_length=32)
+    # Boundary sides a survey shows a gate on (evidence only, not legal access). Optional; none when not supplied.
+    gateEdges: list[int] | None = Field(default=None, max_length=128)
 
 
 class RegulationContextV3(ContractModel):
@@ -352,11 +354,23 @@ def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None, timings: "St
         return _with_v3(_failure(request, "INFEASIBLE", "UPPER_FLOOR_LAYOUT_UNSATISFIABLE"), run, None, (),
                         status="INFEASIBLE", code="UPPER_FLOOR_LAYOUT_UNSATISFIABLE", evidence=env.status, timings=timings)
 
+    from app.geometry.planning_frame import STORED_PLACES, planning_angles, turn_points, turn_ring
+
     ring = _exterior(request.land)
+    roles = tuple(run.site.edgeRoles)
     parcel = Polygon(ring)
-    frontage = front_frontage(parcel, ring, tuple(run.site.edgeRoles))
-    k = quarter_turns_towards_road(frontage.outwardNormal) if frontage else 0
-    buildable = turn_geometry(Polygon(env.envelopeParts[0]), k)
+
+    def planning_frame(angle: float):
+        local = turn_ring(ring, -angle) if angle else ring
+        frontage = front_frontage(Polygon(local), local, roles)
+        k = quarter_turns_towards_road(frontage.outwardNormal) if frontage else 0
+        part = env.envelopeParts[0]
+        envelope = Polygon(turn_ring(part, -angle) if angle else part)
+        if angle:
+            envelope = envelope.buffer(-0.001, join_style="mitre")  # turning back never leaves the real envelope
+        return frontage, k, turn_geometry(envelope, k)
+
+    angles = planning_angles(ring, roles)
 
     revision = (request.projectId, request.landRevisionId, request.requirementsRevisionId)
 
@@ -399,8 +413,23 @@ def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None, timings: "St
         return bool(cancelled and cancelled())
 
     timings.mark("requirements")
-    result = generate_concepts(slots=slots, buildable=buildable, defaults=defaults, id_factory=id_factory,
-                               preferences=prefs, cancelled=stop)
+    # Square to the road first; the other directions are tried only when nothing fits that way.
+    angle = angles[0]
+    frontage = k = None
+    result = None
+    for candidate_angle in angles:
+        candidate_frontage, candidate_k, buildable = planning_frame(candidate_angle)
+        attempt = generate_concepts(slots=slots, buildable=buildable, defaults=defaults, id_factory=id_factory,
+                                    preferences=prefs, cancelled=stop)
+        if result is None or attempt.ranked:
+            angle, frontage, k, result = candidate_angle, candidate_frontage, candidate_k, attempt
+        if attempt.ranked or stop():
+            break
+    # The checks below also work square-on: land and site are turned with the plan (distances do not change).
+    local_request, local_run = request, run
+    if angle:
+        local_request = request.model_copy(update={"land": MetricLand.model_validate(
+            turn_points(request.land.model_dump(mode="json"), -angle))})
     timings.mark("architecturalGeneration")
     if not result.ranked:
         code = result.failure or "GENERATION_FAILED"
@@ -426,7 +455,7 @@ def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None, timings: "St
         if env.maxGrossFloorAreaM2 is not None and metrics.grossFloorAreaM2 - env.maxGrossFloorAreaM2 > 1e-6:
             capacity_failures.append("GFA_EXCEEDS_CAPACITY")
             continue
-        report, layout = validate_concept(request, concept.floors, run, applicability, slots)
+        report, layout = validate_concept(local_request, concept.floors, local_run, applicability, slots)
         if report.overall == "FAILURES_FOUND":
             failed = next(c for c in report.checks if c.outcome == "FAIL")
             capacity_failures.append(f"REGULATION_CHECK_FAILED_{failed.category}")
@@ -443,29 +472,32 @@ def _run_generation_v3(run: GenerationRunRequestV3, cancelled=None, timings: "St
             facing = entrance_facing(concept.floors, frontage.outwardNormal, defaults.exteriorWallM)
             if facing is False:
                 concept.warnings.append("ENTRANCE_NOT_ROAD_FACING")
-        extras = assess_v3(concept, req, layout, facing, env)
+        local_north = None if run.site.northBearingDeg is None else (run.site.northBearingDeg + angle) % 360.0
+        extras = assess_v3(concept, req, layout, facing, env, local_north)
         if extras["unmetMandatory"]:
             capacity_failures.append("MANDATORY_REQUIREMENT_NOT_MET_" + extras["unmetMandatory"][0])
             continue
         accepted.append((concept, extras))
     chosen = select_v3(accepted, prefs.preferredFootprints)
-    if len(chosen) < 3:
-        code = "INSUFFICIENT_DIVERSITY" if accepted or len(result.ranked) > 0 and not capacity_failures else (
-            capacity_failures[0] if capacity_failures else "GENERATION_FAILED")
-        if not accepted and capacity_failures:
-            code = capacity_failures[0]
+    if not chosen:
+        # No valid candidate at all is the only failure; one or two valid layouts are returned as they are.
+        code = capacity_failures[0] if capacity_failures else "GENERATION_FAILED"
         from app.internal.generation import _diagnostic
 
-        message = (f"Only {len(chosen)} distinct feasible concept(s) could be produced for this site and programme "
-                   f"(strategies tried: {len(prefs.strategies)}); fewer than three are not padded.")
         outcome = "INFEASIBLE" if code in _ARCH_INFEASIBLE or code.endswith("_EXCEEDS_CAPACITY") else "NEEDS_REVIEW"
-        failure = _failure(request, outcome, code, [_diagnostic(code, "CRITICAL", message if code == "INSUFFICIENT_DIVERSITY" else None)])
-        status = "PARTIAL" if chosen else outcome
-        return _with_v3(failure, run, result, conflicts, status=status, code=code, feasible=len(chosen),
+        failure = _failure(request, outcome, code, [_diagnostic(code, "CRITICAL", None)])
+        return _with_v3(failure, run, result, conflicts, status=outcome, code=code, feasible=0,
                         rejected_after=capacity_failures, evidence=env.status, timings=timings)
     kept = [c for c, _ in chosen]
+    if angle:
+        for concept in kept:
+            concept.floors = turn_points(concept.floors, angle, STORED_PLACES)
+            concept.courtyards = [turn_ring(r, angle, STORED_PLACES) for r in concept.courtyards or []]
 
     extra: list[tuple[str, str | None]] = []
+    if len(chosen) < 3:
+        extra.append(("FEWER_ALTERNATIVES_AVAILABLE",
+                      f"Only {len(chosen)} distinct valid layout(s) fit this land and programme."))
     review_codes = [c for c in env.diagnostics if c not in ("SYNTHETIC_REGULATORY_EVIDENCE",)]
     for code in review_codes:
         extra.append((code, ENVELOPE_MESSAGES[code]))
@@ -638,7 +670,7 @@ def _turn_rings(rings, quarter_turns: int):
     return [[turn_point(quarter_turns, x, y) for x, y in ring] for ring in rings]
 
 
-def assess_v3(concept, req, layout, facing, env) -> dict:
+def assess_v3(concept, req, layout, facing, env, north_bearing_deg=None) -> dict:
     from shapely.geometry import Polygon
 
     from app.architecture.quality_v3 import score
@@ -649,13 +681,13 @@ def assess_v3(concept, req, layout, facing, env) -> dict:
     env_area = sum(Polygon(p).area for p in env.envelopeParts) if env.envelopeParts else None
     quality = score(concept.floors, furniture_missing=concept.furniture_missing,
                     furniture_required=concept.furniture_required, requirements_score=satisfaction_score(results),
-                    entrance_road_facing=facing, envelope_area_m2=env_area, footprint=concept.footprint)
+                    entrance_road_facing=facing, envelope_area_m2=env_area, footprint=concept.footprint,
+                    north_bearing_deg=north_bearing_deg)
     return {"quality": quality, "requirements": results, "unmetMandatory": unmet_mandatory(results)}
 
 
 def _furniture_adjusted(quality: dict, furniture: dict) -> dict:
     """Unresolved furniture conflicts lower furnitureUsability (WP04: invalid arrangements affect quality)."""
-    from app.architecture.quality_v3 import WEIGHTS
 
     n = len(furniture["issues"])
     if not n:
@@ -666,7 +698,7 @@ def _furniture_adjusted(quality: dict, furniture: dict) -> dict:
             c = {**c, "score": round(max(0.0, c["score"] - min(0.6, 0.1 * n)), 4),
                  "explanation": c["explanation"] + f" {n} unresolved furniture/clearance conflict(s) flagged."}
         criteria.append(c)
-    total = round(sum(WEIGHTS[c["criterion"]] * c["score"] for c in criteria), 4)
+    total = round(sum(c["weight"] * c["score"] for c in criteria), 4)
     return {**quality, "criteria": criteria, "total": total}
 
 
@@ -755,15 +787,24 @@ def plan_site_elements(request, floors_doc: list[dict], run: "GenerationRunReque
     from app.architecture.site_layout import plan_site_access
     from app.geometry.contract_v3 import Pt, SiteElement
 
+    from app.geometry.planning_frame import STORED_PLACES, plan_angle, turn_points, turn_ring
+
     spaces = run.design.parkingSpaces or 0
+    angle = plan_angle(floors_doc)
+    land_ring = _exterior(request.land)
+    if angle:
+        floors_doc, land_ring = turn_points(floors_doc, -angle), turn_ring(land_ring, -angle)
     outline, entrance = _ground_outline_and_entrance(floors_doc)
-    layout = plan_site_access(_exterior(request.land), tuple(run.site.edgeRoles), outline, entrance, spaces)
+    layout = plan_site_access(land_ring, tuple(run.site.edgeRoles), outline, entrance, spaces,
+                               tuple(g for g in (run.site.gateEdges or ()) if 0 <= g < len(land_ring)))
     elements = [SiteElement(kind="PARKING_BAY", polygon=[Pt(x=x, y=y) for x, y in bay], source="DESIGN_DEFAULT")
                 for bay in layout.bays]
     if layout.path:
         elements.append(SiteElement(kind="PEDESTRIAN_PATH", polygon=[Pt(x=x, y=y) for x, y in layout.path], source="DESIGN_DEFAULT"))
     for drive in layout.driveways:
         elements.append(SiteElement(kind="DRIVEWAY", polygon=[Pt(x=x, y=y) for x, y in drive], source="DESIGN_DEFAULT"))
+    if angle:
+        elements = [SiteElement(**turn_points(e.model_dump(mode="json"), angle, STORED_PLACES)) for e in elements]
     return elements, layout
 
 

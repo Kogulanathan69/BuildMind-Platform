@@ -14,7 +14,8 @@ internal sealed class PrivateSurveyFileStorage : ISurveyStorage
         var root = new DirectoryInfo(privateDirectory);
         if (!Path.IsPathFullyQualified(privateDirectory) || !root.Exists ||
             (root.Attributes & FileAttributes.ReparsePoint) != 0)
-            throw new ArgumentException("A provisioned private survey directory is required.", nameof(privateDirectory));
+            throw new BuildMind.Application.Abstractions.Errors.DependencyFailureException(
+                "private-storage", BuildMind.Application.Abstractions.Errors.DependencyFailureKind.Unavailable);
 
         directory = root.FullName;
     }

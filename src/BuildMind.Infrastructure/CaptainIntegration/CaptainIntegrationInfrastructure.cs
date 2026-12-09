@@ -64,7 +64,13 @@ public static class CaptainIntegrationInfrastructure
         services.TryAddTransient<IPlanningComputeClient, PlanningComputeClient>();
         services.TryAddTransient<BuildMind.Application.Features.Land.Abstractions.ILandGeometryValidator, BuildMind.Infrastructure.Integration.Land.PythonLandGeometryValidator>();
         services.TryAddSingleton<IGenerationPolicyProvider, FileGenerationPolicyProvider>();
-        services.TryAddScoped<IApplicableRegulatoryConstraintResolver, PublishedRegulatoryConstraintResolver>();
+        services.TryAddScoped<PublishedRegulatoryConstraintResolver>();
+        services.TryAddScoped<IPlanningInputStampStore, V3.EfPlanningInputStampStore>();
+        // Same envelope as generation for every later plan check; the V3 context provider is registered below.
+        services.TryAddScoped<IApplicableRegulatoryConstraintResolver>(p => new V3.EnvelopeConstraintResolver(
+            p.GetRequiredService<PublishedRegulatoryConstraintResolver>(),
+            p.GetRequiredService<BuildMind.Application.Features.Generation.Contracts.IV3GenerationContextProvider>(),
+            p.GetRequiredService<IPlanningComputeClient>()));
 
         // Phase 4: adapters for the existing M3 plan editor, revision and confirmation services.
         services.TryAddScoped<IPlanRevisionStore, MySqlPlanRevisionStore>();
@@ -72,6 +78,7 @@ public static class CaptainIntegrationInfrastructure
         services.TryAddScoped<IConfirmedLandRevisionPort, CaptainConfirmedLandPort>();
         services.TryAddScoped<IAuthorizedRequirementRevisionPort, CaptainAuthorizedRequirementPort>();
         services.TryAddScoped<EditGeometryHandoff>();
+        services.TryAddScoped<BuildMind.Application.Features.Planning.IEditRejectionReasons>(p => p.GetRequiredService<EditGeometryHandoff>());
         services.TryAddScoped<IPlanEditorComputeClient, PlanEditorComputeClient>();
         services.TryAddScoped<ValidationLedgerWriter>();
         services.TryAddScoped<ICandidateValidationEvidenceSource, LedgerValidationEvidenceSource>();

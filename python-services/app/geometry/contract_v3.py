@@ -367,7 +367,34 @@ def _swing_square(wall: dict, offset: float, width: float, room_rect) -> tuple[f
 
 
 # ------------------------------------------------------------------------------------------------ upgrade
-def upgrade_v01(
+def upgrade_v01(geometry: dict, **options) -> GeometryV3:
+    """Upgrade 0.1-draft floors to bm-geometry/3.x, working square-on when the plan stands at an angle."""
+    from app.geometry.planning_frame import STORED_PLACES, level_document, plan_angle, turn_points, turn_ring
+
+    angle = plan_angle(geometry.get("floors", []))
+    if not angle:
+        return _upgrade_square(geometry, **options)
+    site, envelope = options.get("site"), options.get("envelope")
+    elements = options.get("site_elements") or []
+    levelled = dict(options)
+    if site is not None:
+        data = site.model_dump(mode="json")
+        levelled["site"] = Site(**level_document({"site": data}, angle)["site"])
+    if envelope is not None:
+        levelled["envelope"] = Envelope(**turn_points(envelope.model_dump(mode="json"), -angle))
+    levelled["site_elements"] = [SiteElement(**turn_points(e.model_dump(mode="json"), -angle)) for e in elements]
+    levelled["courtyards"] = [turn_ring(ring, -angle) for ring in options.get("courtyards") or []]
+    doc = _upgrade_square(turn_points(geometry, -angle), **levelled).model_dump(mode="json")
+    turned = turn_points(doc, angle, STORED_PLACES)
+    # The confirmed land, envelope and site elements are carried exactly as they were given.
+    turned["site"] = site.model_dump(mode="json") if site is not None else None
+    turned["envelope"] = envelope.model_dump(mode="json") if envelope is not None else None
+    turned["siteElements"] = [e.model_dump(mode="json") for e in elements]
+    result = GeometryV3.model_validate(turned)
+    return result.model_copy(update={"integrityHash": integrity_hash(result)})
+
+
+def _upgrade_square(
     geometry: dict,
     *,
     revision: int = 1,

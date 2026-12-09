@@ -312,11 +312,9 @@ def generate_concepts(*, slots, buildable, defaults: DesignDefaults = DesignDefa
                             lambda c: (c.strategy, c.footprint, c.quality.total))
     ranked = kept + [c for c in distinct if c not in kept]
     failure = None
-    if len(kept) < 3:
+    if not kept:
         reasons = set(rejected.values())
-        if kept or "NOT_MEANINGFULLY_DISTINCT" in reasons:
-            failure = "INSUFFICIENT_DIVERSITY"
-        elif reasons == {"BUILDABLE_AREA_INSUFFICIENT"}:
+        if reasons == {"BUILDABLE_AREA_INSUFFICIENT"}:
             failure = "BUILDABLE_AREA_INSUFFICIENT"
         elif reasons and reasons <= {"BUILDABLE_AREA_INSUFFICIENT", "UPPER_FLOOR_LAYOUT_UNSATISFIABLE"}:
             failure = "UPPER_FLOOR_LAYOUT_UNSATISFIABLE"

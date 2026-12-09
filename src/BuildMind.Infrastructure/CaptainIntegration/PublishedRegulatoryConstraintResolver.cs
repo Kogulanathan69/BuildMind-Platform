@@ -15,7 +15,7 @@ internal sealed class PublishedRegulatoryConstraintResolver(
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public async Task<ResolvedRegulatoryProfile> ResolveAsync(
-        Guid projectId, LandRevision land, GenerationPolicy? policy, CancellationToken cancellationToken)
+        Guid projectId, LandRevision land, GenerationPolicy? policy, CancellationToken cancellationToken, int floorCount = 1)
     {
         var sets = await constraints.ListAsync(cancellationToken).ConfigureAwait(false);
         var published = sets.Where(s => string.Equals(s.Status, "PUBLISHED", StringComparison.OrdinalIgnoreCase)).ToArray();

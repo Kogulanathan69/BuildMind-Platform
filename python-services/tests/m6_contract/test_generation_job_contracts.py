@@ -151,8 +151,14 @@ def test_key_seed_timestamp_bounds(queued):
     assert result.createdAtUtc == result.startedAtUtc == result.completedAtUtc
 
 
-@pytest.mark.parametrize("count", [0, 1, 2, 4])
-def test_success_requires_three_alternatives(succeeded, count):
+@pytest.mark.parametrize("count", [1, 2])
+def test_success_allows_fewer_than_three_distinct_alternatives(succeeded, count):
+    succeeded["result"]["alternatives"] = succeeded["result"]["alternatives"][:count]
+    assert len(GenerationJob.model_validate(succeeded).result.alternatives) == count
+
+
+@pytest.mark.parametrize("count", [0, 4])
+def test_success_requires_one_to_three_alternatives(succeeded, count):
     result = succeeded["result"]
     result["alternatives"] = (result["alternatives"] * 2)[:count]
     with pytest.raises(ValidationError):

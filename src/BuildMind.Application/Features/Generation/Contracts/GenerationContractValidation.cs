@@ -308,7 +308,8 @@ public static partial class GenerationContractValidation
             return;
         }
 
-        Require(value.Alternatives.Count == 3 && value.ReasonCode is null && value.AlgorithmVersion is not null && !critical);
+        var count = value.Alternatives.Count;
+        Require(count >= 1 && value.ReasonCode is null && value.AlgorithmVersion is not null && !critical);
         foreach (var item in value.Alternatives)
         {
             Require(Revision(item) == Revision(value) && item.AlgorithmVersion == value.AlgorithmVersion);
@@ -325,11 +326,11 @@ public static partial class GenerationContractValidation
             Text(item.DiversitySignature.Version);
             Pattern(item.DiversitySignature.Value, @"\A[A-Za-z0-9._-]{1,128}\z");
         }
-        Require(value.Alternatives.Select(item => item.AlternativeId).Distinct().Count() == 3);
-        Require(value.Alternatives.Select(item => item.Geometry.PlanId).Distinct().Count() == 3);
-        Require(value.Alternatives.Select(item => item.Validation.ValidationId).Distinct().Count() == 3);
+        Require(value.Alternatives.Select(item => item.AlternativeId).Distinct().Count() == count);
+        Require(value.Alternatives.Select(item => item.Geometry.PlanId).Distinct().Count() == count);
+        Require(value.Alternatives.Select(item => item.Validation.ValidationId).Distinct().Count() == count);
         Require(value.Alternatives.Select(item => item.DiversitySignature.Version).Distinct().Count() == 1);
-        Require(value.Alternatives.Select(item => item.DiversitySignature.Value).Distinct().Count() == 3);
+        Require(value.Alternatives.Select(item => item.DiversitySignature.Value).Distinct().Count() == count);
         Require(value.Alternatives.Select(item => item.Validation.RuleSetVersion).Distinct().Count() == 1);
     }
 }

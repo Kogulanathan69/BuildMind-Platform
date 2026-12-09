@@ -279,17 +279,18 @@ class GenerationResult(RevisionBinding):
                 raise ValueError("unavailable generation requires GENERATION_UNAVAILABLE")
             return self
 
-        if len(self.alternatives) != 3 or self.reasonCode is not None or self.algorithmVersion is None or critical:
-            raise ValueError("success requires three alternatives, an algorithm version and no reason or critical diagnostics")
-        if len({item.alternativeId for item in self.alternatives}) != 3:
+        count = len(self.alternatives)
+        if not count or self.reasonCode is not None or self.algorithmVersion is None or critical:
+            raise ValueError("success requires one to three alternatives, an algorithm version and no reason or critical diagnostics")
+        if len({item.alternativeId for item in self.alternatives}) != count:
             raise ValueError("alternative IDs must be distinct")
-        if len({item.geometry.planId for item in self.alternatives}) != 3:
+        if len({item.geometry.planId for item in self.alternatives}) != count:
             raise ValueError("candidate plan IDs must be distinct")
-        if len({item.validation.validationId for item in self.alternatives}) != 3:
+        if len({item.validation.validationId for item in self.alternatives}) != count:
             raise ValueError("validation IDs must be distinct")
         if len({item.diversitySignature.version for item in self.alternatives}) != 1:
             raise ValueError("diversity signatures must share a version")
-        if len({item.diversitySignature.value for item in self.alternatives}) != 3:
+        if len({item.diversitySignature.value for item in self.alternatives}) != count:
             raise ValueError("supplied diversity signatures must be distinct")
         for item in self.alternatives:
             if item.revision_key() != self.revision_key() or item.algorithmVersion != self.algorithmVersion:

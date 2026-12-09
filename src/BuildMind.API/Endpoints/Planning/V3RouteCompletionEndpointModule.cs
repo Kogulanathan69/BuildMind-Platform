@@ -97,18 +97,19 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
         project.MapPost("/land/confirm", P.PutLandAsync).WithName("ConfirmProjectLand").Accepts<PutLandHttpRequest>("application/json").Produces(201);
         project.MapPost("/feasibility/preview", PreviewFeasibilityAsync).WithName("PreviewProjectFeasibility").Accepts<PreviewFeasibilityHttpRequest>("application/json").Produces(200);
         project.MapPost("/feasibility/capacity", CapacityAsync).WithName("ProjectRequirementCapacity").Accepts<PreviewFeasibilityHttpRequest>("application/json").Produces(200);
+        project.MapPost("/feasibility/layout-check", LayoutCheckAsync).WithName("ProjectRequirementLayoutCheck").Accepts<PreviewFeasibilityHttpRequest>("application/json").Produces(200);
         project.MapPost("/feasibility", AssessFeasibilityAsync).WithName("AssessProjectFeasibility").Accepts<AssessFeasibilityHttpRequest>(true, "application/json").Produces(200);
         project.MapGet("/generation-jobs/{jobId}/alternatives", AlternativesAsync).WithName("GetGenerationAlternatives");
         project.MapGet("/generation-jobs/{jobId}/compare", CompareAlternativesAsync).WithName("CompareGenerationAlternatives").Produces(200);
         project.MapPost("/generation-jobs/{jobId}/select", SelectAsync).WithName("SelectGenerationAlternative").Accepts<SelectAlternativeHttpRequest>("application/json").Produces(201);
         project.MapPost("/plans", CreatePlanAsync).WithName("CreatePlanFromAlternative").Accepts<SelectAlternativeHttpRequest>("application/json").Produces(201);
         project.MapPost("/plans/manual", CreateManualPlanAsync).WithName("CreateManualPlan").Accepts<CreateManualPlanHttpRequest>("application/json").Produces(201);
-        project.MapPost("/plans/{planId}/edits/validate", ValidateEditAsync).WithName("ValidatePlanEdit").Accepts<PlanEditRequestDto>("application/json").Produces(200);
-        project.MapPost("/plans/{planId}/ai-edit/proposals", AiProposalAsync).WithName("ProposeAiPlanEdit").RequireExpensiveOperationLimit().Accepts<AiProposalHttpRequest>("application/json").Produces(201);
+        project.MapPost("/plans/{planId}/edits/validate", ValidateEditAsync).WithName("ValidatePlanEdit").Accepts<PlanEditRequestDto>("application/json").Produces(200).RequireCurrentPlan();
+        project.MapPost("/plans/{planId}/ai-edit/proposals", AiProposalAsync).WithName("ProposeAiPlanEdit").RequireExpensiveOperationLimit().Accepts<AiProposalHttpRequest>("application/json").Produces(201).RequireCurrentPlan();
         apiV1.MapGet("/assistant/status", AssistantStatusAsync).WithName("AssistantStatus").RequireAuthorization().Produces(200);
         project.MapPost("/plans/{planId}/assistant/turn", AssistantTurnAsync).WithName("AssistantTurn").RequireExpensiveOperationLimit().Accepts<AssistantTurnHttpRequest>("application/json").Produces(200);
-        project.MapPost("/plans/{planId}/versions", SaveVersionAsync).WithName("SavePlanVersion").Accepts<SaveVersionHttpRequest>("application/json").Produces(201);
-        project.MapPost("/plans/{planId}/confirm", PlanLifecycleEndpointModule.ConfirmAsync).WithName("ConfirmPlanV3").Accepts<ConfirmPlanHttpRequest>("application/json").Produces(201);
+        project.MapPost("/plans/{planId}/versions", SaveVersionAsync).WithName("SavePlanVersion").Accepts<SaveVersionHttpRequest>("application/json").Produces(201).RequireCurrentPlan();
+        project.MapPost("/plans/{planId}/confirm", PlanLifecycleEndpointModule.ConfirmAsync).WithName("ConfirmPlanV3").Accepts<ConfirmPlanHttpRequest>("application/json").Produces(201).RequireCurrentPlan();
         project.MapGet("/reports", ListReportsAsync).WithName("ListReports");
 
         var projectLifecycle = apiV1.MapGroup("/projects/{projectId}").WithTags("Projects").RequireAuthorization();
@@ -200,6 +201,20 @@ public sealed class V3RouteCompletionEndpointModule : IApiEndpointModule
             notice = "What-if capacity of an unsaved selection on your confirmed land. Preliminary planning estimate using synthetic development "
                 + "constraints, not official regulations, a verified measurement or an architectural plan.",
         });
+    }
+
+    private static async Task<IResult> LayoutCheckAsync(string projectId, HttpContext context, GenerationService generation,
+        CancellationToken token)
+    {
+        NoStore(context);
+        if (!P.TryId(projectId, out var project)) return P.Invalid("projectId");
+        var body = await P.ReadAsync<PreviewFeasibilityHttpRequest>(context, token);
+        if (body.Failure is not null) return body.Failure;
+        var request = body.Value!;
+        if (request.FloorCount is not > 0 || string.IsNullOrWhiteSpace(request.CatalogueVersion)) return P.Invalid("requirements");
+        var result = await generation.LayoutCheckAsync(project, new CapacityCommand(request.FloorCount.Value, request.CatalogueVersion!,
+            request.Rooms?.Select(r => new PreviewRoomCount(r.RoomType ?? "", r.Count)).ToArray(), request.AdditionalSpaces), token);
+        return P.Map(result, c => new { c.Geometry, c.Layouts, c.ReasonCode, c.Alternatives, persisted = false });
     }
 
     private static async Task<IResult> AssessFeasibilityAsync(string projectId, HttpContext context, GenerationService generation,

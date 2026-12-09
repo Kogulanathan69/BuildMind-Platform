@@ -131,7 +131,7 @@ internal sealed partial class SystemPolicyProposalApplier : IProposalApplier
 
 internal sealed partial class MySqlAdministrationStore(
     BuildMindDbContext context, TransactionRunner transactions, IEnumerable<IProposalApplier> appliers, TimeProvider time)
-    : IAdministrationStore
+    : IAdministrationStore, IAdminProvisioningStore, IAdditionalAdminProvisioningStore
 {
     private static readonly string[] ActiveTaskStatuses = [TaskStatuses.Open, TaskStatuses.InProgress, TaskStatuses.Escalated];
 
@@ -827,4 +827,85 @@ internal sealed partial class MySqlAdministrationStore(
                 .ConfigureAwait(false);
             return AdminResult<Guid>.Ok(user.Id);
         }, token);
+
+    /// <summary>
+    /// Private operator provisioning of the first ADMIN. The audit-chain head row is locked FIRST: it is the single
+    /// mutex that makes concurrent attempts strictly sequential (under READ COMMITTED an empty "active admins" scan locks
+    /// nothing), so exactly one caller can observe "no admin" and insert. Account, role and audit event commit together.
+    /// An existing account is never promoted here (that is the separate, config-gated BootstrapAdminAsync).
+    /// </summary>
+    public Task<AdminResult<Guid>> ProvisionInitialAdminAsync(string email, string normalizedEmail, string passwordHash, CancellationToken token)
+    {
+        email = (email ?? "").Trim();
+        if (email.Length > UserRecord.EmailMaxLength || !EmailPattern().IsMatch(email) || string.IsNullOrEmpty(passwordHash)
+            || !string.Equals(normalizedEmail, email.ToUpperInvariant(), StringComparison.Ordinal))
+            return Task.FromResult(Fail<Guid>(AdminStatus.ValidationFailed, "PROVISIONING_INPUT_INVALID"));
+        return WriteAsync(async inner =>
+        {
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT last_sequence FROM admin_audit_chain_head WHERE id = 1 FOR UPDATE", inner).ConfigureAwait(false);
+            if (await OtherActiveAdminExistsAsync(Guid.Empty, inner).ConfigureAwait(false))
+                return Fail<Guid>(AdminStatus.Conflict, "ADMIN_ALREADY_EXISTS");
+            if (await context.Set<UserRecord>().AnyAsync(u => u.NormalizedEmail == normalizedEmail, inner).ConfigureAwait(false))
+                return Fail<Guid>(AdminStatus.Conflict, "EMAIL_ALREADY_REGISTERED");
+            var now = Now();
+            var id = Guid.NewGuid();
+            context.Add(new UserRecord
+            {
+                Id = id, Email = email, NormalizedEmail = normalizedEmail, PasswordHash = passwordHash,
+                IsActive = true, TokenVersion = 1, CreatedAtUtc = now, // EmailVerifiedAtUtc stays null: verification is not bypassed
+            });
+            await context.SaveChangesAsync(inner).ConfigureAwait(false);
+            context.Add(new PrincipalRoleRecord { Id = Guid.NewGuid(), UserId = id, Role = PrincipalRoles.Admin, IsActive = true, GrantedBy = null, GrantedAtUtc = now });
+            await context.SaveChangesAsync(inner).ConfigureAwait(false);
+            await AdminAudit.AppendAsync(context, null, "ADMIN_PROVISIONED", "USER", id.ToString("D"), "operator provisioning",
+                new { method = "operator-cli" }, now, inner).ConfigureAwait(false);
+            return AdminResult<Guid>.Ok(id);
+        }, token);
+    }
+
+    public async Task<AdminCredential?> FindActiveAdminCredentialAsync(string normalizedEmail, CancellationToken token)
+    {
+        var user = await context.Set<UserRecord>().AsNoTracking()
+            .Where(u => u.NormalizedEmail == normalizedEmail && u.IsActive)
+            .Select(u => new { u.Id, u.PasswordHash }).SingleOrDefaultAsync(token).ConfigureAwait(false);
+        if (user is null || string.IsNullOrEmpty(user.PasswordHash)) return null;
+        var isAdmin = await context.Set<PrincipalRoleRecord>().AsNoTracking()
+            .AnyAsync(r => r.UserId == user.Id && r.Role == PrincipalRoles.Admin && r.IsActive, token).ConfigureAwait(false);
+        return isAdmin ? new AdminCredential(user.Id, user.PasswordHash) : null;
+    }
+
+    /// <summary>
+    /// Private operator creation of a further ADMIN. Same head-row-first locking as the initial provisioning, then the
+    /// authorizer is re-checked inside the transaction (it may have been suspended meanwhile). Never promotes an existing account.
+    /// </summary>
+    public Task<AdminResult<Guid>> ProvisionAdditionalAdminAsync(Guid authorizerId, string email, string normalizedEmail, string passwordHash, CancellationToken token)
+    {
+        email = (email ?? "").Trim();
+        if (authorizerId == Guid.Empty || email.Length > UserRecord.EmailMaxLength || !EmailPattern().IsMatch(email) || string.IsNullOrEmpty(passwordHash)
+            || !string.Equals(normalizedEmail, email.ToUpperInvariant(), StringComparison.Ordinal))
+            return Task.FromResult(Fail<Guid>(AdminStatus.ValidationFailed, "PROVISIONING_INPUT_INVALID"));
+        return WriteAsync(async inner =>
+        {
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT last_sequence FROM admin_audit_chain_head WHERE id = 1 FOR UPDATE", inner).ConfigureAwait(false);
+            if (!await IsActiveAdminAsync(authorizerId, inner).ConfigureAwait(false))
+                return Fail<Guid>(AdminStatus.Conflict, "AUTHORIZER_NOT_ACTIVE_ADMIN");
+            if (await context.Set<UserRecord>().AnyAsync(u => u.NormalizedEmail == normalizedEmail, inner).ConfigureAwait(false))
+                return Fail<Guid>(AdminStatus.Conflict, "EMAIL_ALREADY_REGISTERED");
+            var now = Now();
+            var id = Guid.NewGuid();
+            context.Add(new UserRecord
+            {
+                Id = id, Email = email, NormalizedEmail = normalizedEmail, PasswordHash = passwordHash,
+                IsActive = true, TokenVersion = 1, CreatedAtUtc = now, // EmailVerifiedAtUtc stays null: verification is not bypassed
+            });
+            await context.SaveChangesAsync(inner).ConfigureAwait(false);
+            context.Add(new PrincipalRoleRecord { Id = Guid.NewGuid(), UserId = id, Role = PrincipalRoles.Admin, IsActive = true, GrantedBy = authorizerId, GrantedAtUtc = now });
+            await context.SaveChangesAsync(inner).ConfigureAwait(false);
+            await AdminAudit.AppendAsync(context, authorizerId, "ADMIN_PROVISIONED_ADDITIONAL", "USER", id.ToString("D"), "operator provisioning",
+                new { method = "operator-cli", authorizedBy = authorizerId.ToString("D") }, now, inner).ConfigureAwait(false);
+            return AdminResult<Guid>.Ok(id);
+        }, token);
+    }
 }

@@ -1518,6 +1518,8 @@ ProductionAdapterContractScenarios.Register(Run);
 AuthorizationContractScenarios.Register(Run);
 CommandFingerprintContractScenarios.Register(Run);
 F02SecurityContractScenarios.Register(Run);
+BuildMind.Application.ContractTests.Integration.M6GenerationContractScenarios.Register(Run);
+BuildMind.Application.ContractTests.Integration.M6GenerationContractScenarios.RegisterSemantics(Run);
 MutationFingerprintContractScenarios.Register(Run);
 AtomicPlanMutationContractScenarios.Register(Run);
 AtomicPlanMutationConsumerContractScenarios.Register(Run);

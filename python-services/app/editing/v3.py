@@ -485,9 +485,14 @@ def edit(req: EditRequestV3) -> dict:
         return _result("REJECTED", base, [{"code": "BASE_GEOMETRY_INVALID", "detail": "Integrity hash mismatch."}])
     if base["integrityHash"] != req.baseIntegrityHash:
         return _result("REJECTED", base, [{"code": "STALE_REVISION", "detail": "The plan changed since this edit was prepared."}])
-    g01 = copy.deepcopy(to_v01(base))
-    furniture = [dict(it, _level=f["level"]) for f in base["floors"] for it in f["furniture"]]
-    stair_prefs = {st["lowerSpaceId"]: st["type"] for st in base.get("stairs", [])}
+    from app.geometry.planning_frame import level_document, plan_angle
+
+    # A plan that stands at an angle is edited square-on; the result goes back to the land's coordinates.
+    angle = plan_angle(base["floors"])
+    square = level_document(base, angle) if angle else base
+    g01 = copy.deepcopy(to_v01(square))
+    furniture = [dict(it, _level=f["level"]) for f in square["floors"] for it in f["furniture"]]
+    stair_prefs = {st["lowerSpaceId"]: st["type"] for st in square.get("stairs", [])}
     moved = False
     changes = []
     try:
@@ -506,7 +511,7 @@ def edit(req: EditRequestV3) -> dict:
     geometry_ops = any(op.op in ("MOVE_WALL", "RESIZE_ROOM", "SET_ROOM_DIMENSION", "SWAP_ROOMS") for op in req.operations)
     override = None if geometry_ops and not moved else [{k: v for k, v in it.items() if k != "_level"} for it in furniture]
     try:
-        new = rederive(base, g01, override, stair_prefs)
+        new = rederive(square, g01, override, stair_prefs)
     except Exception:  # geometry that cannot even be derived is rejected, never returned
         return _result("REJECTED", base, [{"code": "GEOMETRY_NOT_DERIVABLE", "detail": "The edited plan is not a valid plan."}])
     for op in req.operations:
@@ -518,7 +523,20 @@ def edit(req: EditRequestV3) -> dict:
     rejections, warnings = validate(new, to_v01(new), moved, req.requirements, req.slotOfSpace, req.regulation)
     if rejections:
         return _result("REJECTED", base, rejections, warnings, changes)
+    if angle:
+        new = _back_to_land(base, new, angle)
     return _result("ACCEPTED", base, [], warnings, changes, new)
+
+
+def _back_to_land(base: dict, square: dict, angle: float) -> dict:
+    from app.geometry.contract_v3 import integrity_hash
+    from app.geometry.planning_frame import STORED_PLACES, turn_points
+
+    new = turn_points(square, angle, STORED_PLACES)
+    new |= {k: base[k] for k in ("site", "envelope", "siteElements") if k in base}
+    new["parentIntegrityHash"] = base["integrityHash"]
+    new["integrityHash"] = integrity_hash(new)
+    return new
 
 
 def _result(status, base, rejections, warnings=(), changes=(), new=None) -> dict:

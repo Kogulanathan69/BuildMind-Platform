@@ -291,10 +291,11 @@ def test_scenario_f_topology_change_is_recognised():
     assert a.signature != b.signature
 
 
-def test_insufficient_diversity_is_reported_not_padded():
+def test_fewer_than_three_concepts_are_returned_without_padding():
     tiny = [_slot("bedroom", 3, 3), _slot("bathroom", 2, 2)]
     result = generate_concepts(slots=tiny, buildable=BUILDABLE_20x30, id_factory=_ids)
-    assert len(result.concepts) < 3 and result.failure == "INSUFFICIENT_DIVERSITY"
+    assert 1 <= len(result.concepts) < 3 and result.failure is None
+    assert len({c.signature for c in result.concepts}) == len(result.concepts)
 
 
 # ------------------------------------------------------------------ engine units

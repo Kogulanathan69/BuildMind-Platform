@@ -132,6 +132,7 @@ def validate_exact_plan(request: ExactPlanValidationRequest) -> dict:
             land=request.land,
             setbackDistancesM=request.setbackDistancesM,
             expectedRoomCounts=request.expectedRoomCounts,
+            applicableConstraints=request.applicableConstraints,
             geometry=geometry,
         )
 

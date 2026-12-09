@@ -33,7 +33,8 @@ internal sealed class PrivateReportArtifactStore(IConfiguration configuration)
         var path = configuration[DirectoryKey];
         var root = string.IsNullOrWhiteSpace(path) ? null : new DirectoryInfo(path);
         if (root is null || !Path.IsPathFullyQualified(path!) || !root.Exists || (root.Attributes & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidOperationException($"{DirectoryKey} must name an existing private directory.");
+            throw new BuildMind.Application.Abstractions.Errors.DependencyFailureException(
+                "private-storage", BuildMind.Application.Abstractions.Errors.DependencyFailureKind.Unavailable);
         return root.FullName;
     }
 

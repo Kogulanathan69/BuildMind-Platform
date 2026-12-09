@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from app.architecture.normalize import has_shared_walls, normalize_geometry
+from app.geometry.planning_frame import STORED_PLACES, plan_angle, turn_points
 from app.plan_editor.operations.engine import EditOperationError, apply_command
 
 _NORMALIZE_MESSAGES = {
@@ -42,6 +43,19 @@ def parse_request(raw: bytes) -> EditPreviewRequest:
 
 
 def preview(request: EditPreviewRequest) -> dict:
+    """Preview one edit command. A plan that stands at an angle is edited square-on and turned back."""
+    source = request.sourceGeometry.model_dump(mode="json")
+    angle = plan_angle(source["floors"])
+    if not angle:
+        return _preview_square(request)
+    square = PlanGeometry.model_validate(turn_points(source, -angle))
+    result = _preview_square(request.model_copy(update={"sourceGeometry": square}))
+    if result.get("candidateGeometry"):
+        result["candidateGeometry"] = turn_points(result["candidateGeometry"], angle, STORED_PLACES)
+    return result
+
+
+def _preview_square(request: EditPreviewRequest) -> dict:
     command = request.command
     try:
         candidate, changed = apply_command(request.sourceGeometry, command)

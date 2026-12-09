@@ -1,3 +1,4 @@
+using BuildMind.API.Endpoints.Planning;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using BuildMind.API.Errors;
@@ -32,9 +33,9 @@ public sealed class PlanEditorEndpointModule : IApiEndpointModule
 
         var plans = MapRevisionHistoryEndpoints(apiV1);
         plans.MapPost("/candidates", CreateCandidateAsync)
-            .WithName("CreatePlanEditCandidate").Accepts<PlanEditRequestDto>("application/json").Produces(201);
+            .WithName("CreatePlanEditCandidate").Accepts<PlanEditRequestDto>("application/json").Produces(201).RequireCurrentPlan();
         plans.MapPost("/candidates/{candidateId}/apply", ApplyCandidateAsync)
-            .WithName("ApplyPlanEditCandidate").Accepts<ApplyCandidateHttpRequest>("application/json").Produces(200);
+            .WithName("ApplyPlanEditCandidate").Accepts<ApplyCandidateHttpRequest>("application/json").Produces(200).RequireCurrentPlan();
         plans.MapPost("/candidates/{candidateId}/reject", RejectCandidateAsync)
             .WithName("RejectPlanEditCandidate");
     }
@@ -160,13 +161,13 @@ public sealed class PlanEditorEndpointModule : IApiEndpointModule
                 context.TraceIdentifier),
             cancellationToken).ConfigureAwait(false);
 
-        return MapCandidateCreation(
+        return Explain(context, result, MapCandidateCreation(
             result,
             actor,
             project,
             plan,
             request.BaseRevisionId,
-            request.Command.CommandId);
+            request.Command.CommandId));
     }
 
     private static async Task<IResult> ApplyCandidateAsync(
@@ -802,6 +803,22 @@ public sealed class PlanEditorEndpointModule : IApiEndpointModule
 
     private static IResult InvalidRequest(string field, string message) =>
         ApiProblems.ValidationFailed(new Dictionary<string, string[]> { [field] = [message] });
+
+    /// <summary>Adds the validator's own findings to a refused preview, so the customer can be told why.</summary>
+    private static IResult Explain(HttpContext context, CandidatePreviewResult result, IResult mapped)
+    {
+        if (result.Status != CandidatePreviewResultStatus.ValidationRejected
+            || context.RequestServices.GetService<BuildMind.Application.Features.Planning.IEditRejectionReasons>() is not { Blocking.Count: > 0 } found)
+            return mapped;
+        var diagnostic = PlanEditorFailureMapper.FromCandidatePreview(result.Status);
+        return Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity,
+            type: ProblemDetailsDefaults.GetTypeForCode(diagnostic.Code), detail: diagnostic.SafeMessage,
+            extensions: new Dictionary<string, object?>
+            {
+                [ProblemDetailsDefaults.CodeExtension] = diagnostic.Code,
+                ["reasons"] = found.Blocking.Select(d => new { code = d.Code, message = d.Message }).ToArray(),
+            });
+    }
 
     private static IResult InvalidDependency() => Problem(
         StatusCodes.Status500InternalServerError,

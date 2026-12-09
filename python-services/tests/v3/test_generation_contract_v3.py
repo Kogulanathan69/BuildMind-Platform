@@ -120,7 +120,7 @@ def test_internal_failure_is_reported_as_the_contract_not_as_a_crash(monkeypatch
 
 
 def test_a_failing_engine_run_reports_the_strategies_it_actually_tried():
-    doc = go(programme=TWO_STOREY, floors=2, parcel=[(0, 0), (11, 0), (11, 14), (0, 14)])
+    doc = go(programme=TWO_STOREY, floors=2, parcel=[(0, 0), (8, 0), (8, 9), (0, 9)])
     block = check(doc)
     assert block["status"] != "SUCCESS"
     assert set(block["rejectedStrategies"]) or block["reasonCategory"] in {"LAND_INSUFFICIENT", "EVIDENCE_MISSING"}

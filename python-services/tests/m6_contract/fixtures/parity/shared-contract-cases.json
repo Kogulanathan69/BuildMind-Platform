@@ -1217,10 +1217,10 @@
       "csharp": "semantic-gap",
       "change": {
         "path": [
-          "alternatives",
-          2
+          "alternatives"
         ],
-        "op": "remove"
+        "op": "set",
+        "value": []
       }
     },
     {

@@ -224,3 +224,22 @@ def test_v2_preserves_valid_unicode_geometry(ensure_ascii):
     assert result["geometryValid"] is True
     assert result["geometryHash"] == body["geometryHash"]
     assert result["validatorVersion"] == "captain-plan-validation/2"
+
+
+def test_v2_enforces_the_applicable_constraints_it_is_given():
+    body = request_body()
+    body["applicableConstraints"] = {"jurisdictionId": "SYNTH-AUTHORITY-1", "maxPlotCoveragePercent": 0.5}
+    response = post(client(), ROUTE, body)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["geometryValid"] is False
+    assert "PLOT_COVERAGE_EXCEEDED" in [d["code"] for d in result["diagnostics"]]
+
+
+def test_v2_blocks_a_plan_whose_envelope_is_unresolved():
+    body = request_body()
+    body["applicableConstraints"] = {"jurisdictionId": "SYNTH-AUTHORITY-1",
+                                     "unresolvedCategories": ["ENVELOPE_NOT_ESTABLISHED"]}
+    result = post(client(), ROUTE, body).json()
+    assert result["geometryValid"] is False
+    assert "REGULATION_REVIEW_REQUIRED" in [d["code"] for d in result["diagnostics"]]

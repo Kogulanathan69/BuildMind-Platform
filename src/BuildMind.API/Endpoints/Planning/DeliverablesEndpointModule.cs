@@ -48,6 +48,8 @@ public sealed class DeliverablesEndpointModule : IApiEndpointModule
             || r.ConfirmationId is not { } confirmation || confirmation == Guid.Empty || string.IsNullOrWhiteSpace(r.GeometryHash)
             || r.ReportId == Guid.Empty)
             return Invalid("request");
+        // A new report presents the plan as the current design, so an outdated one is refused (existing reports stay).
+        if (await CurrentPlanGuard.RefusalAsync(context, project, plan, token) is { } outdated) return outdated;
         var reportId = r.ReportId ?? Guid.NewGuid(); // client-supplied report id makes the request idempotent
         var outcome = await reports.GenerateAsync(actor, new ReportGenerationRequest(project, reportId, plan, revision, confirmation, r.GeometryHash), token);
         if (outcome is ReportGenerationOutcome.Published or ReportGenerationOutcome.Existing)

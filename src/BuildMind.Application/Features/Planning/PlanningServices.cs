@@ -1063,7 +1063,8 @@ public sealed record CreateManualPlanCommand(PlanGeometryDto? Geometry, string? 
 public sealed class PlanSaveService(
     PlanningAccess access, IGenerationJobStore jobs, ILandRevisionStore lands, IRequirementRevisionRepository requirements,
     IGenerationPolicyProvider policies, IPlanningComputeClient compute, IPlanCreationStore plans, TimeProvider time,
-    IApplicableRegulatoryConstraintResolver? constraintResolver = null)
+    IApplicableRegulatoryConstraintResolver? constraintResolver = null, PlanCurrencyService? currency = null,
+    BuildMind.Application.Features.PlanEditor.Versioning.IPlanRevisionStore? saved = null)
 {
     public async Task<PlanningResult<PlanRevisionSnapshot>> SaveCandidateAsync(
         Guid projectId, Guid jobId, Guid candidateId, SaveCandidateCommand command, CancellationToken token)
@@ -1098,13 +1099,26 @@ public sealed class PlanSaveService(
         if (land?.Id != job.LandRevisionId || requirement?.Id != job.RequirementsRevisionId)
             return new(PlanningStatus.StaleInputs, Code: "STALE_INPUT_REVISIONS");
 
+        // Roles, site context, rules and the envelope can change without a new revision id.
+        try
+        {
+            if (currency is not null && await currency.ForJobAsync(projectId, jobId, token).ConfigureAwait(false) is { Current: false })
+                return new(PlanningStatus.StaleInputs, Code: PlanCurrency.StaleCode);
+        }
+        catch (DependencyFailureException failure) { return LandService.DependencyFailure<PlanRevisionSnapshot>(failure); }
+
+        // A layout already saved is reopened as it stands (its latest revision); nothing new is written.
+        if (saved is not null
+            && await saved.GetCurrentAsync(projectId, candidate.Geometry.PlanId, token).ConfigureAwait(false) is { } existing)
+            return PlanningResult<PlanRevisionSnapshot>.Ok(existing);
+
         var policy = policies.Get();
         var synthetic = job.EvidenceMode == PlanningSchemas.EvidenceModeSynthetic;
         if (synthetic && policy?.SyntheticSetbackM is null)
             return new(PlanningStatus.PolicyUnavailable, Code: "GENERATION_POLICY_UNAVAILABLE");
         var resolved = constraintResolver is null
             ? null
-            : await constraintResolver.ResolveAsync(projectId, land, policy, token).ConfigureAwait(false);
+            : await constraintResolver.ResolveAsync(projectId, land, policy, token, requirement.Content.FloorCount).ConfigureAwait(false);
         var check = await ValidateAsync(compute, land, requirement, candidate.Geometry,
             candidate.GeometryJson, candidate.GeometryHash,
             synthetic ? policy!.SyntheticSetbackM : null, token, policy, resolved).ConfigureAwait(false);
@@ -1169,7 +1183,7 @@ public sealed class PlanSaveService(
         var synthetic = policy is { EvidenceMode: PlanningSchemas.EvidenceModeSynthetic, SyntheticSetbackM: not null };
         var resolved = constraintResolver is null
             ? null
-            : await constraintResolver.ResolveAsync(projectId, land, policy, token).ConfigureAwait(false);
+            : await constraintResolver.ResolveAsync(projectId, land, policy, token, requirement.Content.FloorCount).ConfigureAwait(false);
         var check = await ValidateAsync(compute, land, requirement, normalized, geometryJson, geometryHash,
             synthetic ? policy!.SyntheticSetbackM : null, token, policy, resolved).ConfigureAwait(false);
         if (check.Status != PlanningStatus.Success) return new(check.Status, Code: check.Code);
@@ -1220,8 +1234,10 @@ public sealed class PlanSaveService(
         try
         {
             var counts = ResolveExpectedRoomCounts(requirement, policy);
-            var setbacks = resolved?.MappedEdgeSetbacksM
-                ?? (setbackM is { } distance ? Enumerable.Repeat(distance, land.EdgeCount).ToArray() : null);
+            // A configured resolver is authoritative: the flat sample setback is only used when there is none.
+            var setbacks = resolved is null
+                ? (setbackM is { } distance ? Enumerable.Repeat(distance, land.EdgeCount).ToArray() : null)
+                : resolved.MappedEdgeSetbacksM;
             return PlanningResult<PlanCheckResult>.Ok(await compute.ValidatePlanAsync(
                 new PlanCheckRequest(land.ProjectId, land.Id, land.Land, setbacks, counts, geometry, geometryJson, geometryHash,
                     resolved?.Constraints), token).ConfigureAwait(false));

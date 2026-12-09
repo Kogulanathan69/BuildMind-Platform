@@ -116,7 +116,7 @@ public sealed record GenerationJobTransitionResult(
 /// as each insert, CAS update, or owner-scoped read. The M1 read alone is not a lock.
 /// For a SUCCEEDED transition, M4 must additionally atomically revalidate current
 /// land/requirements heads, reviewed evidence and candidate freshness, and insert
-/// all three alternatives or NONE; a preflight M6 recheck is not sufficient.
+/// every returned alternative or NONE; a preflight M6 recheck is not sufficient.
 /// The interface is intentionally not registered until M4 supplies these guarantees.
 /// </summary>
 public interface IGenerationJobRepository

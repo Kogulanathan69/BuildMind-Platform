@@ -84,6 +84,14 @@ case "$EMAIL_MODE" in
         ;;
 esac
 
+# AI provider: the real OpenAI-compatible provider is the intended runtime whenever an API key file has been provisioned
+# (BM_AI_PROVIDER overrides). Without a key the deterministic, clearly-labelled local fallback is used.
+ai_provider="${BM_AI_PROVIDER:-}"
+if [[ -z "$ai_provider" ]]; then
+    if [[ -s "$SECRETS/openai_api_key" ]]; then ai_provider="openai-compatible"; else ai_provider="rule-based-local"; fi
+fi
+case "$ai_provider" in openai-compatible|rule-based-local) ;; *) echo "UNSUPPORTED_AI_PROVIDER" >&2; exit 1 ;; esac
+
 cat > "$SECRETS/api.env" <<EOF
 ASPNETCORE_ENVIRONMENT=Development
 ASPNETCORE_URLS=http://0.0.0.0:8080
@@ -117,7 +125,7 @@ CaptainIntegration__ReportStorageDirectory=/var/lib/buildmind/reports
 CaptainIntegration__SharingPolicyVersion=captain-sharing-policy-dev-1
 CaptainIntegration__SurveyWorker__PollSeconds=2
 CaptainIntegration__SurveyWorker__LeaseSeconds=120
-CaptainIntegration__AiEdit__Provider=rule-based-local
+CaptainIntegration__AiEdit__Provider=${ai_provider}
 CaptainIntegration__AiEdit__BaseUrl=https://api.openai.com
 CaptainIntegration__AiEdit__Model=gpt-4.1-mini
 CaptainIntegration__AiEdit__ApiKeyFile=/run/bm/secrets/openai_api_key

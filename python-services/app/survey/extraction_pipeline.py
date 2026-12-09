@@ -77,9 +77,10 @@ def _with_drawing(result: SurveyExtraction, pdf_bytes: bytes, layouts: tuple[Pag
     if not layouts:
         return result
     stated = next((f.value for f in result.fields if f.key == "scale"), None)
+    extent = _extent_m2(result)
     chosen = None
     for layout in layouts[:DRAWING_PAGES]:
-        found = drawing.analyse_drawing(pdf_bytes, layout.page_number, stated, layout)
+        found = drawing.analyse_drawing(pdf_bytes, layout.page_number, stated, layout, extent)
         chosen = chosen or found
         if found["dimensions"] or found["outline"]["status"] == "DRAFT_CLOSED":
             chosen = found
@@ -88,6 +89,20 @@ def _with_drawing(result: SurveyExtraction, pdf_bytes: bytes, layouts: tuple[Pag
     if chosen["north"]["status"] == "CANDIDATE" and "north" in missing:
         missing.remove("north")
     return result.model_copy(update={"drawing": chosen, "not_detected": missing})
+
+
+def _extent_m2(result: SurveyExtraction) -> float | None:
+    """The area the document reports, used only to cross-check which drawn shape is the parcel."""
+    for key, factor in (("area_m2", 1.0), ("area_hectares", 10_000.0), ("area_perches", 25.29285264)):
+        values = {f.value for f in result.fields if f.key == key}
+        if len(values) == 1:
+            try:
+                metres = float(values.pop()) * factor
+            except ValueError:
+                continue
+            if metres > 0:
+                return metres
+    return None
 
 
 def _failed(file_id: UUID, extraction_id: UUID, message: str) -> SurveyExtraction:

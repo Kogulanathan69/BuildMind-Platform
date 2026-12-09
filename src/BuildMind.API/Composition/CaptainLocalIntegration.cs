@@ -82,6 +82,7 @@ public static class CaptainLocalIntegration
         services.AddScoped<LandService>();
         services.AddScoped<GenerationService>();
         services.AddScoped<PlanSaveService>();
+        services.AddScoped<PlanCurrencyService>();
         services.AddHostedService<GenerationJobHostedService>();
         // V3 plans, edits, refinement and server-side artifacts (WP09-WP13); STATUS: IMPLEMENTED_UNVERIFIED.
         services.AddSingleton<IApiEndpointModule, BuildMind.API.Endpoints.V3.PlanV3EndpointModule>();
@@ -134,6 +135,7 @@ public static class CaptainLocalIntegration
             new MicrosecondTimeProvider(provider.GetRequiredService<TimeProvider>())));
         services.AddSingleton<IApiEndpointModule, PlanEditorEndpointModule>();
         services.AddSingleton<IApiEndpointModule, PlanLifecycleEndpointModule>();
+        services.AddSingleton<IApiEndpointModule, BuildMind.API.Endpoints.Planning.PlanCurrencyEndpointModule>();
 
         // Phase 6: existing M5 report generation/read and architect workflow candidates over Captain boundaries.
         services.AddScoped(provider => new BuildMind.Application.Features.Reports.Services.ReportGenerationCandidate(
@@ -204,6 +206,11 @@ public static class CaptainLocalIntegration
 
         // Admin and delegated staff (proposed Captain-local role model; privileges read fresh per request).
         services.AddScoped<StaffInvitationService>();
+        // Private operator provisioning of the first ADMIN (CLI only; no HTTP endpoint).
+        services.AddScoped<IAdminProvisioningStore>(sp => (IAdminProvisioningStore)sp.GetRequiredService<IAdministrationStore>());
+        services.AddScoped<AdminProvisioningService>();
+        services.AddScoped<IAdditionalAdminProvisioningStore>(sp => (IAdditionalAdminProvisioningStore)sp.GetRequiredService<IAdministrationStore>());
+        services.AddScoped<AdditionalAdminProvisioningService>();
         services.AddScoped<AccountSecurityService>();
         services.AddSingleton<IApiEndpointModule, BuildMind.API.Endpoints.Administration.AccountSecurityEndpointModule>();
         services.AddSingleton<IApiEndpointModule, BuildMind.API.Endpoints.Administration.AdministrationEndpointModule>();

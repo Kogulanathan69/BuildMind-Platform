@@ -108,7 +108,12 @@ def _column_at(columns: list[Column], word: Word) -> Column:
     last = max(columns, key=lambda c: c.centre)
     if last.kind == "remarks" and len(columns) > 1:
         figures = max((c for c in columns if c is not last), key=lambda c: c.centre)
-        if word.x0 > max(w.x1 for w in figures.words) + 2 * word.height:
+        # Wording that begins beyond the last heading is a remark even when it starts close to the last figure;
+        # a figure or lot code there may only be set wide of its heading, so it needs a clear gap.
+        edge = max(w.x1 for w in figures.words)
+        text = word.text.strip("|")
+        wording = number_of(text) is None and not LOT_TOKEN.match(text)
+        if word.x0 > edge + (0 if wording else 2 * word.height):
             return last
     return min(columns, key=lambda c: abs(c.centre - word.cx))
 

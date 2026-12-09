@@ -4,6 +4,11 @@ Bays are laid perpendicular to the confirmed road frontage, starting at the boun
 must lie inside the parcel and clear of the building's outer face. The pedestrian path runs from the entrance
 door to the frontage. Dimensions are DESIGN DEFAULTS for a concept (not legal values); a reviewed parking rule
 is checked separately by the regulation validator. Nothing is placed when there is no confirmed frontage.
+
+A gate written on the survey against a boundary side is EVIDENCE, not legal access: when that side is also a confirmed
+road side, the path and bays are taken to it in preference to the other road sides. The survey gives the side, not an
+exact position, so the path still meets the side where the entrance reaches it. A gate on a side that is not a confirmed
+road side changes nothing and is reported.
 """
 
 from __future__ import annotations
@@ -36,34 +41,93 @@ def _rect(origin, u, n, along, depth):
             (ox + u[0] * along + n[0] * depth, oy + u[1] * along + n[1] * depth), (ox + n[0] * depth, oy + n[1] * depth)]
 
 
+def _routes(edge, building: Polygon, entrance):
+    """Walks from the entrance to one road side: straight out, or out from the door and round either end of the house."""
+    (ax, ay), (bx, by) = edge
+    length = hypot(bx - ax, by - ay)
+    ux, uy = (bx - ax) / length, (by - ay) / length
+
+    def local(x, y):  # (distance along the road side, distance from it)
+        return (x - ax) * ux + (y - ay) * uy, (y - ay) * ux - (x - ax) * uy
+
+    sign = 1.0 if local(*building.centroid.coords[0])[1] >= 0 else -1.0
+
+    def world(s, d):
+        return ax + ux * s - uy * d * sign, ay + uy * s + ux * d * sign
+
+    def frame(point):
+        s, d = local(*point)
+        return s, d * sign
+
+    es, ed = frame(entrance)
+    corners = [frame(c) for c in building.exterior.coords]
+    low, high = min(c[0] for c in corners), max(c[0] for c in corners)
+    yield LineString([entrance, world(es, 0.0)])
+    # The first leg goes out from the door, away from the face it is in, far enough for the whole path width.
+    face = building.exterior.interpolate(building.exterior.project(Point(entrance)))
+    gap = hypot(entrance[0] - face.x, entrance[1] - face.y)
+    if gap <= 0:
+        return
+    reach = PATH_WIDTH_M / 2
+    out = (entrance[0] + (entrance[0] - face.x) / gap * reach, entrance[1] + (entrance[1] - face.y) / gap * reach)
+    os_, od = frame(out)
+    yield LineString([entrance, out, world(os_, 0.0)])
+    for lane in (low - PATH_WIDTH_M / 2 - CLEAR_M / 2, high + PATH_WIDTH_M / 2 + CLEAR_M / 2):
+        yield LineString([entrance, out, world(lane, od), world(lane, 0.0)])
+
+
 def plan_site_access(parcel: list[tuple[float, float]], roles: tuple[str, ...], building: Polygon,
-                     entrance: tuple[float, float] | None, spaces: int) -> SiteLayout:
+                     entrance: tuple[float, float] | None, spaces: int,
+                     gate_edges: tuple[int, ...] = ()) -> SiteLayout:
     out = SiteLayout()
     land = Polygon(parcel)
     fronts = [i for i, r in enumerate(roles) if r == "FRONT"]
     if not fronts:
         out.diagnostics.append("SITE_ACCESS_FRONTAGE_NOT_ESTABLISHED")
         return out
-    i = max(fronts, key=lambda k: hypot(parcel[(k + 1) % len(parcel)][0] - parcel[k][0], parcel[(k + 1) % len(parcel)][1] - parcel[k][1]))
-    a, b = parcel[i], parcel[(i + 1) % len(parcel)]
+    keepout = building.buffer(CLEAR_M, join_style="mitre")
+    occupied = keepout
+
+    # Pedestrian path first (entrance to frontage), so bays never block it. Of all the confirmed road sides, the one
+    # reached by the shortest walk that does not cross the house is used; the longest side is the fallback.
+    def edge(k):
+        return parcel[k], parcel[(k + 1) % len(parcel)]
+
+    gated = [k for k in fronts if k in set(gate_edges)]
+    if gate_edges and not gated:
+        out.diagnostics.append("SITE_GATE_NOT_ON_CONFIRMED_FRONTAGE")
+    i = max(gated or fronts, key=lambda k: LineString(edge(k)).length)
+    if entrance is not None:
+        routes = []
+        for k in gated or fronts:  # a gated road side is reached first; the others only if it cannot be
+            for line in _routes(edge(k), building, entrance):
+                path = line.buffer(PATH_WIDTH_M / 2, cap_style="flat", join_style="mitre")
+                if land.buffer(1e-6).covers(path) and path.intersection(building).area < 1e-3:
+                    routes.append((round(line.length, 6), -LineString(edge(k)).length, k, len(routes), path))
+        if not routes and gated:
+            for k in fronts:
+                if k in gated:
+                    continue
+                for line in _routes(edge(k), building, entrance):
+                    path = line.buffer(PATH_WIDTH_M / 2, cap_style="flat", join_style="mitre")
+                    if land.buffer(1e-6).covers(path) and path.intersection(building).area < 1e-3:
+                        routes.append((round(line.length, 6), -LineString(edge(k)).length, k, len(routes), path))
+        if routes:
+            *_, i, _n, path = min(routes)
+            out.path = [(round(x, 4), round(y, 4)) for x, y in list(path.exterior.coords)[:-1]]
+            occupied = occupied.union(path)
+        else:
+            out.diagnostics.append("PEDESTRIAN_PATH_NOT_ACCOMMODATED")
+
+    if i in gated:
+        out.diagnostics.append("SITE_ACCESS_SURVEY_GATE_USED")
+    a, b = edge(i)
     length = hypot(b[0] - a[0], b[1] - a[1])
     u = ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
     n = (-u[1], u[0])
     mid = ((a[0] + b[0]) / 2 + n[0] * 0.01, (a[1] + b[1]) / 2 + n[1] * 0.01)
     if not land.contains(Point(mid)):
         n = (-n[0], -n[1])
-    keepout = building.buffer(CLEAR_M, join_style="mitre")
-    occupied = keepout
-
-    # Pedestrian path first (entrance to frontage), so bays never block it.
-    if entrance is not None:
-        foot = LineString([a, b]).interpolate(LineString([a, b]).project(Point(entrance)))
-        path = LineString([entrance, (foot.x, foot.y)]).buffer(PATH_WIDTH_M / 2, cap_style="flat")
-        if land.buffer(1e-6).covers(path):
-            out.path = [(round(x, 4), round(y, 4)) for x, y in list(path.exterior.coords)[:-1]]
-            occupied = occupied.union(path)
-        else:
-            out.diagnostics.append("PEDESTRIAN_PATH_NOT_ACCOMMODATED")
 
     t = 0.0
     centre = (length / 2) if entrance is None else LineString([a, b]).project(Point(entrance))

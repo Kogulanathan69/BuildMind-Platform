@@ -10,7 +10,9 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using BuildMind.Application;
 using BuildMind.Infrastructure;
 
-var builder = WebApplication.CreateBuilder(args);
+// Private operator verbs (e.g. provision-admin) reuse the composition root but never listen for requests.
+var operatorCommand = OperatorCommands.IsOperatorCommand(args);
+var builder = WebApplication.CreateBuilder(operatorCommand ? [] : args);
 
 // Composition root: the API project is the only place that wires layers together.
 builder.Services
@@ -54,6 +56,14 @@ builder.AddBuildMindDevelopmentSwagger(bearerAuthenticationEnabled: m1AuthEnable
 builder.Services.AddBuildMindRateLimiting(builder.Configuration);
 
 var app = builder.Build();
+
+if (operatorCommand)
+{
+    var exitCode = await OperatorCommands.RunAsync(app.Services, args, new SystemOperatorConsole(), CancellationToken.None);
+    // Explicit exit: the process exit status must reflect the outcome so operators and scripts can rely on it.
+    Environment.Exit(exitCode);
+    return exitCode;
+}
 
 // D04: safe response headers first, so they are also applied to error responses.
 app.UseMiddleware<SecurityHeadersMiddleware>();
@@ -106,6 +116,7 @@ app.MapHealthChecks(Readiness.Path, new HealthCheckOptions
 app.MapBuildMindApiV1();
 
 app.Run();
+return 0;
 
 /// <summary>Exposed so integration tests can host the API with WebApplicationFactory.</summary>
 public partial class Program

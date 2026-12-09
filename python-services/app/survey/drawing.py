@@ -29,6 +29,7 @@ from shapely.ops import polygonize, unary_union
 
 from app.survey import features, ocr, ocr_image
 from app.survey.layout import PageLayout, poppler_layouts
+from app.survey.tables import find_tables
 
 TOTAL_SECONDS = 20
 TOOL_TIMEOUT_SECONDS = 10
@@ -73,6 +74,13 @@ MIN_PIECE_PT = 5.0          # shorter strokes are lettering or dots, never sides
 RECON_SNAPS_PT = (2.0, 3.0, 4.0, 5.0, 6.0, 8.0)
 RECON_AGREEMENT = 0.97      # two neighbouring tolerances must give the same shape
 SPIKE_PT = 3.0              # slivers and spikes thinner than this are drawing noise, not parts of the lot
+EXTENT_TOLERANCE = 0.08     # a shape this close to the reported extent, at the stated scale, agrees with it
+MAX_CANDIDATES = 3
+EXTENT_WARNING = ("This shape was chosen because its size at the stated scale agrees with the area the document "
+                  "reports. That is a cross-check, not a survey measurement. Check every side.")
+MISMATCH_WARNING = ("The size of this shape at the stated scale does not agree with the area the document reports, "
+                    "so it may be a building or only part of the land. Check it carefully.")
+CHOOSE_REASON = "No shape could be confirmed as your land, so none was chosen. Pick one that is, or draw your own."
 _NUMBER = re.compile(r"\d{1,4}(?:[.,]\d{1,3})?")
 
 
@@ -103,7 +111,7 @@ class Linework:
 
 
 def analyse_drawing(pdf_bytes: bytes, page_number: int = 1, stated_scale: str | None = None,
-                    layout: PageLayout | None = None) -> dict:
+                    layout: PageLayout | None = None, extent_m2: float | None = None) -> dict:
     result = _empty(page_number)
     if shutil.which("pdftocairo") is None:
         result["notes"].append("Drawing analysis is not available on this server.")
@@ -123,7 +131,10 @@ def analyse_drawing(pdf_bytes: bytes, page_number: int = 1, stated_scale: str | 
             lines, used = _dimension_lines(linework)
             result["dimensions"] = _read_dimensions(linework, lines, layout, work, result["notes"])
             result["scale"] = _scale(result["dimensions"], linework, stated_scale)
-            result["outline"] = _outline(linework, lines, layout)
+            # Where the lettered values contradict the stated scale, sizes on this page cannot be compared.
+            comparable = result["scale"]["status"] != "INCONSISTENT"
+            result["outline"] = _outline(linework, lines, layout,
+                                         _extent_points(extent_m2, stated_scale) if comparable else None)
             result["north"] = _north(linework, used, layout)
             result["features"] = features.detect(layout, linework, result["outline"]) if layout else []
     except (ocr.OcrUnavailable, ocr.OcrFailed, OSError, ValueError, ElementTree.ParseError, TimeoutError):
@@ -481,7 +492,22 @@ def _scale(dimensions: list[dict], linework: Linework, stated: str | None) -> di
 
 def _no_outline(reason: str, open_segments: list | None = None) -> dict:
     return {"status": "UNAVAILABLE", "reference": "DOCUMENT_RELATIVE", "points": [], "edges": [],
-            "open_segments": open_segments or [], "reason": reason, "warnings": []}
+            "open_segments": open_segments or [], "reason": reason, "warnings": [], "candidates": []}
+
+
+def _closed_outline(ring: list, linework: Linework, warnings: list) -> dict:
+    return {"status": "DRAFT_CLOSED", "reference": "DOCUMENT_RELATIVE",
+            "points": [_normal(p, linework) for p in ring],
+            "edges": [{"from": i, "to": (i + 1) % len(ring), "dimension_index": None} for i in range(len(ring))],
+            "open_segments": [], "reason": None, "warnings": warnings, "candidates": []}
+
+
+def _extent_points(extent_m2: float | None, stated_scale: str | None) -> float | None:
+    """The reported extent as an area on the page, in square points, if the sheet is at its stated scale."""
+    found = re.fullmatch(r"\s*1\s*:\s*(\d{2,6})\s*", stated_scale or "")
+    if not extent_m2 or not found or int(found[1]) == 0:
+        return None
+    return extent_m2 / (PT_TO_MM / 1000 * int(found[1])) ** 2
 
 
 def _lot_label(layout: PageLayout | None) -> tuple[float, float] | None:
@@ -496,8 +522,47 @@ def _lot_label(layout: PageLayout | None) -> tuple[float, float] | None:
     return labels[0] if len(labels) == 1 else None
 
 
-def _outline(linework: Linework, dimension_lines, layout) -> dict:
+def _outline(linework: Linework, dimension_lines, layout, extent: float | None = None) -> dict:
+    """The shape around the lot label, cross-checked against the reported extent. The label is not always written
+    inside its lot (a neighbouring lot or a road is often the only one lettered), so closed shapes are also compared
+    by size, and offered for the customer to choose when the drawing does not settle it."""
     label = _lot_label(layout)
+    labelled = _outline_at_label(linework, dimension_lines, label)
+    closed = labelled["status"] == "DRAFT_CLOSED"
+
+    def agrees(area: float) -> bool:
+        return extent is not None and abs(area - extent) <= EXTENT_TOLERANCE * extent
+
+    def page_area(points: list) -> float:
+        return Polygon([(x * linework.width, y * linework.height) for x, y in points]).area
+
+    if closed and (extent is None or agrees(page_area(labelled["points"]))):
+        return labelled
+    shapes = _stable_shapes(linework, dimension_lines, layout)
+    matching = [s for s in shapes if agrees(s.area)]
+    if label is not None and len(matching) != 1:
+        around = [s for s in (matching or shapes) if s.contains(Point(label))]
+        if extent is None and len(around) == 1:
+            return _closed_outline(list(around[0].exterior.coords)[:-1], linework,
+                                   [OUTLINE_WARNING, RECONSTRUCTION_WARNING])
+        matching = around if matching and len(around) == 1 else matching
+    if len(matching) == 1:
+        return _closed_outline(list(matching[0].exterior.coords)[:-1], linework, [OUTLINE_WARNING, EXTENT_WARNING])
+    if closed:
+        labelled["warnings"].append(MISMATCH_WARNING)
+        return labelled
+    # Shapes drawn inside another shape are buildings or details, not a second choice for the land.
+    outer = [s for s in (matching or shapes)
+             if not any(o is not s and o.area > s.area and o.buffer(SPIKE_PT).contains(s) for o in shapes)]
+    if outer:
+        labelled["reason"] = CHOOSE_REASON
+        labelled["candidates"] = [
+            {"points": [_normal(p, linework) for p in list(s.exterior.coords)[:-1]], "matches_extent": agrees(s.area)}
+            for s in sorted(outer, key=lambda s: -s.area)[:MAX_CANDIDATES]]
+    return labelled
+
+
+def _outline_at_label(linework: Linework, dimension_lines, label) -> dict:
     if label is None:
         return _no_outline("No single lot label was found on the drawing, so no shape was chosen.")
     solid = [s for s in linework.segments if not s.dashed and s.length >= 15
@@ -519,18 +584,10 @@ def _outline(linework: Linework, dimension_lines, layout) -> dict:
     if faces:
         ring = list(min(faces, key=lambda f: f.area).simplify(1.0).exterior.coords)[:-1]
         if 3 <= len(ring) <= 40:
-            return {"status": "DRAFT_CLOSED", "reference": "DOCUMENT_RELATIVE",
-                    "points": [_normal(p, linework) for p in ring],
-                    "edges": [{"from": i, "to": (i + 1) % len(ring), "dimension_index": None}
-                              for i in range(len(ring))],
-                    "open_segments": [], "reason": None, "warnings": [OUTLINE_WARNING]}
+            return _closed_outline(ring, linework, [OUTLINE_WARNING])
     rebuilt = _reconstruct(linework, dimension_lines, centre)
     if rebuilt is not None:
-        ring = list(rebuilt.exterior.coords)[:-1]
-        return {"status": "DRAFT_CLOSED", "reference": "DOCUMENT_RELATIVE",
-                "points": [_normal(p, linework) for p in ring],
-                "edges": [{"from": i, "to": (i + 1) % len(ring), "dimension_index": None} for i in range(len(ring))],
-                "open_segments": [], "reason": None, "warnings": [OUTLINE_WARNING, RECONSTRUCTION_WARNING]}
+        return _closed_outline(list(rebuilt.exterior.coords)[:-1], linework, [OUTLINE_WARNING, RECONSTRUCTION_WARNING])
     near = sorted(drawn, key=lambda pair: LineString(pair).distance(centre))[:MAX_OPEN_SEGMENTS]
     return _no_outline("The lines around the lot label do not form a closed shape, even after pieces of the same straight line were joined across gaps of up to 12 points. Nothing else was joined up.",
                        [_normal(a, linework) + _normal(b, linework) for a, b in near])
@@ -655,6 +712,81 @@ def _reconstruct(linework: Linework, dimension_lines, centre: Point) -> Polygon 
             if union > 0 and shape.intersection(other).area / union >= RECON_AGREEMENT:
                 return shape
     return None
+
+
+def _joined(pairs: list[tuple], snap: float) -> list[LineString]:
+    """Lines with their ends snapped together, and with an end that stops just short of (or just past) the side of
+    another line joined to it. Corners are drawn that way where a dashed or double line meets a solid one."""
+    nodes: list[tuple[float, float]] = []
+
+    def snapped(point):
+        for node in nodes:
+            if abs(node[0] - point[0]) <= snap and abs(node[1] - point[1]) <= snap:
+                return node
+        nodes.append(point)
+        return point
+
+    drawn = [(a, b) for a, b in ((snapped(p), snapped(q)) for p, q in pairs) if a != b]
+    if not drawn:
+        return []
+    ends = np.array(nodes)
+    lines = []
+    for a, b in drawn:
+        start, step = np.array(a), np.array(b) - np.array(a)
+        along = (ends - start) @ step / (step @ step)
+        away = np.linalg.norm(ends - (start + np.outer(along, step)), axis=1)
+        near = np.nonzero((along > 0) & (along < 1) & (away <= snap))[0]
+        lines.append(LineString([a, *(nodes[i] for i in near[np.argsort(along[near])]), b]))
+    return lines
+
+
+def _table_bands(layout: PageLayout | None) -> list[tuple[float, float]]:
+    """Heights on the page taken by lot schedules: their cells are closed shapes but never land."""
+    bands = []
+    for table in (find_tables(layout) if layout else []):
+        top = min(w.y0 for c in table.columns for w in c.words)
+        bottom = max([r.line.cy for r in table.rows], default=top)
+        margin = 3 * max(w.height for c in table.columns for w in c.words)
+        bands.append((top - margin, bottom + margin))
+    return bands
+
+
+def _stable_shapes(linework: Linework, dimension_lines, layout) -> list[Polygon]:
+    """Outer rings the drawing's lines enclose, kept only when two neighbouring tolerances agree on them."""
+    usable = [s for s in linework.segments if not s.dashed
+              and not any(_on_line(s, line[0], line[2], line[3]) > 0.8 * max(s.length, 0.01) for line in dimension_lines)]
+    long_segments = sorted((s for s in usable if s.length >= 15), key=lambda s: -s.length)[:MAX_OUTLINE_SEGMENTS]
+    runs = _bridged_runs(long_segments, [s for s in usable if s.length < 15])
+    base = [(s.a, s.b) for s in usable if s.length >= MIN_PIECE_PT][:MAX_OUTLINE_SEGMENTS] + runs
+    page_area = linework.width * linework.height
+    bands = _table_bands(layout)
+
+    def rings(snap: float) -> list[Polygon]:
+        lines = _joined(base, snap)
+        found = []
+        for face in (polygonize(unary_union(lines)) if lines else []):
+            ring = Polygon(face.exterior)
+            ring = ring.buffer(-SPIKE_PT, join_style=2).buffer(SPIKE_PT, join_style=2)
+            if ring.geom_type != "Polygon" or ring.is_empty:
+                continue
+            ring = ring.simplify(3.5)
+            middle = ring.centroid.y
+            if (0.005 * page_area <= ring.area <= 0.5 * page_area and 3 <= len(ring.exterior.coords) - 1 <= 40
+                    and not any(low <= middle <= high for low, high in bands)):
+                found.append(ring)
+        return found
+
+    def same(a: Polygon, b: Polygon) -> bool:
+        union = a.union(b).area
+        return union > 0 and a.intersection(b).area / union >= RECON_AGREEMENT
+
+    levels = [rings(snap) for snap in RECON_SNAPS_PT]
+    stable: list[Polygon] = []
+    for level, following in zip(levels, levels[1:]):
+        for ring in level:
+            if any(same(ring, other) for other in following) and not any(same(ring, kept) for kept in stable):
+                stable.append(ring)
+    return stable
 
 
 def _north(linework: Linework, used: set, layout) -> dict:

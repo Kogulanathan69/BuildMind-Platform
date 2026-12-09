@@ -5,6 +5,8 @@ pieces that each sit in a line of their own. Nothing here is a real document.
 """
 from math import cos, radians, sin
 
+import pytest
+
 from app.survey import features
 from app.survey.drawing import Linework, Segment
 from app.survey.layout import Line, PageLayout, Word
@@ -221,3 +223,44 @@ def test_every_feature_keeps_its_source_page_text_position_and_evidence():
     assert f["page_number"] == 1 and f["text"] == "Lane" and len(f["region"]) == 4
     assert f["evidence"] and f["confidence"] in ("HIGH", "MEDIUM", "LOW") and f["classification"] == "NEEDS_REVIEW"
     assert f["id"] == "f1"
+
+
+# --------------------------------------------------------------------------- paths, widths and boundary marks
+
+def _beside(side_word, x, y):
+    return features.detect(layout([[word(side_word, x, y)]]), linework(), outline())
+
+
+@pytest.mark.parametrize("text", ["Path", "Footpath", "Path(6ft"])
+def test_a_path_beside_a_side_is_read_as_a_path_and_never_as_a_road(text):
+    found = _beside(text, 250, 225)  # just above the top side of the square lot
+    assert [f["kind"] for f in found] == ["PATH"]
+    assert found[0]["outline_edge"] == side_index(SQUARE, (180, 240), (360, 240))
+    assert "legal access" in found[0]["warnings"][0]
+
+
+def test_a_width_written_inside_the_label_is_kept_as_written():
+    path = _beside("Path(6ft", 250, 225)[0]
+    assert path["width"] == {"value": 6.0, "unit": "ft", "text": "6ft"}
+    assert path["text"] == "Path (6ft)"
+    road = _beside("Road(10m", 250, 225)[0]
+    assert road["kind"] == "ROAD" and road["width"]["unit"] == "m"
+
+
+def test_a_path_without_a_figure_has_no_width():
+    assert _beside("Path", 250, 225)[0]["width"] is None
+
+
+def test_a_path_lettered_inside_the_lot_is_not_beside_a_boundary():
+    assert _beside("Path", 250, 310) == []
+
+
+def test_a_path_far_from_every_side_is_attached_to_none():
+    found = _beside("Path", 250, 140)
+    assert [f["outline_edge"] for f in found] == [None]
+
+
+def test_boundary_stones_are_reported_as_marks():
+    found = features.detect(layout([[word("Boundary stone", 250, 228, 70)]]), linework(), outline())
+    assert [f["kind"] for f in found] == ["BOUNDARY_MARK"]
+

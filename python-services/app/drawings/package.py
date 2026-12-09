@@ -39,7 +39,12 @@ def build(doc: dict, *, project_name: str, date: str, kinds=("PDF_A3", "PDF_A1",
     project = L.Project(name=project_name, reference=doc["projectId"][:8].upper(), date=date, revision=doc["revision"],
                         geometry_hash=doc["integrityHash"], plan_id=doc["planId"],
                         synthetic_evidence=bool((doc.get("envelope") or {}).get("syntheticEvidence")))
-    packages = L.compose(doc, project, evidence)
+    from app.geometry.planning_frame import level_document, plan_angle
+
+    # Drawings are laid out square to the building; the north arrow turns instead.
+    angle = plan_angle(doc["floors"])
+    square = {**level_document(doc, angle), "integrityHash": doc["integrityHash"]} if angle else doc
+    packages = L.compose(square, project, evidence)
     stem = f"buildmind-{doc['planId'][:8]}-r{doc['revision']}"
     out: list[Artifact] = []
     if "PDF_A3" in kinds:

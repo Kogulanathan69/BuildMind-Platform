@@ -1,0 +1,22 @@
+# Exact versions of the verified local python-services image. Update deliberately, together with requirements.txt.
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+certifi==2026.11.20
+click==8.5.1
+fastapi==0.165.2
+fonttools==4.69.1
+h11==0.16.0
+idna==3.21
+numpy==2.5.5
+opentelemetry-api==1.46.1
+pydantic==2.14.4
+pydantic-core==2.50.5
+pypdf==7.1.1
+pyproj==3.8.0
+shapely==2.1.2
+starlette==1.10.0
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+uharfbuzz==0.57.0
+uvicorn==0.56.0

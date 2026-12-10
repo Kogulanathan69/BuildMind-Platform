@@ -21,6 +21,13 @@ restrict "$PKI/api-client.key" 1654
 restrict "$PKI/python-server.key" 10001
 restrict "$SECRETS/python_internal_token" 10001
 
+# Keys supplied by the developer. The non-root API (UID 1654) reads them through the bind mount.
+for external in openai_api_key gmail_app_password; do
+    if [[ -f "$SECRETS/$external" ]]; then
+        restrict "$SECRETS/$external" 1654
+    fi
+done
+
 restrict "$PKI/rag-server.key" "$HOST_UID"
 restrict "$PKI/mailpit.key" "$HOST_UID"
 

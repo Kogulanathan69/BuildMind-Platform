@@ -2,7 +2,7 @@
 # The approved corpus is NOT in the image: the staged corpus (tools: rag-service/tools/stage_approved_corpus.py) is
 # mounted read-only at /corpus and re-verified by the unchanged loaders at start-up. Versions are pinned by the
 # constraints file frozen from the verified local environment. Build context: repository root.
-FROM python:3.13-slim
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl \
  && rm -rf /var/lib/apt/lists/* \

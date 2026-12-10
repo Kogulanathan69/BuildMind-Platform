@@ -125,8 +125,14 @@ Then verify it at http://127.0.0.1:4310/auth/verify-code and sign in.
 docker exec -it bm-v3-int-api-1 dotnet BuildMind.API.dll provision-additional-admin
 ```
 
-Verify it the same way. Staff accounts are invited from the Admin pages and architect onboarding is
-Admin-controlled. Details: [ADMIN-PROVISIONING-RUNBOOK.md](docs/captain-development/ADMIN-PROVISIONING-RUNBOOK.md).
+Verify it the same way.
+
+**Staff:** invite them from the Admin pages. The invitation mail (in Mailpit) holds a code: the staff member sets a
+password at http://127.0.0.1:4310/auth/reset-password, then must **also verify the address** at
+http://127.0.0.1:4310/auth/verify-code before signing in works.
+
+**Architects:** register and verify as a normal user. An admin then grants the Architect role, creates the architect
+record, marks it verified and lists it. Details: [ADMIN-PROVISIONING-RUNBOOK.md](docs/captain-development/ADMIN-PROVISIONING-RUNBOOK.md).
 
 ## 9. Publish the synthetic rules (Ubuntu, once per database)
 
@@ -204,6 +210,7 @@ frontend command with `-Rebuild`. After a Windows restart, start both again.
 | App says it is not configured | Run the step 7 command again with `-Rebuild`. |
 | Cannot sign in after registering | Verify the address with the Mailpit code. Passwords are 8 to 15 characters. |
 | No layouts can be generated | Check step 9 and that the land, north direction and requirements are confirmed. |
+| `RATE_LIMITED` or error 429 | Too many sign-in or code requests. Wait one minute. |
 | Port already in use | Stop the other program on 4310, 5382 or 8227. |
 
 Never run `docker compose down -v` unless you mean to erase the database.

@@ -16,4 +16,4 @@ read -r -s -p "Second admin password (hidden): " BM_ADMIN2_PASSWORD; echo
 [[ "${BM_ADMIN_EMAIL,,}" != "${BM_ADMIN2_EMAIL,,}" ]] || { echo "The two administrators must be different accounts." >&2; exit 65; }
 export BM_ADMIN_EMAIL BM_ADMIN_PASSWORD BM_ADMIN2_EMAIL BM_ADMIN2_PASSWORD
 docker run --rm --network host -e BM_ADMIN_EMAIL -e BM_ADMIN_PASSWORD -e BM_ADMIN2_EMAIL -e BM_ADMIN2_PASSWORD \
-    -v "$ROOT:/w:ro" -w /w buildmind-python:v3-int python3 tools/v3/register_synthetic_rules.py "$BASE"
+    -v "$ROOT:/w:ro" -w /w "buildmind-python:${BM_IMAGE_TAG:-v3-int}" python3 tools/v3/register_synthetic_rules.py "$BASE"

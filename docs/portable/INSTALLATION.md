@@ -37,6 +37,9 @@ Docker must be running and accessible to the WSL user.
 
 ## 3. Start the backend
 
+First provide the regulation corpus (it is not in Git; see `docs/portable/EXTERNAL-RESOURCES.md`).
+The full machine setup is in `UNIVERSITY-SETUP.md`.
+
     wsl -d Ubuntu-24.04 --exec bash tools/portable/start.sh
 
 The startup script prepares credentials, TLS certificates,
@@ -56,13 +59,13 @@ Expected completion message:
 ## 4. Access the backend
 
 Swagger:
-http://localhost:5182/swagger/index.html
+http://localhost:5382/swagger/index.html
 
 **Important:** If Swagger is open at `http://localhost:5080/swagger/index.html`
 and only lists `GET /health`, you have started a standalone default-configured
 API, **not** the configured portable integration stack. Stop that standalone
 process, then launch the portable stack with the command above and use port
-`5182`. Do not disable authentication to make routes appear.
+`5382`. Do not disable authentication to make routes appear.
 
 To verify feature registration explicitly, from the repository root run:
 
@@ -73,7 +76,7 @@ This checks that routes are registered, not that all protected workflows pass.
 Login and business-operation tests must still be performed.
 
 Local email testing:
-http://localhost:8027
+http://localhost:8227
 
 Python, RAG and MySQL remain on the internal Docker network.
 

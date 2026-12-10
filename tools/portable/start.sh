@@ -11,6 +11,10 @@ chmod 700 "$STATE"
 exec 8>"$STATE/startup.lock"
 flock -x 8
 
+# The RAG service cannot start without the regulation corpus, which is not in Git. Fail now, with the fix, instead of
+# after the image builds.
+BM_STATE="$STATE" bash "$TOOLS/corpus.sh" verify
+
 echo "[1/7] Preparing local credentials"
 bash "$TOOLS/bootstrap.sh"
 
@@ -44,4 +48,4 @@ echo "BUILDMIND_PORTABLE_BACKEND_READY"
 echo "Swagger: http://localhost:${BM_API_PORT:-5382}/swagger/index.html"
 echo "Mailpit: http://localhost:${BM_MAIL_PORT:-8227}"
 echo "Mode: Local development"
-echo "Approved regulation corpus: Not configured"
+echo "Approved regulation corpus: verified"

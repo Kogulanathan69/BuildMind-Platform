@@ -1,0 +1,55 @@
+# Daily backend task register
+
+Reconciled against `develop` (post PR #147, #148, #149, #151, and the Batch-4 completion slice). Historical governance/external blockers (`STEP 8B`, `RH09`, `G03`, `G06`, `G19`, `FE-01..FE-17`) remain documented explicitly rather than marked complete.
+
+| Task ID | Slot | Day | Deliverable / objective | Status | Evidence |
+|---|---|---:|---|---|---|
+| BE-M1-D01 | M1 | 1 | Identity and project foundation | **MERGED / IMPLEMENTED** — Clean Architecture auth & project domain/services on `develop` | PR #104 superseded; M1/M4 suite on `develop` |
+| BE-M1-D02 | M1 | 2 | Register, login and JWT | **MERGED / IMPLEMENTED** — `/api/v1/auth/register`, `/login`, JWT Bearer + `ActiveSessionMiddleware` | PR #111, Authentication & Startup tests |
+| BE-M1-D03 | M1 | 3 | Project CRUD and owner isolation | **MERGED / IMPLEMENTED** — owner-scoped CRUD, `AuthorizationVersion`, idempotent create | `ProjectEndpointModule`, `ProjectLifecycleMySqlTests` |
+| BE-M1-D04 | M1 | 4 | Password recovery | **IMPLEMENTED (email gating OFF by default until SMTP configured)** — recovery tokens, `EmailOtpService`, `UseCaptainSmtpForPasswordRecovery` | PR #151 (`AddEmailOtpVerification`), `EmailOtpLiveTests` |
+| BE-M1-D05 | M1 | 5 | Profile and session lifecycle | **MERGED / IMPLEMENTED** — `/api/v1/profile`, `/users/me/password`, `MustChangePasswordMiddleware`, refresh/logout/logout-all | `SessionSecurityLiveTests`, `MustChangePasswordMiddlewareTests` |
+| BE-M1-D06 | M1 | 6 | Project lifecycle and integration | **MERGED / IMPLEMENTED** — archive, restore, transfer ownership via `MySqlProjectLifecycleWriter` | PR #149 (`AdministrationLiveTests.A12`) |
+| BE-M1-D07 | M1 | 7 | Security regression and handoff | **MERGED / IMPLEMENTED** — `M1MutationSessionGuard`, OTP lock checks, staff temp-password rotation | PR #151, `M1MutationSessionGuardLiveTests`, `DurableQueueAndEntitlementLiveTests` |
+| BE-M2-D01 | M2 | 1 | Survey contracts and land models | **MERGED / IMPLEMENTED** — Survey/Land contracts, `LandRevisionRecord` | `BuildMindMigrationTests`, `SurveyContractTests` |
+| BE-M2-D02 | M2 | 2 | Secure survey upload API | **MERGED / IMPLEMENTED** — `/api/v1/projects/{id}/surveys`, PDF/JPEG/PNG/TIFF/WebP magic-byte + malware scan | `SurveyUploadValidatorTests`, `PrivateSurveyFileStorageTests` |
+| BE-M2-D03 | M2 | 3 | Survey extraction pipeline | **MERGED / IMPLEMENTED** — `SurveyExtractionHostedService`, `python-services` PDF/OCR extractor | `test_survey_extraction_pipeline.py`, `test_survey_ocr_formats.py` |
+| BE-M2-D04 | M2 | 4 | Boundary geometry and coordinate normalization | **MERGED / IMPLEMENTED** — `POST /api/v1/projects/{id}/land/validate`, CRS & metric frame builder | `test_land_geometry.py`, `test_land_crs.py`, `PythonLiveSmokeTests` |
+| BE-M2-D05 | M2 | 5 | Location, area and perimeter | **MERGED / IMPLEMENTED** — perimeter, reported-area conversions, locality geocoding/metadata | `test_land_metrics.py`, `test_land_location.py` |
+| BE-M2-D06 | M2 | 6 | Boundary edits and explicit confirmation | **MERGED / IMPLEMENTED** — edge roles, explicit land confirmation, atomic head CAS | `PlanningEndpointModule`, `M07` migration tests |
+| BE-M2-D07 | M2 | 7 | Survey/land end-to-end QA | **IMPLEMENTED (CI/env QA verified in local MySQL + Python; live external geocoding keys remain env-gated)** | `test_land_routes.py`, `Persistence.IntegrationTests` |
+| BE-M3-D01 | M3 | 1 | Plan schema and editor backend foundation | **MERGED / IMPLEMENTED** — canonical metric plan geometry, immutability, ledger evidence | PR #102..#123, `PlanEditorTests` |
+| BE-M3-D02 | M3 | 2 | Room add, remove and move operations | **MERGED / IMPLEMENTED** — deterministic `python-services` geometry operations | `python-services/tests/m3_plan_contract/test_operations.py` |
+| BE-M3-D03 | M3 | 3 | Room resize and wall topology | **MERGED / IMPLEMENTED** — wall/neighbor adjustment & multi-floor (up to 3 floors) | `test_advanced_geometry.py`, `test_extended_and_multifloor.py` |
+| BE-M3-D04 | M3 | 4 | Doors, windows and opening operations | **MERGED / IMPLEMENTED** — openings add/move/remove + natural light/ventilation geometry checks | `app/plans/openings.py` |
+| BE-M3-D05 | M3 | 5 | AI edit proposals and Apply/Reject | **MERGED / IMPLEMENTED** — `AiEditOrchestrationService`, `rule-based-local` / `openai-compatible`, Apply/Reject/Expire codecs | PR #142, #149, #151, `M3CandidateApplyFoundationTests` |
+| BE-M3-D06 | M3 | 6 | Save plan and version history | **MERGED / IMPLEMENTED** — atomic append, revert/undo revision history | `PlanRevisionHistoryEndpointModule`, `PlanEditorEndpointModule` |
+| BE-M3-D07 | M3 | 7 | Final confirmation and editor regression | **MERGED / IMPLEMENTED** — `FinalPlanConfirmationApplicationFacade` + `MySqlFinalConfirmationTransaction` | PR #148, #151 |
+| BE-M4-D01 | M4 | 1 | Foundation, DI, conventions | **MERGED / VERIFIED** (retrospective formal sign-off `G19` outstanding) | PR #8/#10/#11, `BuildMind.Application.ContractTests` |
+| BE-M4-D02 | M4 | 2 | MySQL and identity/security foundation | **MERGED / IMPLEMENTED** — MySQL 8.4 EF Core migrations (25 migrations), TLS options, least privilege | `PersistenceRegistrationTests`, `BuildMindMigrationTests` |
+| BE-M4-D03 | M4 | 3 | Feature schema and migrations | **MERGED / IMPLEMENTED** — 48 MySQL tables across M1–M7, Administration, Entitlements, Regulations | `BuildMindMigrationTests` (`M01..M07`), `SchemaModelTests` |
+| BE-M4-D04 | M4 | 4 | Global error handling and shared security | **MERGED / IMPLEMENTED** — ProblemDetails, rate limiting, CORS, Swagger Dev JWT, `MustChangePasswordMiddleware` | `RateLimitingTests`, `MustChangePasswordMiddlewareTests` |
+| BE-M4-D05 | M4 | 5 | C# to Python & durable background workers | **MERGED / IMPLEMENTED** — mTLS internal clients, durable DB-backed `GenerationJobHostedService` (G11), `OutboxHostedService`, `SurveyExtractionHostedService` | `DurableQueueAndEntitlementLiveTests` |
+| BE-M4-D06 | M4 | 6 | Concurrency, transactions and database security | **MERGED / IMPLEMENTED** — project row `FOR UPDATE`, `M1MutationSessionGuard`, atomic receipts | `SessionSecurityLiveTests`, `M1MutationSessionGuardLiveTests` |
+| BE-M4-D07 | M4 | 7 | Infrastructure regression and readiness | **IMPLEMENTED (dev/staging verified; production release gates `G03`, `G06`, `G19`, `RH09` remain)** | `ReadinessLiveTests`, `BuildMind.Infrastructure.Tests` |
+| BE-M5-D01 | M5 | 1 | Requirements and business workflow models | **MERGED / IMPLEMENTED** — canonical requirement snapshots, room counts, catalog validation | `BuildMind.Requirements.Tests` (628/628) |
+| BE-M5-D02 | M5 | 2 | Customer dashboard API | **MERGED / IMPLEMENTED** — owner-scoped dashboard endpoints & `GET /api/v1/users/me/entitlement` | `DashboardEndpointModule`, `EntitlementEndpointModule` |
+| BE-M5-D03 | M5 | 3 | Ground-floor requirements persistence | **MERGED / IMPLEMENTED** — `RequirementMutationStore` + atomic receipts + `M5AuthorityEndpointModule` | PR #148 (`M5CanonicalConfirmationMySqlTests`) |
+| BE-M5-D04 | M5 | 4 | Additional spaces and room relationships | **MERGED / IMPLEMENTED** — section endpoints & catalogue policies | `RequirementsSectionsEndpointModule` |
+| BE-M5-D05 | M5 | 5 | Summary, design method and readiness | **MERGED / IMPLEMENTED** — `RequirementReadinessService` & `M5RuntimeAuthority` | PR #148, `M5RuntimeAuthorityHttpTests` |
+| BE-M5-D06 | M5 | 6 | Preliminary PDF report generation | **MERGED / IMPLEMENTED** — `EvidenceCitingReportRenderer`, `ReportRetentionSweeper`, D314 `EntitlementService` download gating | PR #149, `BuildMind.Reports.Tests`, `EntitlementServiceTests` |
+| BE-M5-D07 | M5 | 7 | Architect requests and final workflow QA | **MERGED / IMPLEMENTED** — consent-gated architect portal & withdrawal re-checks (external delivery sandboxed) | PR #148, `ArchitectPortal`, `DeliverablesEndpointModule` |
+| BE-M6-D01 | M6 | 1 | Generation and validation contracts | **MERGED / IMPLEMENTED** — shared JSON schemas & cross-language parity fixtures | `python-services/tests/m6_contract/` |
+| BE-M6-D02 | M6 | 2 | Buildable footprint and feasibility | **MERGED / IMPLEMENTED** — Shapely metric polygon setback & footprint feasibility | `test_d02_feasibility.py`, `test_d02_footprint.py` |
+| BE-M6-D03 | M6 | 3 | Room placement and adjacency algorithms | **MERGED / IMPLEMENTED** — deterministic placement & adjacency scoring | `test_d03_placement.py` |
+| BE-M6-D04 | M6 | 4 | Layout diversity and backend heuristics | **MERGED / IMPLEMENTED** — internal Vastu heuristic (hidden from UI) & diversity filtering | `test_d04_layout.py` |
+| BE-M6-D05 | M6 | 5 | Three alternatives and generation job orchestration | **MERGED / IMPLEMENTED** — `/api/v1/projects/{id}/generation-jobs`, 3 distinct alternatives, durable DB queue | `PlanningServiceTests`, `test_d05_generation_service.py` |
+| BE-M6-D06 | M6 | 6 | Comparison, selection and editor validation support | **MERGED / IMPLEMENTED** — `/generation-jobs/{jobId}/compare`, `/internal/v1/plans/compare`, `M6TrustedValidationAdapter` | PR #149, PR #151, `test_d06/*`, `M6TrustedValidationAdapterTests` |
+| BE-M6-D07 | M6 | 7 | Generation and validation regression | **MERGED / IMPLEMENTED** — M6 compliance rules + C# constraints wiring (pending verified legal dataset `STEP 8B`) | `test_regulations_m6.py`, `RagConstraintAcceptanceTests` |
+| BE-M7-D01 | M7 | 1 | Audit repos/RAG and approve contracts | **DONE** — contract v1 & regulation extraction contracts established | `rag-service`, PR #147 |
+| BE-M7-D02 | M7 | 2 | Corpus and retrieval evidence verification | **DONE** — SHA-256 verified corpus inventory (`/internal/v1/regulations/documents`) | `rag-service` pytest (260/260), PR #149 |
+| BE-M7-D03 | M7 | 3 | Evidence schema and jurisdiction handling | **DONE** — `PublishedRegulatoryConstraintResolver` + `JurisdictionResolver` | `PublishedRegulatoryConstraintResolver`, `test_jurisdiction.py` |
+| BE-M7-D04 | M7 | 4 | Existing RAG service integration | **DONE** — `rag-service` FastAPI + `RagServiceClient` + admin extraction retry/review lifecycle | `RagLiveSmokeTests`, `AdministrationLiveTests.A10..A11` |
+| BE-M7-D05 | M7 | 5 | M6 evidence integration | **IMPLEMENTED (CODE COMPLETE; `STEP 8B` legal rule approval on hold)** — M6 `ApplicableRegulatoryConstraintsDto` wired from C# `PublishedRegulatoryConstraintResolver` through Python generation/validation | PR #149, `test_regulations_m6.py`, `PlanningServiceTests` |
+| BE-M7-D06 | M7 | 6 | Cross-service QA and review | **IMPLEMENTED (VERIFIED IN LOCAL DOCKER MYSQL + PYTHON + RAG)** — C#, Python, RAG & MySQL E2E persistence tests green | `Persistence.IntegrationTests`, `python-services`, `rag-service` |
+| BE-M7-D07 | M7 | 7 | E2E and delivery gate | **ON HOLD FOR GOVERNANCE / EXTERNAL GATES** — engineering backend code complete on `develop`; `STEP 8B` legal verification, `RH09`, `G03`, `G06`, `G19`, external SMTP/LLM/Geocoding credentials, and `FE-01..FE-17` remain outside code-only completion | [KNOWN-BLOCKERS](../../captain-development/KNOWN-BLOCKERS.md) |

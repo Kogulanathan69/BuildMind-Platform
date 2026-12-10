@@ -1,0 +1,209 @@
+{
+  "label": "PROVISIONAL — AWAITING INDEPENDENT M2/M6 VERIFICATION",
+  "sourceFixture": "m2-m6-real-pyproj-source.v1.json",
+  "runtime": {
+    "python": "3.13.18",
+    "pyproj": "3.8.0",
+    "PROJ": "9.8.1",
+    "shapely": "2.1.2",
+    "GEOS": "3.13.1"
+  },
+  "sourceCrs": "EPSG:4326",
+  "calculationCrs": "EPSG:32644",
+  "coordinateOrder": [
+    "longitude",
+    "latitude"
+  ],
+  "origin": {
+    "eastingM": 370000.0,
+    "northingM": 765000.0
+  },
+  "transformation": {
+    "description": "UTM zone 44N (with axis order normalized for visualization)",
+    "accuracy": -1.0,
+    "areaOfUse": "- name: Between 78°E and 84°E, northern hemisphere between equator and 84°N, onshore and offshore.\n- bounds: (78.0, 0.0, 84.0, 84.0)",
+    "operations": [
+      {
+        "name": "axis order change (2D)",
+        "accuracy": -1.0,
+        "method": "Axis Order Reversal (2D)"
+      },
+      {
+        "name": "UTM zone 44N",
+        "accuracy": -1.0,
+        "method": "Transverse Mercator"
+      }
+    ]
+  },
+  "exterior": [
+    {
+      "vertexId": "40000000-0000-0000-0000-000000000001",
+      "source": [
+        79.85,
+        6.92
+      ],
+      "projectedM": [
+        372951.470447749,
+        765058.7916248465
+      ],
+      "localM": [
+        "2951.470448",
+        "58.791625"
+      ],
+      "roundTripErrorM": 0.0
+    },
+    {
+      "vertexId": "40000000-0000-0000-0000-000000000002",
+      "source": [
+        79.85042,
+        6.92009
+      ],
+      "projectedM": [
+        372997.90092749585,
+        765068.6305196026
+      ],
+      "localM": [
+        "2997.900927",
+        "68.630520"
+      ],
+      "roundTripErrorM": 1.1641532182693481e-10
+    },
+    {
+      "vertexId": "40000000-0000-0000-0000-000000000003",
+      "source": [
+        79.85051,
+        6.92042
+      ],
+      "projectedM": [
+        373007.93336984015,
+        765105.0938887579
+      ],
+      "localM": [
+        "3007.933370",
+        "105.093889"
+      ],
+      "roundTripErrorM": 1.1641532182693481e-10
+    },
+    {
+      "vertexId": "40000000-0000-0000-0000-000000000004",
+      "source": [
+        79.85018,
+        6.92061
+      ],
+      "projectedM": [
+        372971.52202130994,
+        765126.1899602656
+      ],
+      "localM": [
+        "2971.522021",
+        "126.189960"
+      ],
+      "roundTripErrorM": 0.0
+    },
+    {
+      "vertexId": "40000000-0000-0000-0000-000000000005",
+      "source": [
+        79.84987,
+        6.92037
+      ],
+      "projectedM": [
+        372937.2055128213,
+        765099.7365031738
+      ],
+      "localM": [
+        "2937.205513",
+        "99.736503"
+      ],
+      "roundTripErrorM": 0.0
+    }
+  ],
+  "hole": [
+    {
+      "vertexId": "41000000-0000-0000-0000-000000000001",
+      "source": [
+        79.85009,
+        6.92022
+      ],
+      "projectedM": [
+        372961.4735096561,
+        765083.0925186318
+      ],
+      "localM": [
+        "2961.473510",
+        "83.092519"
+      ],
+      "roundTripErrorM": 0.0
+    },
+    {
+      "vertexId": "41000000-0000-0000-0000-000000000002",
+      "source": [
+        79.85021,
+        6.92023
+      ],
+      "projectedM": [
+        372974.7351549236,
+        765084.1661330452
+      ],
+      "localM": [
+        "2974.735155",
+        "84.166133"
+      ],
+      "roundTripErrorM": 1.1641532182693481e-10
+    },
+    {
+      "vertexId": "41000000-0000-0000-0000-000000000003",
+      "source": [
+        79.85022,
+        6.92034
+      ],
+      "projectedM": [
+        372975.8694807417,
+        765096.3259325902
+      ],
+      "localM": [
+        "2975.869481",
+        "96.325933"
+      ],
+      "roundTripErrorM": 0.0
+    },
+    {
+      "vertexId": "41000000-0000-0000-0000-000000000004",
+      "source": [
+        79.85008,
+        6.92033
+      ],
+      "projectedM": [
+        372960.3980104603,
+        765095.2576628942
+      ],
+      "localM": [
+        "2960.398010",
+        "95.257663"
+      ],
+      "roundTripErrorM": 0.0
+    }
+  ],
+  "polygon": {
+    "isValid": true,
+    "diagnostic": "Valid Geometry",
+    "areaM2": 2952.2082996072713
+  },
+  "setbacksByEdgeIdM": {
+    "50000000-0000-0000-0000-000000000001": "1.000000",
+    "50000000-0000-0000-0000-000000000002": "1.500000",
+    "50000000-0000-0000-0000-000000000003": "2.000000",
+    "50000000-0000-0000-0000-000000000004": "2.500000",
+    "50000000-0000-0000-0000-000000000005": "3.000000"
+  },
+  "setbacksByM6IndexM": [
+    "1.000000",
+    "1.500000",
+    "2.000000",
+    "2.500000",
+    "3.000000"
+  ],
+  "sourceGeometryDigest": "a9fa4ab25dffdc00be94fe237f2b5c8fcc4d31723488e32982d545271e82ba1d",
+  "transformationEvidenceDigest": "a99dbc7fe6a45c63d499665f6be34d31a8dff77d066f80a92ad8d080f9b88b93",
+  "landGeometryDigest": "2e3ba12accacb4c9ca321b82af10defeecad8aafb24fbf8ae541fa0f3e9715b8",
+  "maximumRoundTripErrorM": 1.1641532182693481e-10
+}

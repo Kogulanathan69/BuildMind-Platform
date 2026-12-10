@@ -1,0 +1,21 @@
+{
+  "version": "synthetic-generation-policy-v2",
+  "label": "DEVELOPMENT ONLY - synthetic room dimensions and synthetic setbacks (residential-v2 extended profile); not legal minimums, not regulatory values",
+  "roomDimensions": {
+    "bedroom": { "minWidthM": 3.0, "minDepthM": 3.0 },
+    "livingRoom": { "minWidthM": 4.0, "minDepthM": 3.0 },
+    "kitchen": { "minWidthM": 2.5, "minDepthM": 2.5 },
+    "bathroom": { "minWidthM": 2.0, "minDepthM": 2.0 },
+    "diningRoom": { "minWidthM": 3.0, "minDepthM": 2.8 },
+    "study": { "minWidthM": 2.4, "minDepthM": 2.4 },
+    "utility": { "minWidthM": 1.8, "minDepthM": 1.8 },
+    "veranda": { "minWidthM": 3.0, "minDepthM": 1.5 },
+    "garage": { "minWidthM": 3.0, "minDepthM": 5.0 },
+    "storeRoom": { "minWidthM": 1.8, "minDepthM": 1.8 },
+    "balcony": { "minWidthM": 2.5, "minDepthM": 1.2 },
+    "staircase": { "minWidthM": 2.4, "minDepthM": 2.4 }
+  },
+  "evidenceMode": "synthetic-fixture",
+  "syntheticSetbackM": 1.0,
+  "syntheticRuleSetVersion": "synthetic-captain-v1"
+}

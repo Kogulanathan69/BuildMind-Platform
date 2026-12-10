@@ -1,0 +1,5 @@
+-r requirements.txt
+pytest>=8,<10
+httpx>=0.27,<1
+# Independent DXF parser used only to validate the hand-written DXF writer (WP08).
+ezdxf==1.4.5

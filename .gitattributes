@@ -1,0 +1,2 @@
+# Shell scripts must stay LF: bash rejects CRLF, which Windows Git (core.autocrlf=true) would otherwise write.
+*.sh text eol=lf
